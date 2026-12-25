@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { createLocalLibraryPlugin } from '@/core/plugin/localLibraryPlugin';
 import { createMockPlugin, MOCK_PLUGIN_ID } from '@/core/plugin/mockPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
+import { createWebSyncPlugin } from '@/core/plugin/webSyncPlugin';
+import { WEB_SYNC_PLUGIN_ID } from '@/core/webSync/types';
 import {
   appStorage,
   type PersistedCustomPlugin,
@@ -73,6 +75,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     const localEnabled = persistedPlugins.builtinEnabledMap[LOCAL_PLUGIN_ID] ?? true;
     pluginManager.registerBuiltin(createLocalLibraryPlugin, {
       enabled: localEnabled,
+    });
+
+    // 注册内置「网页同步歌单」插件（展示官方网页只读扫描同步的 QQ / 网易云歌单，并跨音源匹配播放）
+    const webSyncEnabled = persistedPlugins.builtinEnabledMap[WEB_SYNC_PLUGIN_ID] ?? true;
+    pluginManager.registerBuiltin(createWebSyncPlugin, {
+      enabled: webSyncEnabled,
     });
 
     // 注册内置演示插件（MockPlugin）

@@ -5,6 +5,7 @@ import { useLocalLibraryStore } from '@/store/localLibraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useWebSyncStore } from '@/store/webSyncStore';
 
 export function useAppBootstrap(): { ready: boolean } {
   const [ready, setReady] = useState(false);
@@ -16,6 +17,7 @@ export function useAppBootstrap(): { ready: boolean } {
       try {
         await useSettingsStore.getState().hydrate();
         await useLocalLibraryStore.getState().hydrate();
+        await useWebSyncStore.getState().hydrate();
         await usePluginStore.getState().hydrate();
         await useAccountVaultStore.getState().hydrate();
         await usePlayerStore.getState().hydrate();

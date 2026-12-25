@@ -3,15 +3,21 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { QrLoginModal } from '@/components/settings/QrLoginModal';
+import { WebLoginSyncModal } from '@/components/settings/WebLoginSyncModal';
+import { WEB_SYNC_PLATFORMS, type WebSyncPlatform } from '@/core/webSync/types';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { usePluginStore } from '@/store/pluginStore';
+import { useWebSyncStore } from '@/store/webSyncStore';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
+const WEB_SYNC_ORDER: WebSyncPlatform[] = ['qq', 'netease'];
+
 /**
  * 多平台账号仓（AccountVault）：
- * 统一展示各启用音源插件的登录态、过期时间、扫码登录入口与一键续签/退出。
+ * 1. 官方网页只读同步区（QQ 音乐 / 网易云音乐，内置 WebView 登录并扫描歌单与曲目，零 API 部署）；
+ * 2. 插件化扫码登录与凭证续签区（面向实现了 MusicPlugin.auth 的外部插件）。
  */
 export function AccountVaultSection() {
   const { colors } = useAppTheme();
@@ -21,6 +27,11 @@ export function AccountVaultSection() {
   const logoutSlot = useAccountVaultStore((s) => s.logoutSlot);
   const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
 
+  const webSyncAccounts = useWebSyncStore((s) => s.accounts);
+  const clearPlatform = useWebSyncStore((s) => s.clearPlatform);
+  const getPlatformStats = useWebSyncStore((s) => s.getPlatformStats);
+
+  const [webSyncTarget, setWebSyncTarget] = useState<WebSyncPlatform | null>(null);
   const [qrTarget, setQrTarget] = useState<{ id: string; name: string } | null>(null);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
   const [hintText, setHintText] = useState<string | null>(null);
@@ -29,12 +40,10 @@ export function AccountVaultSection() {
     (p) => p.enabled && (p.supportsQrLogin || p.configSchema.some((f) => f.key === 'cookie'))
   );
 
-  if (authCapablePlugins.length === 0) return null;
-
   return (
     <View style={styles.wrap}>
       <Text style={[styles.desc, { color: colors.textMuted }]}>
-        各平台账号独立存储在本地账号仓，支持插件化扫码登录、自动续签与同步直读歌单。
+        可通过内置浏览器打开官方网页登录并同步歌单（零 API 部署，播放时自动向本地曲库或其他已启用音源匹配音频）；也支持外部插件扫码登录。
       </Text>
 
       {hintText ? (
@@ -42,6 +51,59 @@ export function AccountVaultSection() {
       ) : null}
 
       <View style={styles.list}>
+        {WEB_SYNC_ORDER.map((platform) => {
+          const cfg = WEB_SYNC_PLATFORMS[platform];
+          // 订阅 accounts 确保清空或同步后立即刷新统计
+          void webSyncAccounts[platform];
+          const stats = getPlatformStats(platform);
+          const hasData = stats.playlistCount > 0 || stats.trackCount > 0;
+
+          return (
+            <View key={`websync-${platform}`} style={styles.row}>
+              <View style={styles.rowLeft}>
+                <Ionicons
+                  name={hasData ? 'globe' : 'globe-outline'}
+                  size={23}
+                  color={hasData ? colors.accent : colors.textMuted}
+                />
+                <View style={styles.meta}>
+                  <Text style={[styles.name, { color: colors.textPrimary }]}>
+                    {cfg.name}（官方网页同步）
+                  </Text>
+                  <Text style={[styles.status, { color: colors.textMuted }]}>
+                    {hasData
+                      ? `已同步 ${stats.playlistCount} 个歌单 · ${stats.trackCount} 首曲目${stats.nickname ? ` · ${stats.nickname}` : ''}`
+                      : '未同步 · 打开官方页登录后点击扫描'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.actions}>
+                <FramelessButton
+                  label="打开官方页登录"
+                  icon="open-outline"
+                  size="sm"
+                  active
+                  onPress={() => setWebSyncTarget(platform)}
+                />
+                {hasData ? (
+                  <FramelessButton
+                    label="清空"
+                    icon="trash-outline"
+                    size="sm"
+                    onPress={() => {
+                      void clearPlatform(platform).then(() => {
+                        setHintText(`已清空「${cfg.name}」的网页同步数据`);
+                        void fetchPlaylists();
+                      });
+                    }}
+                  />
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+
         {authCapablePlugins.map((plugin) => {
           const slot = slots[plugin.id];
           const isLoggedIn = Boolean(slot?.loggedIn);
@@ -121,6 +183,12 @@ export function AccountVaultSection() {
         })}
       </View>
 
+      <WebLoginSyncModal
+        visible={Boolean(webSyncTarget)}
+        platform={webSyncTarget}
+        onClose={() => setWebSyncTarget(null)}
+      />
+
       <QrLoginModal
         visible={Boolean(qrTarget)}
         pluginId={qrTarget?.id ?? null}
@@ -175,5 +243,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexWrap: 'wrap',
   },
 });
