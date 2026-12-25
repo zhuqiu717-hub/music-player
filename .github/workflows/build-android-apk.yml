@@ -1,0 +1,134 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "src/**"
+      - "assets/**"
+      - "app.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/build-android-apk.yml"
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      CI: "1"
+      NODE_OPTIONS: "--max-old-space-size=4096"
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install required Android SDK / NDK versions
+        run: |
+          TOML="node_modules/react-native/gradle/libs.versions.toml"
+          COMPILE_SDK=$(grep -E '^compileSdk\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          BUILD_TOOLS=$(grep -E '^buildTools\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          NDK_VER=$(grep -E '^ndkVersion\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Detected: compileSdk=${COMPILE_SDK}, buildTools=${BUILD_TOOLS}, ndk=${NDK_VER}"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VER}" "platform-tools"
+
+      - name: Generate placeholder demo assets for gitignored media
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            fs.mkdirSync("assets/audio", { recursive: true });
+            fs.mkdirSync("assets/covers", { recursive: true });
+
+            // 1x1 valid JPEG placeholder for gitignored demo covers
+            const jpeg = Buffer.from(
+              "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+              "base64"
+            );
+            // Minimal valid MP3 frame (MPEG-1 Layer 3, 128kbps, 44.1kHz silent)
+            const mp3 = Buffer.alloc(417, 0);
+            mp3[0] = 0xff; mp3[1] = 0xfb; mp3[2] = 0x90; mp3[3] = 0x00;
+            // Minimal OggS header placeholder
+            const ogg = Buffer.from("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00", "latin1");
+
+            const audios = [
+              ["yellow.mp3", mp3],
+              ["xiaobuwuqu.mp3", mp3],
+              ["buweishei.mp3", mp3],
+              ["guduyule.mp3", mp3],
+              ["jianggushi.mp3", mp3],
+              ["yuanyuchou.mp3", mp3],
+              ["ainidekiru.mp3", mp3],
+              ["smooth.ogg", ogg],
+            ];
+            for (const [name, data] of audios) {
+              const p = path.join("assets/audio", name);
+              if (!fs.existsSync(p)) fs.writeFileSync(p, data);
+            }
+
+            const covers = [
+              "buweishei.jpg",
+              "guduyule.jpg",
+              "jianggushi.jpg",
+              "yuanyuchou.jpg",
+              "ainidekiru.jpg",
+            ];
+            for (const name of covers) {
+              const p = path.join("assets/covers", name);
+              if (!fs.existsSync(p)) fs.writeFileSync(p, jpeg);
+            }
+            console.log("Placeholder demo assets ready.");
+          '
+
+      - name: Generate Android native project (expo prebuild)
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Build Android Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            -Pandroid.enableMinifyInReleaseBuilds=false \
+            --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tablet-music-player-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
