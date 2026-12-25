@@ -27,8 +27,23 @@ export const QueueModal = React.memo(function QueueModal({
   const fontScale = useFontScale();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const playMode = usePlayerStore((s) => s.playMode);
   const playQueue = usePlayerStore((s) => s.playQueue);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+
+  const modeLabel =
+    playMode === 'loop'
+      ? '单曲循环'
+      : playMode === 'shuffle'
+        ? '随机播放'
+        : '顺序播放';
+  const modeIcon: keyof typeof Ionicons.glyphMap =
+    playMode === 'loop'
+      ? 'repeat'
+      : playMode === 'shuffle'
+        ? 'shuffle'
+        : 'reorder-three-outline';
 
   const renderItem = useCallback(
     ({ item, index }: { item: MusicItem; index: number }) => {
@@ -106,13 +121,26 @@ export const QueueModal = React.memo(function QueueModal({
             >
               当前播放队列 ({queue.length})
             </Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Ionicons
-                name="close"
-                size={22}
-                color={theme.colors.playerTextSecondary}
-              />
-            </Pressable>
+            <View style={styles.headerRight}>
+              <Pressable
+                style={[
+                  styles.modeChip,
+                  playMode !== 'sequence' && styles.modeChipActive,
+                ]}
+                onPress={() => void cyclePlayMode()}
+                accessibilityLabel={`切换播放模式，当前${modeLabel}`}
+              >
+                <Ionicons name={modeIcon} size={14} color="#FFFFFF" />
+                <Text style={styles.modeChipText}>{modeLabel}</Text>
+              </Pressable>
+              <Pressable onPress={onClose} hitSlop={8}>
+                <Ionicons
+                  name="close"
+                  size={22}
+                  color={theme.colors.playerTextSecondary}
+                />
+              </Pressable>
+            </View>
           </View>
 
           <FlatList
@@ -162,6 +190,28 @@ const styles = StyleSheet.create({
   headerTitle: {
     ...theme.typography.titleSm,
     color: theme.colors.playerTextPrimary,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  modeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  modeChipActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  modeChipText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
   listContent: {
     padding: theme.spacing.sm,

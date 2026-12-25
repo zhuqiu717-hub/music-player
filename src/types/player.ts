@@ -40,6 +40,7 @@ export interface IAudioService {
   pause(): Promise<void>;
   stop(): Promise<void>;
   seekTo(positionMs: number): Promise<void>;
+  setLooping(loop: boolean): void;
   setVolume(volume: number): Promise<void>;
   getPositionMs(): number;
   getDurationMs(): number;

@@ -44,6 +44,10 @@ export class TrackPlayerAudioService implements IAudioService {
     await this.init();
   }
 
+  setLooping(_loop: boolean): void {
+    // 预留：TrackPlayer.setRepeatMode(loop ? RepeatMode.Track : RepeatMode.Off)
+  }
+
   async setVolume(_volume: number): Promise<void> {
     await this.init();
   }

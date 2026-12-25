@@ -52,6 +52,12 @@ let playerHydratePromise: Promise<void> | null = null;
 let queueSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let queueWriteChain: Promise<void> = Promise.resolve();
 
+interface GlobalPlayerEventCleanup {
+  __TABLET_MUSIC_UNSUB_PROGRESS__?: () => void;
+  __TABLET_MUSIC_UNSUB_ERROR__?: () => void;
+}
+const globalPlayerEvents = globalThis as unknown as GlobalPlayerEventCleanup;
+
 function scheduleSaveQueueState(queue: MusicItem[], currentIndex: number): void {
   if (queueSaveTimer) {
     clearTimeout(queueSaveTimer);
@@ -167,6 +173,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     }
 
     try {
+      audioService.setLooping(get().playMode === 'loop');
       await audioService.load({
         track,
         source: mediaRes.data,
@@ -197,11 +204,103 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     }
   };
 
+  /**
+   * 单曲循环专用无缝重播：
+   * - 保持当前曲目、队列索引与已解析歌词（零界面闪烁）；
+   * - 干净重建音频流从 00:00 起播，彻底避免在线流 ExoPlayer REPEAT_MODE_ONE / EOF seek 触发 Source error；
+   * - 若缓存直链过期失败，自动失效缓存并拉取最新签名直链重试 1 次。
+   */
+  const replayCurrentTrack = async () => {
+    const state = get();
+    const track = state.currentTrack;
+    if (!track) return;
+
+    const loadToken = ++activeLoadToken;
+    desiredPlaying = true;
+    hasLoadedCurrentTrack = false;
+    recoveredErrorToken = -1;
+
+    set({
+      status: 'playing',
+      positionMs: 0,
+      errorMessage: null,
+    });
+
+    const quality = useSettingsStore.getState().preferredQuality;
+
+    const tryStart = async (forceRefresh: boolean): Promise<boolean> => {
+      if (forceRefresh) {
+        trackPrefetchCache.invalidateMedia(track);
+      }
+      const cachedMedia = forceRefresh
+        ? null
+        : trackPrefetchCache.getCachedMedia(track, quality);
+      const mediaRes = cachedMedia
+        ? {
+            ok: true as const,
+            data: cachedMedia,
+            pluginId: track.pluginId,
+            error: undefined as string | undefined,
+          }
+        : await pluginManager.safeGetMediaSource(track, quality);
+
+      if (loadToken !== activeLoadToken || !desiredPlaying) return true;
+      if (!mediaRes || !mediaRes.ok || !mediaRes.data) return false;
+
+      if (!cachedMedia) {
+        trackPrefetchCache.setCachedMedia(track, quality, mediaRes.data);
+      }
+
+      audioService.setLooping(get().playMode === 'loop');
+      await audioService.load({
+        track,
+        source: mediaRes.data,
+        autoPlay: true,
+      });
+      if (loadToken !== activeLoadToken) return true;
+      hasLoadedCurrentTrack = true;
+      set({
+        status: desiredPlaying ? 'playing' : 'paused',
+        positionMs: 0,
+        errorMessage: null,
+      });
+      return true;
+    };
+
+    try {
+      const ok = await tryStart(false);
+      if (ok || loadToken !== activeLoadToken || !desiredPlaying) return;
+      const retried = await tryStart(true);
+      if (!retried && loadToken === activeLoadToken) {
+        desiredPlaying = false;
+        set({ status: 'error', errorMessage: '单曲循环重播失败：无法获取音频地址' });
+      }
+    } catch {
+      if (loadToken !== activeLoadToken || !desiredPlaying) return;
+      try {
+        const retried = await tryStart(true);
+        if (!retried && loadToken === activeLoadToken) {
+          desiredPlaying = false;
+          set({ status: 'error', errorMessage: '单曲循环重播失败' });
+        }
+      } catch (retryErr) {
+        if (loadToken !== activeLoadToken) return;
+        desiredPlaying = false;
+        const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        set({ status: 'error', errorMessage: `音频播放失败: ${msg}` });
+      }
+    }
+  };
+
   const bindAudioEvents = () => {
     if (audioListenersBound) return;
     audioListenersBound = true;
 
-    audioService.subscribeProgress((snapshot) => {
+    // 清理热更新前遗留的旧闭包监听器，彻底杜绝旧 playMode 幽灵切歌
+    globalPlayerEvents.__TABLET_MUSIC_UNSUB_PROGRESS__?.();
+    globalPlayerEvents.__TABLET_MUSIC_UNSUB_ERROR__?.();
+
+    globalPlayerEvents.__TABLET_MUSIC_UNSUB_PROGRESS__ = audioService.subscribeProgress((snapshot) => {
       const state = get();
       if (!state.currentTrack) return;
 
@@ -244,24 +343,14 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (snapshot.didJustFinish && desiredPlaying) {
         const mode = get().playMode;
         if (mode === 'loop') {
-          const finishToken = activeLoadToken;
-          void get()
-            .seekTo(0)
-            .then(async () => {
-              if (finishToken === activeLoadToken && desiredPlaying) {
-                await audioService.play();
-              }
-            })
-            .catch(() => {
-              // ignore seek/replay error
-            });
+          void replayCurrentTrack();
         } else {
           void get().next();
         }
       }
     });
 
-    audioService.subscribeError((error) => {
+    globalPlayerEvents.__TABLET_MUSIC_UNSUB_ERROR__ = audioService.subscribeError((error) => {
       hasLoadedCurrentTrack = false;
       const state = get();
       const track = state.currentTrack;
@@ -270,7 +359,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       // 当 CDN 签名链接（如 QQ vkey / 网易云临时直链）暂停过久失效时，自动失效缓存并静默续签重连 1 次
       if (track && desiredPlaying && recoveredErrorToken !== errToken) {
         recoveredErrorToken = errToken;
-        const resumePositionMs = state.positionMs;
+        // 若报错发生在曲目临近结尾（如回绕瞬间），直接从 00:00 重播，避免 seek 回结尾再次崩溃
+        const nearEnd =
+          state.durationMs > 0 && state.positionMs >= state.durationMs - 3000;
+        const resumePositionMs = nearEnd ? 0 : state.positionMs;
         const quality = useSettingsStore.getState().preferredQuality;
         set({ status: 'buffering', errorMessage: null });
 
@@ -350,6 +442,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
         const savedQueue = await appStorage.loadQueueState();
         const savedPlayMode = useSettingsStore.getState().playMode;
+        audioService.setLooping(savedPlayMode === 'loop');
 
         // 过滤调试期残留的 builtin-mock 测试曲目，避免正式安装包启动后出现残留播放记录
         const cleanedQueue = savedQueue.queue.filter(
@@ -489,11 +582,21 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     },
 
     seekTo: async (positionMs) => {
-      const { durationMs } = get();
+      const { durationMs, playMode } = get();
       const clamped = Math.max(
         0,
         durationMs > 0 ? Math.min(positionMs, durationMs) : positionMs
       );
+      // 单曲循环下用户把进度条直接拖到最末尾（距结尾 <= 250ms）时，平滑重播当前曲目而非撞向 EOF 报错
+      if (
+        playMode === 'loop' &&
+        desiredPlaying &&
+        durationMs > 1000 &&
+        clamped >= durationMs - 250
+      ) {
+        await replayCurrentTrack();
+        return;
+      }
       set({ positionMs: clamped });
       await audioService.seekTo(clamped);
     },
@@ -502,6 +605,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const order: PlayMode[] = ['sequence', 'loop', 'shuffle'];
       const current = get().playMode;
       const nextMode = order[(order.indexOf(current) + 1) % order.length];
+      audioService.setLooping(nextMode === 'loop');
       set({ playMode: nextMode });
       await useSettingsStore.getState().setPlayMode(nextMode);
     },

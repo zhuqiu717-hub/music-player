@@ -59,7 +59,16 @@ export class ExpoAudioService implements IAudioService {
   private lastErrorText: string | null = null;
   private pausedByUser = false;
   private suppressAutoPlayOnce = false;
+  private looping = false;
+  private currentUrlIsRemote = false;
   private volume = 1;
+
+  private shouldUseNativeLoop(): boolean {
+    // 仅对本地离线音频启用 ExoPlayer 原生 REPEAT_MODE_ONE；
+    // 在线 QQ/网易云 HTTPS CDN 流若由 ExoPlayer 内部回绕会触发 HTTP Range/EOF Source error，
+    // 统一交由 playerStore 的 didJustFinish -> replayCurrentTrack 干净重建流并支持签名续签。
+    return this.looping && !this.currentUrlIsRemote;
+  }
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -146,6 +155,21 @@ export class ExpoAudioService implements IAudioService {
       this.pausedByUser = false;
     }
 
+    // 回到曲目开头（如原生 loop 无缝回绕）时复位 finishEmitted，确保连续多次循环均可正常响应
+    if (this.finishEmitted && positionMs < 1500 && status.playing) {
+      this.finishEmitted = false;
+    }
+
+    // 自愈同步：仅对允许原生循环的本地流同步 player.loop
+    const wantNativeLoop = this.shouldUseNativeLoop();
+    if (typeof status.loop === 'boolean' && status.loop !== wantNativeLoop) {
+      try {
+        player.loop = wantNativeLoop;
+      } catch {
+        // ignore
+      }
+    }
+
     let didJustFinish = false;
     if (status.didJustFinish && !this.finishEmitted) {
       this.finishEmitted = true;
@@ -180,6 +204,7 @@ export class ExpoAudioService implements IAudioService {
     this.lastPositionMs = 0;
     this.fallbackDurationMs = input.track.duration ?? 0;
     this.lastDurationMs = this.fallbackDurationMs;
+    this.currentUrlIsRemote = /^https?:\/\//i.test(input.source.url.trim());
 
     const audioSource: AudioSource = {
       uri: input.source.url,
@@ -206,6 +231,7 @@ export class ExpoAudioService implements IAudioService {
     globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__ = player;
     try {
       player.volume = this.volume;
+      player.loop = this.shouldUseNativeLoop();
     } catch {
       // ignore
     }
@@ -234,18 +260,29 @@ export class ExpoAudioService implements IAudioService {
 
     if (shouldAutoPlay && !this.pausedByUser) {
       player.play();
+      try {
+        player.loop = this.shouldUseNativeLoop();
+      } catch {
+        // ignore
+      }
     }
   }
 
   async play(): Promise<void> {
     this.pausedByUser = false;
     this.suppressAutoPlayOnce = false;
-    if (!this.player) return;
+    const target = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
+    if (!target) return;
     if (this.finishEmitted) {
       this.finishEmitted = false;
-      await this.player.seekTo(0);
+      await target.seekTo(0);
     }
-    this.player.play();
+    try {
+      target.loop = this.shouldUseNativeLoop();
+    } catch {
+      // ignore
+    }
+    target.play();
   }
 
   async pause(): Promise<void> {
@@ -278,6 +315,17 @@ export class ExpoAudioService implements IAudioService {
     if (seq === this.loadSeq && this.player === target) {
       this.finishEmitted = false;
       this.lastPositionMs = clampedMs;
+    }
+  }
+
+  setLooping(loop: boolean): void {
+    this.looping = Boolean(loop);
+    const target = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
+    if (!target) return;
+    try {
+      target.loop = this.shouldUseNativeLoop();
+    } catch {
+      // ignore
     }
   }
 

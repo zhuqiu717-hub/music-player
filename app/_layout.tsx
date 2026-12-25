@@ -17,20 +17,26 @@ export default function RootLayout() {
     revealAnim.stopAnimation();
     revealAnim.setValue(0);
     // 短暂等待首帧主页面就绪后，以 950ms 丝绸缓出缓慢褪去全黑幕布，显现主页面
-    const timer = setTimeout(() => {
+    const startTimer = setTimeout(() => {
       Animated.timing(revealAnim, {
         toValue: 1,
         duration: 950,
         easing: Easing.bezier(0.22, 1, 0.36, 1),
         useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) {
-          setCurtainMounted(false);
-        }
+      }).start(() => {
+        setCurtainMounted(false);
       });
     }, 60);
 
-    return () => clearTimeout(timer);
+    // 安全兜底：即使热更新打断动画回调，也保证黑幕必卸不卡黑屏
+    const fallbackTimer = setTimeout(() => {
+      setCurtainMounted(false);
+    }, 1500);
+
+    return () => {
+      clearTimeout(startTimer);
+      clearTimeout(fallbackTimer);
+    };
   }, [ready, revealAnim]);
 
   const curtainOpacity = revealAnim.interpolate({

@@ -41,7 +41,7 @@ function getPlayModeMeta(mode: PlayMode): {
     case 'shuffle':
       return { icon: 'shuffle', label: '随机播放' };
     default:
-      return { icon: 'repeat-outline', label: '列表顺序' };
+      return { icon: 'reorder-three-outline', label: '顺序播放' };
   }
 }
 
@@ -60,6 +60,8 @@ export default function FullScreenPlayer() {
   const [commentsVisible, setCommentsVisible] = useState(false);
   const [mvVisible, setMvVisible] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
+  const [modeToast, setModeToast] = useState<string | null>(null);
+  const modeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chromeOpacity = useRef(new Animated.Value(1)).current;
   const cleanCoverAnim = useRef(new Animated.Value(0)).current;
 
@@ -94,6 +96,25 @@ export default function FullScreenPlayer() {
   const handleCloseQueue = useCallback(() => setQueueVisible(false), []);
   const handleCloseComments = useCallback(() => setCommentsVisible(false), []);
   const handleCloseMv = useCallback(() => setMvVisible(false), []);
+
+  const handleCyclePlayMode = useCallback(() => {
+    const order: PlayMode[] = ['sequence', 'loop', 'shuffle'];
+    const nextMode = order[(order.indexOf(playMode) + 1) % order.length];
+    const nextLabel = getPlayModeMeta(nextMode).label;
+    void cyclePlayMode();
+    setModeToast(nextLabel);
+    if (modeToastTimerRef.current) clearTimeout(modeToastTimerRef.current);
+    modeToastTimerRef.current = setTimeout(() => {
+      modeToastTimerRef.current = null;
+      setModeToast(null);
+    }, 1500);
+  }, [playMode, cyclePlayMode]);
+
+  useEffect(() => {
+    return () => {
+      if (modeToastTimerRef.current) clearTimeout(modeToastTimerRef.current);
+    };
+  }, []);
 
   const handleOpenMv = useCallback(() => {
     if (!currentTrack) return;
@@ -345,19 +366,27 @@ export default function FullScreenPlayer() {
           style={[
             styles.secondaryControl,
             isCompactLandscape && styles.secondaryControlCompact,
+            playMode !== 'sequence' && styles.activeModeControl,
           ]}
-          onPress={() => void cyclePlayMode()}
+          onPress={handleCyclePlayMode}
           accessibilityLabel={modeMeta.label}
         >
-          <Ionicons
-            name={modeMeta.icon}
-            size={isCompactLandscape ? 18 : 20}
-            color={
-              playMode === 'sequence'
-                ? 'rgba(255, 255, 255, 0.46)'
-                : '#FFFFFF'
-            }
-          />
+          <View style={styles.modeIconWrap}>
+            <Ionicons
+              name={modeMeta.icon}
+              size={isCompactLandscape ? 19 : 21}
+              color={
+                playMode === 'sequence'
+                  ? 'rgba(255, 255, 255, 0.50)'
+                  : '#FFFFFF'
+              }
+            />
+            {playMode === 'loop' ? (
+              <View style={styles.loopOneBadge}>
+                <Text style={styles.loopOneText}>1</Text>
+              </View>
+            ) : null}
+          </View>
         </Pressable>
 
         <Pressable
@@ -821,6 +850,19 @@ export default function FullScreenPlayer() {
         </Pressable>
       </Animated.View>
 
+      {modeToast ? (
+        <View pointerEvents="none" style={styles.modeToastWrap}>
+          <View style={styles.modeToastPill}>
+            <Ionicons
+              name={modeMeta.icon}
+              size={14}
+              color="#FFFFFF"
+            />
+            <Text style={styles.modeToastText}>{modeToast}</Text>
+          </View>
+        </View>
+      ) : null}
+
       <QueueModal visible={queueVisible} onClose={handleCloseQueue} />
       <CommentsModal
         visible={commentsVisible}
@@ -1056,6 +1098,56 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+  },
+  activeModeControl: {
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  modeIconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 24,
+    height: 24,
+  },
+  loopOneBadge: {
+    position: 'absolute',
+    right: -3,
+    top: -3,
+    minWidth: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 2,
+  },
+  loopOneText: {
+    color: '#0B0E14',
+    fontSize: 9,
+    fontWeight: '800',
+    lineHeight: 11,
+  },
+  modeToastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 56,
+    alignItems: 'center',
+    zIndex: 90,
+  },
+  modeToastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(12, 16, 26, 0.78)',
+  },
+  modeToastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
   },
   primaryPlayBtn: {
     width: 56,
