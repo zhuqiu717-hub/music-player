@@ -44,21 +44,49 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install JS dependencies
         run: npm ci
 
-      - name: Install required Android SDK / NDK versions
+      - name: Setup & install required Android SDK / NDK versions
         run: |
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK not found at $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using Android SDK at: $SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "Downloading Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-unpack
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdline-unpack/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-unpack
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+
           TOML="node_modules/react-native/gradle/libs.versions.toml"
           COMPILE_SDK=$(grep -E '^compileSdk\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           BUILD_TOOLS=$(grep -E '^buildTools\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           NDK_VER=$(grep -E '^ndkVersion\s*=' "$TOML" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           echo "Detected: compileSdk=${COMPILE_SDK}, buildTools=${BUILD_TOOLS}, ndk=${NDK_VER}"
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VER}" "platform-tools"
+
+          mkdir -p "$SDK_ROOT/licenses"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-${COMPILE_SDK}" \
+            "build-tools;${BUILD_TOOLS}" \
+            "ndk;${NDK_VER}" \
+            "platform-tools" \
+            "cmake;3.22.1"
 
       - name: Generate placeholder demo assets for gitignored media
         run: |
