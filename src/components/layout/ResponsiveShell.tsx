@@ -1,0 +1,535 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { usePathname, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  OriginMotionView,
+  type MotionPreset,
+} from '@/components/common/OriginMotionView';
+import { MiniPlayerBar } from '@/components/layout/MiniPlayerBar';
+import { useResponsive } from '@/hooks/useResponsive';
+import { THEME_PALETTES } from '@/theme/palettes';
+import { playerOverlayProgress } from '@/theme/playerTransition';
+import { theme } from '@/theme/tokens';
+import { useAppTheme } from '@/theme/useAppTheme';
+
+const RAIL_ITEM_SIZE = 58;
+
+interface NavItem {
+  key: 'library' | 'search' | 'settings';
+  label: string;
+  href: '/' | '/search' | '/settings';
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    key: 'library',
+    label: '音乐',
+    href: '/',
+    icon: 'musical-notes-outline',
+    activeIcon: 'musical-notes',
+  },
+  {
+    key: 'search',
+    label: '搜索',
+    href: '/search',
+    icon: 'search-outline',
+    activeIcon: 'search',
+  },
+  {
+    key: 'settings',
+    label: '设置',
+    href: '/settings',
+    icon: 'extension-puzzle-outline',
+    activeIcon: 'extension-puzzle',
+  },
+];
+
+function resolveActiveKey(pathname: string): NavItem['key'] {
+  if (pathname.startsWith('/search')) return 'search';
+  if (pathname.startsWith('/settings')) return 'settings';
+  return 'library';
+}
+
+function getRouteOrder(pathname: string): number {
+  if (pathname.startsWith('/playlist/')) return 10;
+  if (pathname.startsWith('/search')) return 1;
+  if (pathname.startsWith('/settings')) return 2;
+  return 0;
+}
+
+interface ResponsiveShellProps {
+  children: React.ReactNode;
+}
+
+/**
+ * 极简平板无文字纯图标导轨壳层：
+ * - >= 600dp：82dp 极窄左侧导轨，去除顶部图标与文字标签，纯大图标居中排版 + 液滴流水状下滑选中动效
+ * - < 600dp（分屏/小窗）：自动退化为底部导航栏
+ */
+export function ResponsiveShell({ children }: ResponsiveShellProps) {
+  const { isTablet } = useResponsive();
+  const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const router = useRouter();
+  const { paletteId, colors, setThemePalette } = useAppTheme();
+
+  // 全屏播放页 (/player) 与主界面共享 playerOverlayProgress 物理动画值：
+  // 打开/关闭/跟手下拉播放页时，主界面不再触发独立的二次转场，而是与播放页逐帧同步浮现与聚焦。
+  const lastMainPathRef = useRef<string>(pathname === '/player' ? '/' : pathname);
+  if (pathname !== '/player') {
+    lastMainPathRef.current = pathname;
+  }
+  const effectiveMainPath = lastMainPathRef.current;
+
+  const activeKey = resolveActiveKey(effectiveMainPath);
+  const activeNavIndex = Math.max(
+    0,
+    NAV_ITEMS.findIndex((item) => item.key === activeKey)
+  );
+  const isPlaylistImmersion = effectiveMainPath.startsWith('/playlist/');
+
+  // 与播放页严格同步的主界面纵深位移、微缩放、明暗与模糊雾面
+  const coupledMainTranslateY = playerOverlayProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 26],
+  });
+  const coupledMainScale = playerOverlayProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.945],
+  });
+  const coupledMainOpacity = playerOverlayProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.42],
+  });
+  const coupledBlurVeilOpacity = playerOverlayProgress.interpolate({
+    inputRange: [0, 0.15, 1],
+    outputRange: [0, 0.25, 1],
+  });
+
+  // 动态记录每个图标槽位的真实 Y 坐标，驱动液滴流水状滑落动效
+  const [slotYs, setSlotYs] = useState<Record<number, number>>({});
+  const indicatorReadyRef = useRef(false);
+  const prevIndexRef = useRef(activeNavIndex);
+
+  // 单一液态圆：位置 + 体积守恒拉伸与表面张力果冻回弹（无多余拖尾）
+  const mainY = useRef(new Animated.Value(0)).current;
+  const mainScaleY = useRef(new Animated.Value(1)).current;
+  const mainScaleX = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const targetY = slotYs[activeNavIndex];
+    if (targetY === undefined) return;
+
+    if (!indicatorReadyRef.current) {
+      indicatorReadyRef.current = true;
+      prevIndexRef.current = activeNavIndex;
+      mainY.setValue(targetY);
+      return;
+    }
+
+    const prevIndex = prevIndexRef.current;
+    prevIndexRef.current = activeNavIndex;
+    const stepSpan = Math.max(1, Math.abs(activeNavIndex - prevIndex));
+    const stretchY = stepSpan > 1 ? 1.44 : 1.28;
+    const pinchX = stepSpan > 1 ? 0.72 : 0.8;
+
+    mainY.stopAnimation();
+    mainScaleY.stopAnimation();
+    mainScaleX.stopAnimation();
+
+    Animated.parallel([
+      // 整个圆如液滴般顺滑流动到位
+      Animated.spring(mainY, {
+        toValue: targetY,
+        stiffness: 145,
+        damping: 18,
+        mass: 1.05,
+        useNativeDriver: true,
+      }),
+      // 纵轴：液态拉长 -> 到位柔和压扁 -> 水面张力微颤回弹
+      Animated.sequence([
+        Animated.timing(mainScaleY, {
+          toValue: stretchY,
+          duration: 155,
+          easing: Easing.bezier(0.22, 0.8, 0.36, 1),
+          useNativeDriver: true,
+        }),
+        Animated.timing(mainScaleY, {
+          toValue: 0.89,
+          duration: 125,
+          easing: Easing.bezier(0.4, 0, 0.2, 1),
+          useNativeDriver: true,
+        }),
+        Animated.spring(mainScaleY, {
+          toValue: 1,
+          stiffness: 190,
+          damping: 11,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]),
+      // 横轴：体积守恒同步收腰 -> 到位微胀 -> 液态回正
+      Animated.sequence([
+        Animated.timing(mainScaleX, {
+          toValue: pinchX,
+          duration: 155,
+          easing: Easing.bezier(0.22, 0.8, 0.36, 1),
+          useNativeDriver: true,
+        }),
+        Animated.timing(mainScaleX, {
+          toValue: 1.11,
+          duration: 125,
+          easing: Easing.bezier(0.4, 0, 0.2, 1),
+          useNativeDriver: true,
+        }),
+        Animated.spring(mainScaleX, {
+          toValue: 1,
+          stiffness: 190,
+          damping: 11,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start();
+  }, [activeNavIndex, slotYs, mainY, mainScaleY, mainScaleX]);
+
+  const prevPathRef = useRef<string>(effectiveMainPath);
+  const motionPreset: MotionPreset = useMemo(() => {
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = effectiveMainPath;
+
+    if (prevPath === effectiveMainPath) return 'none';
+    if (effectiveMainPath.startsWith('/playlist/')) return 'zoomRise';
+    return 'blurFocus';
+  }, [effectiveMainPath]);
+
+  const navigate = (href: NavItem['href']) => {
+    if (
+      (href === '/' && activeKey === 'library' && pathname === '/') ||
+      (href !== '/' && pathname === href)
+    ) {
+      return;
+    }
+    router.replace(href);
+  };
+
+  if (isTablet) {
+    return (
+      <LinearGradient
+        colors={colors.canvasGradient}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.tabletRoot}
+      >
+        <View
+          style={[
+            styles.sidebar,
+            {
+              backgroundColor: colors.isDark ? colors.sidebarBg : 'transparent',
+              paddingTop: insets.top + theme.spacing.xl,
+              paddingBottom: insets.bottom + theme.spacing.lg,
+              paddingLeft: insets.left,
+            },
+          ]}
+        >
+          {/* 纯图标居中导轨：无顶部图标、无文字标签，单一液态圆顺滑流动 */}
+          <View style={styles.railNavList}>
+            {slotYs[activeNavIndex] !== undefined ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.dropletMain,
+                  {
+                    backgroundColor: colors.sidebarActiveBg,
+                    transform: [
+                      { translateY: mainY },
+                      { scaleX: mainScaleX },
+                      { scaleY: mainScaleY },
+                    ],
+                  },
+                ]}
+              />
+            ) : null}
+
+            {NAV_ITEMS.map((item, idx) => {
+              const active = activeKey === item.key;
+              return (
+                <Pressable
+                  key={item.key}
+                  onLayout={(e) => {
+                    const y = e.nativeEvent.layout.y;
+                    setSlotYs((prev) =>
+                      prev[idx] === y ? prev : { ...prev, [idx]: y }
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.railItem,
+                    pressed && !active && { backgroundColor: colors.surfaceSubtle },
+                  ]}
+                  onPress={() => navigate(item.href)}
+                  accessibilityLabel={item.label}
+                >
+                  <Ionicons
+                    name={active ? item.activeIcon : item.icon}
+                    size={28}
+                    color={active ? colors.sidebarActiveText : colors.textSecondary}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* 底部 2x2 黑曜棱镜快捷色点 */}
+          <View style={styles.quickPaletteGrid}>
+            {THEME_PALETTES.map((p) => {
+              const selected = p.id === paletteId;
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => void setThemePalette(p.id)}
+                  accessibilityLabel={`切换主题：${p.name}`}
+                  style={[
+                    styles.quickDotOuter,
+                    selected && { backgroundColor: colors.accentSoft },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.quickDotInner,
+                      { backgroundColor: p.previewCanvas },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.quickDotAccent,
+                        { backgroundColor: p.previewAccent },
+                      ]}
+                    />
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <Animated.View
+          renderToHardwareTextureAndroid
+          style={[
+            styles.tabletMainColumn,
+            {
+              paddingTop: isPlaylistImmersion ? 0 : insets.top,
+              paddingRight: isPlaylistImmersion ? 0 : insets.right,
+              opacity: coupledMainOpacity,
+              transform: [
+                { translateY: coupledMainTranslateY },
+                { scale: coupledMainScale },
+              ],
+            },
+          ]}
+        >
+          <View style={[styles.contentSlot, isPlaylistImmersion && styles.immersionFrame]}>
+            <OriginMotionView motionKey={effectiveMainPath} preset={motionPreset}>
+              {children}
+            </OriginMotionView>
+          </View>
+          <MiniPlayerBar />
+
+          {/* 与播放页同频联动的景深柔雾层：播放页下拉时同步由朦胧散为清晰 */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: coupledBlurVeilOpacity,
+                backgroundColor: colors.isDark
+                  ? 'rgba(8, 10, 16, 0.34)'
+                  : 'rgba(238, 242, 248, 0.36)',
+              },
+            ]}
+          />
+        </Animated.View>
+      </LinearGradient>
+    );
+  }
+
+  return (
+    <LinearGradient
+      colors={colors.canvasGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={[styles.compactRoot, { paddingTop: isPlaylistImmersion ? 0 : insets.top }]}
+    >
+      <Animated.View
+        renderToHardwareTextureAndroid
+        style={[
+          styles.contentSlot,
+          {
+            opacity: coupledMainOpacity,
+            transform: [
+              { translateY: coupledMainTranslateY },
+              { scale: coupledMainScale },
+            ],
+          },
+        ]}
+      >
+        <OriginMotionView motionKey={effectiveMainPath} preset={motionPreset}>
+          {children}
+        </OriginMotionView>
+        <MiniPlayerBar />
+      </Animated.View>
+
+      <View
+        style={[
+          styles.bottomTabs,
+          {
+            backgroundColor: colors.bottomTabBg,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
+          },
+        ]}
+      >
+        {NAV_ITEMS.map((item) => {
+          const active = activeKey === item.key;
+          return (
+            <Pressable
+              key={item.key}
+              style={styles.bottomTabItem}
+              onPress={() => navigate(item.href)}
+            >
+              <View
+                style={[
+                  styles.bottomIconPill,
+                  active && { backgroundColor: colors.sidebarActiveBg },
+                ]}
+              >
+                <Ionicons
+                  name={active ? item.activeIcon : item.icon}
+                  size={22}
+                  color={active ? colors.sidebarActiveText : colors.textSecondary}
+                />
+              </View>
+              <Text
+                style={[
+                  styles.bottomTabLabel,
+                  { color: active ? colors.textPrimary : colors.textMuted },
+                  active && styles.bottomTabLabelActive,
+                ]}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </LinearGradient>
+  );
+}
+
+const styles = StyleSheet.create({
+  tabletRoot: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  sidebar: {
+    width: theme.layout.sidebarWidth,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+  },
+  railNavList: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 36,
+    position: 'relative',
+  },
+  dropletMain: {
+    position: 'absolute',
+    top: 0,
+    width: RAIL_ITEM_SIZE,
+    height: RAIL_ITEM_SIZE,
+    borderRadius: RAIL_ITEM_SIZE / 2,
+  },
+  railItem: {
+    width: RAIL_ITEM_SIZE,
+    height: RAIL_ITEM_SIZE,
+    borderRadius: RAIL_ITEM_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickPaletteGrid: {
+    width: 60,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 6,
+  },
+  quickDotOuter: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickDotInner: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  quickDotAccent: {
+    width: 8.5,
+    height: 8.5,
+    borderTopLeftRadius: 4,
+  },
+  tabletMainColumn: {
+    flex: 1,
+    position: 'relative',
+  },
+  immersionFrame: {
+    overflow: 'hidden',
+  },
+  compactRoot: {
+    flex: 1,
+  },
+  contentSlot: {
+    flex: 1,
+    position: 'relative',
+  },
+  bottomTabs: {
+    flexDirection: 'row',
+    paddingTop: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+  },
+  bottomTabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  bottomIconPill: {
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+  },
+  bottomTabLabel: {
+    ...theme.typography.micro,
+  },
+  bottomTabLabelActive: {
+    fontWeight: '600',
+  },
+});

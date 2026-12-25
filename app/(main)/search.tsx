@@ -1,0 +1,294 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { FramelessButton } from '@/components/common/FramelessButton';
+import { TrackRow } from '@/components/music/TrackRow';
+import { pluginManager } from '@/core/plugin/PluginManager';
+import { usePlayerStore } from '@/store/playerStore';
+import { usePluginStore } from '@/store/pluginStore';
+import { commonStyles } from '@/theme/commonStyles';
+import { theme } from '@/theme/tokens';
+import { useAppTheme } from '@/theme/useAppTheme';
+import type { MusicItem } from '@/types/plugin';
+
+const QUICK_KEYWORDS = ['Yellow', '星梦', 'tsuki', 'One More Light'];
+
+export default function SearchScreen() {
+  const router = useRouter();
+  const { colors } = useAppTheme();
+  const plugins = usePluginStore((s) => s.plugins);
+  const syncFromManager = usePluginStore((s) => s.syncFromManager);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const status = usePlayerStore((s) => s.status);
+  const playTrack = usePlayerStore((s) => s.playTrack);
+  const addToQueue = usePlayerStore((s) => s.addToQueue);
+
+  const enabledPlugins = useMemo(
+    () => plugins.filter((p) => p.enabled),
+    [plugins]
+  );
+
+  const pluginNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    plugins.forEach((p) => {
+      map[p.id] = p.name;
+    });
+    return map;
+  }, [plugins]);
+
+  const [selectedPluginId, setSelectedPluginId] = useState<string>('all');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<MusicItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [searchErrors, setSearchErrors] = useState<Array<{ pluginId: string; error: string }>>([]);
+
+  const runSearch = async (keyword = query, targetPlugin = selectedPluginId) => {
+    setSearching(true);
+    setHasSearched(true);
+    setSearchErrors([]);
+
+    if (targetPlugin === 'all') {
+      const { items, errors } = await pluginManager.searchAllEnabled(keyword);
+      syncFromManager();
+      setResults(items);
+      setSearchErrors(errors);
+    } else {
+      const res = await pluginManager.safeSearch(targetPlugin, keyword);
+      syncFromManager();
+      setResults(res.ok && res.data ? res.data : []);
+      setSearchErrors(
+        res.ok || !res.error ? [] : [{ pluginId: targetPlugin, error: res.error }]
+      );
+    }
+
+    setSearching(false);
+  };
+
+  return (
+    <View style={commonStyles.screenContainer}>
+      <View style={styles.topPanel}>
+        <View>
+          <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
+            搜索音源
+          </Text>
+          <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+            支持单插件精准检索或跨插件聚合搜歌
+          </Text>
+        </View>
+
+        {/* 无框静息、选中显色：与左侧导航栏同一套视觉语言 */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
+          <FramelessButton
+            label={`聚合搜索 (${enabledPlugins.length})`}
+            active={selectedPluginId === 'all'}
+            onPress={() => {
+              setSelectedPluginId('all');
+              if (hasSearched) void runSearch(query, 'all');
+            }}
+          />
+
+          {enabledPlugins.map((plugin) => (
+            <FramelessButton
+              key={plugin.id}
+              label={plugin.name}
+              active={selectedPluginId === plugin.id}
+              onPress={() => {
+                setSelectedPluginId(plugin.id);
+                if (hasSearched) void runSearch(query, plugin.id);
+              }}
+            />
+          ))}
+        </ScrollView>
+
+        <View
+          style={[
+            styles.searchBar,
+            { backgroundColor: colors.surface },
+          ]}
+        >
+          <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+          <TextInput
+            style={[styles.searchInput, { color: colors.textPrimary }]}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="输入歌名、歌手，或留空搜索演示曲库..."
+            placeholderTextColor={colors.textMuted}
+            returnKeyType="search"
+            onSubmitEditing={() => void runSearch()}
+          />
+          {query.length > 0 ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+          <FramelessButton
+            label="搜索"
+            active
+            onPress={() => void runSearch()}
+          />
+        </View>
+
+        <View style={styles.quickRow}>
+          <Text style={[styles.quickLabel, { color: colors.textMuted }]}>
+            快速试搜
+          </Text>
+          {QUICK_KEYWORDS.map((kw) => (
+            <FramelessButton
+              key={kw}
+              label={kw}
+              size="sm"
+              active={query.trim().toLowerCase() === kw.toLowerCase()}
+              onPress={() => {
+                setQuery(kw);
+                void runSearch(kw, selectedPluginId);
+              }}
+            />
+          ))}
+        </View>
+
+        {searchErrors.length > 0 ? (
+          <View style={[styles.errorBanner, { backgroundColor: colors.dangerSoft }]}>
+            <Text style={[styles.errorText, { color: colors.danger }]}>
+              部分插件异常（已隔离）：
+              {searchErrors.map((e) => `${e.pluginId}: ${e.error}`).join('；')}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <FlatList
+        data={results}
+        keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListEmptyComponent={
+          searching ? (
+            <View style={commonStyles.emptyState}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                正在向音源插件查询...
+              </Text>
+            </View>
+          ) : hasSearched ? (
+            <View style={commonStyles.emptyState}>
+              <Ionicons name="search-outline" size={32} color={colors.textMuted} />
+              <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                未找到匹配曲目
+              </Text>
+              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                换个关键词试试，或点击上方快捷词验证测试曲
+              </Text>
+            </View>
+          ) : (
+            <View style={commonStyles.emptyState}>
+              <Ionicons name="sparkles-outline" size={30} color={colors.textMuted} />
+              <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                无边界跨插件搜歌
+              </Text>
+              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                直接点「搜索」即可列出内置 4 首中/英/日/纯音乐测试曲目
+              </Text>
+            </View>
+          )
+        }
+        renderItem={({ item, index }) => {
+          const isActive =
+            currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
+          return (
+            <TrackRow
+              track={item}
+              index={index}
+              isActive={isActive}
+              isPlaying={isActive && status === 'playing'}
+              pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
+              onPress={() => {
+                void playTrack(item, results);
+                router.push('/player');
+              }}
+              onAddToQueue={() => void addToQueue(item)}
+            />
+          );
+        }}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  topPanel: {
+    paddingHorizontal: theme.spacing.xl,
+    paddingTop: theme.spacing.lg,
+    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.md,
+    maxWidth: theme.layout.contentMaxWidth,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  pageTitle: {
+    ...theme.typography.display,
+  },
+  pageSubtitle: {
+    ...theme.typography.caption,
+    marginTop: 2,
+  },
+  filterRow: {
+    gap: 4,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingLeft: theme.spacing.lg,
+    paddingRight: 8,
+    height: 50,
+    borderRadius: theme.radius.lg,
+    ...theme.shadows.soft,
+  },
+  searchInput: {
+    flex: 1,
+    ...theme.typography.body,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  quickLabel: {
+    ...theme.typography.micro,
+    marginRight: 4,
+  },
+  errorBanner: {
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.md,
+  },
+  errorText: {
+    ...theme.typography.caption,
+  },
+  listContent: {
+    paddingHorizontal: theme.spacing.xl,
+    paddingBottom: theme.layout.miniPlayerHeight + theme.spacing.xxl,
+    maxWidth: theme.layout.contentMaxWidth,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  separator: {
+    height: 4,
+  },
+});

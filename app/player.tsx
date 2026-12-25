@@ -1,0 +1,720 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  PanResponder,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
+import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { AnimatedAlbumDeck } from '@/components/player/AnimatedAlbumDeck';
+import { LyricView } from '@/components/player/LyricView';
+import { ProgressSlider } from '@/components/player/ProgressSlider';
+import { QueueModal } from '@/components/player/QueueModal';
+import { useResponsive } from '@/hooks/useResponsive';
+import { usePlayerStore } from '@/store/playerStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { originMotion } from '@/theme/motion';
+import { playerOverlayProgress } from '@/theme/playerTransition';
+import { theme } from '@/theme/tokens';
+import type { PlayMode } from '@/types/player';
+import { useArtworkPalette } from '@/utils/artworkColor';
+
+function getPlayModeMeta(mode: PlayMode): {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+} {
+  switch (mode) {
+    case 'loop':
+      return { icon: 'repeat', label: '单曲循环' };
+    case 'shuffle':
+      return { icon: 'shuffle', label: '随机播放' };
+    default:
+      return { icon: 'repeat-outline', label: '列表顺序' };
+  }
+}
+
+/**
+ * 全屏沉浸播放页（OriginOS 物理滑动转场 + 切歌封面左出下浮 + 纯音乐统一右侧留白）：
+ * - 切歌时：旧专辑封面左移渐隐，新专辑封面从其下方伴随弹簧阻尼自然浮现
+ * - 纯音乐：保持与常规歌曲一致的左侧封面与右侧标题结构，右侧歌词区自然留白不显示歌词
+ * - 进入/返回主界面：OriginOS 物理弹簧上滑展开、下滑轻缩放收起，支持顶部手柄下拉跟手打断返回
+ */
+export default function FullScreenPlayer() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width, height, isPlayerSplitLayout } = useResponsive();
+  const [queueVisible, setQueueVisible] = useState(false);
+  const [cleanMode, setCleanMode] = useState(false);
+  const chromeOpacity = useRef(new Animated.Value(1)).current;
+
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const status = usePlayerStore((s) => s.status);
+  const positionMs = usePlayerStore((s) => s.positionMs);
+  const durationMs = usePlayerStore((s) => s.durationMs);
+  const playMode = usePlayerStore((s) => s.playMode);
+  const parsedLyric = usePlayerStore((s) => s.parsedLyric);
+  const lyricLoading = usePlayerStore((s) => s.lyricLoading);
+  const errorMessage = usePlayerStore((s) => s.errorMessage);
+  const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
+  const next = usePlayerStore((s) => s.next);
+  const previous = usePlayerStore((s) => s.previous);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+  const clearError = usePlayerStore((s) => s.clearError);
+
+  const showTranslation = useSettingsStore((s) => s.showTranslation);
+  const showRomanization = useSettingsStore((s) => s.showRomanization);
+  const toggleTranslation = useSettingsStore((s) => s.toggleTranslation);
+  const toggleRomanization = useSettingsStore((s) => s.toggleRomanization);
+
+  // 与主界面共享同一条物理进度值（0 = 收起回到主界面，1 = 全屏展开）
+  const isDismissingRef = useRef(false);
+
+  // 切歌时曲目标题与歌手微错峰淡入
+  const metaAnim = useRef(new Animated.Value(1)).current;
+  const currentTrackKey = currentTrack
+    ? `${currentTrack.pluginId}::${currentTrack.id}`
+    : 'none';
+
+  useEffect(() => {
+    playerOverlayProgress.stopAnimation();
+    playerOverlayProgress.setValue(0);
+    Animated.timing(playerOverlayProgress, {
+      toValue: 1,
+      duration: 500,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+
+    return () => {
+      playerOverlayProgress.stopAnimation();
+      playerOverlayProgress.setValue(0);
+    };
+  }, []);
+
+  const toggleCleanMode = useCallback(() => {
+    setCleanMode((prev) => {
+      const next = !prev;
+      chromeOpacity.stopAnimation();
+      Animated.timing(chromeOpacity, {
+        toValue: next ? 0 : 1,
+        duration: 420,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      }).start();
+      return next;
+    });
+  }, [chromeOpacity]);
+
+  useEffect(() => {
+    metaAnim.stopAnimation();
+    metaAnim.setValue(0);
+    Animated.sequence([
+      Animated.delay(originMotion.staggerMs),
+      Animated.spring(metaAnim, {
+        toValue: 1,
+        ...originMotion.pageSpring,
+      }),
+    ]).start();
+  }, [currentTrackKey, metaAnim]);
+
+  const dismissPlayer = useCallback(() => {
+    if (isDismissingRef.current) return;
+    isDismissingRef.current = true;
+
+    // 播放页下滑与底层主界面上浮聚焦由同一条 playerOverlayProgress 同步完成
+    Animated.timing(playerOverlayProgress, {
+      toValue: 0,
+      duration: 460,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start(() => {
+      router.back();
+    });
+  }, [router]);
+
+  // 顶部手柄区支持跟手下拉收起：下拉每一像素都同步驱动底层主界面浮现与聚焦
+  const handlePanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_, gesture) => {
+          if (gesture.dy >= 0) {
+            const dragRange = Math.max(240, height * 0.42);
+            const nextProgress = Math.max(0, Math.min(1, 1 - gesture.dy / dragRange));
+            playerOverlayProgress.setValue(nextProgress);
+          }
+        },
+        onPanResponderRelease: (_, gesture) => {
+          if (gesture.dy > 82 || gesture.vy > 0.7) {
+            dismissPlayer();
+          } else {
+            Animated.spring(playerOverlayProgress, {
+              toValue: 1,
+              ...originMotion.pageSpring,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(playerOverlayProgress, {
+            toValue: 1,
+            ...originMotion.pageSpring,
+          }).start();
+        },
+      }),
+    [height, dismissPlayer]
+  );
+
+  const isPlaying = status === 'playing';
+  const isBusy = status === 'loading' || status === 'buffering';
+  const isInstrumental = !lyricLoading && parsedLyric.mode === 'instrumental';
+  const modeMeta = getPlayModeMeta(playMode);
+  const fallbackTint =
+    typeof currentTrack?.extra?.accentTint === 'string'
+      ? currentTrack.extra.accentTint
+      : undefined;
+  const artworkPalette = useArtworkPalette(currentTrack?.coverUrl, fallbackTint);
+
+  // 大幅放大专辑封面尺寸：横屏占视口高度约 64%（最高 500dp），更有沉浸压迫感
+  const splitCoverSize = Math.round(
+    Math.min(500, Math.max(300, Math.min(width * 0.43, height * 0.64)))
+  );
+  const portraitCoverSize = Math.round(
+    Math.min(340, Math.max(220, Math.min(width * 0.72, height * 0.42)))
+  );
+
+  const sheetTranslateY = playerOverlayProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [Math.min(130, Math.round(height * 0.16)), 0],
+  });
+  const sheetScale = playerOverlayProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.97, 1],
+  });
+  const sheetOpacity = playerOverlayProgress.interpolate({
+    inputRange: [0, 0.35, 1],
+    outputRange: [0, 0.84, 1],
+  });
+  const metaTranslateY = metaAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [12, 0],
+  });
+
+  const controlsBlock = (
+    <Animated.View
+      pointerEvents={cleanMode ? 'none' : 'auto'}
+      style={[styles.controlsSection, { opacity: chromeOpacity }]}
+    >
+      <ProgressSlider
+        positionMs={positionMs}
+        durationMs={durationMs}
+        accentColor={artworkPalette.glowColor}
+        onSeek={(ms) => void seekTo(ms)}
+        disabled={!currentTrack}
+      />
+
+      <View style={styles.transportRow}>
+        <Pressable
+          style={styles.secondaryControl}
+          onPress={() => void cyclePlayMode()}
+          accessibilityLabel={modeMeta.label}
+        >
+          <Ionicons
+            name={modeMeta.icon}
+            size={20}
+            color={
+              playMode === 'sequence'
+                ? 'rgba(255, 255, 255, 0.46)'
+                : '#FFFFFF'
+            }
+          />
+        </Pressable>
+
+        <Pressable
+          style={styles.secondaryControl}
+          disabled={!currentTrack}
+          onPress={() => void previous()}
+          accessibilityLabel="上一首"
+        >
+          <Ionicons name="play-skip-back" size={26} color="#FFFFFF" />
+        </Pressable>
+
+        <Pressable
+          style={styles.primaryPlayBtn}
+          disabled={!currentTrack}
+          onPress={() => void togglePlayPause()}
+          accessibilityLabel={isPlaying ? '暂停' : '播放'}
+        >
+          {isBusy ? (
+            <ActivityIndicator color="#0C1724" />
+          ) : (
+            <Ionicons
+              name={isPlaying ? 'pause' : 'play'}
+              size={27}
+              color="#0C1724"
+            />
+          )}
+        </Pressable>
+
+        <Pressable
+          style={styles.secondaryControl}
+          disabled={!currentTrack}
+          onPress={() => void next()}
+          accessibilityLabel="下一首"
+        >
+          <Ionicons name="play-skip-forward" size={26} color="#FFFFFF" />
+        </Pressable>
+
+        <Pressable
+          style={styles.secondaryControl}
+          onPress={() => setQueueVisible(true)}
+          accessibilityLabel="打开播放队列"
+        >
+          <Ionicons
+            name="list-outline"
+            size={22}
+            color="rgba(255, 255, 255, 0.72)"
+          />
+        </Pressable>
+      </View>
+    </Animated.View>
+  );
+
+  return (
+    <View style={styles.modalBackdrop}>
+      <StatusBar style="light" />
+
+      <Animated.View
+        renderToHardwareTextureAndroid
+        style={[
+          styles.sheetRoot,
+          {
+            opacity: sheetOpacity,
+            transform: [{ translateY: sheetTranslateY }, { scale: sheetScale }],
+          },
+        ]}
+      >
+        {/* 整屏统一无边界氛围画布（切歌 880ms 交叉淡变 + 自动封面主色光晕） */}
+        <AmbientBackdrop
+          artworkUri={currentTrack?.coverUrl}
+          tintColor={artworkPalette.backdropTint}
+          auraColor={artworkPalette.auraRgba}
+          intensity="player"
+        />
+
+        {/* 轻触空白区域平滑切换「纯净画框模式」（仅留封面 + 歌名 + 歌词） */}
+        <Pressable
+          style={[
+            styles.innerContainer,
+            {
+              paddingTop: insets.top + theme.spacing.md,
+              paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
+              paddingLeft: insets.left + theme.spacing.xl,
+              paddingRight: insets.right + theme.spacing.xl,
+            },
+          ]}
+          onPress={toggleCleanMode}
+        >
+          {/* 顶部跟手下拉收起区（点按或向下轻滑即可伴随联动动效退回主界面） */}
+          <Animated.View
+            pointerEvents={cleanMode ? 'none' : 'auto'}
+            style={[styles.topHandleRow, { opacity: chromeOpacity }]}
+            {...handlePanResponder.panHandlers}
+          >
+            <Pressable
+              style={styles.backHit}
+              onPress={dismissPlayer}
+              accessibilityLabel="收起播放页"
+            >
+              <View style={styles.handlePill} />
+            </Pressable>
+          </Animated.View>
+
+          {errorMessage ? (
+            <View style={styles.errorToast}>
+              <Text style={styles.errorToastText} numberOfLines={2}>
+                {errorMessage}
+              </Text>
+              <Pressable onPress={clearError} hitSlop={8}>
+                <Ionicons name="close" size={16} color="#FCA5A5" />
+              </Pressable>
+            </View>
+          ) : null}
+
+          {!currentTrack ? (
+            <View style={styles.emptyWrap}>
+              <CoverArtwork size={180} borderRadius={theme.radius.lg} dark />
+              <Text style={styles.emptyTitle}>当前没有正在播放的曲目</Text>
+              <Text style={styles.emptySubtitle}>
+                返回「我的音乐」或歌单专辑滚动页点击任意封面开始播放
+              </Text>
+              <Pressable style={styles.returnPill} onPress={dismissPlayer}>
+                <Text style={styles.returnPillText}>返回选曲</Text>
+              </Pressable>
+            </View>
+          ) : isPlayerSplitLayout ? (
+            /* 横屏/平板统一无边框布局：纯音乐与有词曲位置完全一致，纯音乐时右侧仅不显示歌词 */
+            <View style={styles.splitStage}>
+              <View style={[styles.leftStage, { width: splitCoverSize }]}>
+                <AnimatedAlbumDeck
+                  track={currentTrack}
+                  size={splitCoverSize}
+                  isPlaying={isPlaying}
+                  borderRadius={16}
+                />
+                {controlsBlock}
+              </View>
+
+              <View style={styles.rightStage}>
+                <Animated.View
+                  style={[
+                    styles.rightHeaderRow,
+                    {
+                      opacity: metaAnim,
+                      transform: [{ translateY: metaTranslateY }],
+                    },
+                  ]}
+                >
+                  <View style={styles.rightTitleGroup}>
+                    <Text style={styles.rightTitle} numberOfLines={1}>
+                      {currentTrack.title}
+                    </Text>
+                    <Text style={styles.rightArtist} numberOfLines={1}>
+                      {currentTrack.artist}
+                      {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                    </Text>
+                  </View>
+
+                  <Animated.View
+                    pointerEvents={cleanMode ? 'none' : 'auto'}
+                    style={[styles.rightActions, { opacity: chromeOpacity }]}
+                  >
+                    <Pressable
+                      style={styles.ghostIconBtn}
+                      onPress={() => setQueueVisible(true)}
+                      accessibilityLabel="查看队列"
+                    >
+                      <Ionicons name="list" size={20} color="rgba(255,255,255,0.84)" />
+                    </Pressable>
+                    <Pressable
+                      style={styles.ghostIconBtn}
+                      onPress={dismissPlayer}
+                      accessibilityLabel="返回主界面"
+                    >
+                      <Ionicons
+                        name="chevron-down"
+                        size={21}
+                        color="rgba(255,255,255,0.84)"
+                      />
+                    </Pressable>
+                  </Animated.View>
+                </Animated.View>
+
+                {/* 有词曲展示 60fps 逐字扫光 + 准星定位歌词；纯音乐时右侧留白 */}
+                {isInstrumental ? (
+                  <View style={styles.instrumentalQuietArea} />
+                ) : (
+                  <LyricView
+                    parsedLyric={parsedLyric}
+                    positionMs={positionMs}
+                    isPlaying={isPlaying}
+                    accentColor={artworkPalette.glowColor}
+                    loading={lyricLoading}
+                    showTranslation={showTranslation}
+                    showRomanization={showRomanization}
+                    onToggleTranslation={() => void toggleTranslation()}
+                    onToggleRomanization={() => void toggleRomanization()}
+                    onSeekTo={(ms) => void seekTo(ms)}
+                  />
+                )}
+              </View>
+            </View>
+          ) : (
+            /* 竖屏/小窗统一布局：纯音乐同样只隐藏歌词区 */
+            <View style={styles.portraitBody}>
+              <View style={styles.portraitHeader}>
+                <AnimatedAlbumDeck
+                  track={currentTrack}
+                  size={isInstrumental ? portraitCoverSize : 68}
+                  isPlaying={isPlaying}
+                  borderRadius={12}
+                />
+                {!isInstrumental ? (
+                  <Animated.View
+                    style={[
+                      styles.portraitMeta,
+                      {
+                        opacity: metaAnim,
+                        transform: [{ translateY: metaTranslateY }],
+                      },
+                    ]}
+                  >
+                    <Text style={styles.portraitTitle} numberOfLines={1}>
+                      {currentTrack.title}
+                    </Text>
+                    <Text style={styles.rightArtist} numberOfLines={1}>
+                      {currentTrack.artist}
+                      {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                    </Text>
+                  </Animated.View>
+                ) : null}
+                {!isInstrumental ? (
+                  <Pressable
+                    style={styles.ghostIconBtn}
+                    onPress={dismissPlayer}
+                    accessibilityLabel="收起播放页"
+                  >
+                    <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {isInstrumental ? (
+                <Animated.View
+                  style={[
+                    styles.portraitInstrumentalMeta,
+                    {
+                      opacity: metaAnim,
+                      transform: [{ translateY: metaTranslateY }],
+                    },
+                  ]}
+                >
+                  <Text style={styles.rightTitle} numberOfLines={2}>
+                    {currentTrack.title}
+                  </Text>
+                  <Text style={styles.rightArtist} numberOfLines={1}>
+                    {currentTrack.artist}
+                    {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                  </Text>
+                </Animated.View>
+              ) : (
+                <View style={styles.portraitLyricArea}>
+                  <LyricView
+                    parsedLyric={parsedLyric}
+                    positionMs={positionMs}
+                    isPlaying={isPlaying}
+                    accentColor={artworkPalette.glowColor}
+                    loading={lyricLoading}
+                    compact
+                    showTranslation={showTranslation}
+                    showRomanization={showRomanization}
+                    onToggleTranslation={() => void toggleTranslation()}
+                    onToggleRomanization={() => void toggleRomanization()}
+                    onSeekTo={(ms) => void seekTo(ms)}
+                  />
+                </View>
+              )}
+
+              {controlsBlock}
+            </View>
+          )}
+        </Pressable>
+      </Animated.View>
+
+      <QueueModal visible={queueVisible} onClose={() => setQueueVisible(false)} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(8, 12, 18, 0.36)',
+  },
+  sheetRoot: {
+    flex: 1,
+    backgroundColor: theme.colors.playerBg,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  innerContainer: {
+    flex: 1,
+  },
+  topHandleRow: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 32,
+    marginBottom: theme.spacing.sm,
+  },
+  backHit: {
+    paddingHorizontal: 44,
+    paddingVertical: 12,
+  },
+  handlePill: {
+    width: 48,
+    height: 4.5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.36)',
+  },
+  errorToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radius.md,
+    backgroundColor: 'rgba(220, 38, 38, 0.28)',
+    marginBottom: theme.spacing.sm,
+    alignSelf: 'center',
+    maxWidth: 540,
+  },
+  errorToastText: {
+    flex: 1,
+    ...theme.typography.caption,
+    color: '#FECACA',
+  },
+  emptyWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.md,
+  },
+  emptyTitle: {
+    ...theme.typography.titleMd,
+    color: '#FFFFFF',
+  },
+  emptySubtitle: {
+    ...theme.typography.body,
+    color: 'rgba(255, 255, 255, 0.56)',
+    textAlign: 'center',
+    maxWidth: 360,
+  },
+  returnPill: {
+    marginTop: theme.spacing.sm,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  returnPillText: {
+    ...theme.typography.caption,
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  splitStage: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 46,
+    maxWidth: 1360,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: theme.spacing.md,
+  },
+  leftStage: {
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  rightStage: {
+    flex: 1,
+    height: '86%',
+    justifyContent: 'flex-start',
+    gap: theme.spacing.md,
+  },
+  rightHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+  },
+  rightTitleGroup: {
+    flex: 1,
+    gap: 3,
+  },
+  rightTitle: {
+    fontSize: 23,
+    lineHeight: 30,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: '#FFFFFF',
+  },
+  rightArtist: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.62)',
+  },
+  rightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ghostIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  instrumentalQuietArea: {
+    flex: 1,
+  },
+  portraitBody: {
+    flex: 1,
+    gap: theme.spacing.md,
+    justifyContent: 'space-between',
+  },
+  portraitHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.md,
+  },
+  portraitMeta: {
+    flex: 1,
+    gap: 3,
+  },
+  portraitTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  portraitInstrumentalMeta: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  portraitLyricArea: {
+    flex: 1,
+  },
+  controlsSection: {
+    width: '100%',
+    gap: theme.spacing.sm,
+  },
+  transportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.xs,
+  },
+  secondaryControl: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryPlayBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...theme.shadows.float,
+  },
+});

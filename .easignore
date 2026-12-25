@@ -1,0 +1,7 @@
+node_modules/
+.expo/
+.expo-verify-dist/
+dist/
+web-build/
+*.log
+.DS_Store

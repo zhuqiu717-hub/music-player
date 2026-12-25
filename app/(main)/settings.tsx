@@ -1,0 +1,455 @@
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { FramelessButton } from '@/components/common/FramelessButton';
+import { AccountVaultSection } from '@/components/settings/AccountVaultSection';
+import { PluginConfigForm } from '@/components/settings/PluginConfigForm';
+import { PluginImportModal } from '@/components/settings/PluginImportModal';
+import { ThemePickerSection } from '@/components/settings/ThemePickerSection';
+import { pluginManager } from '@/core/plugin/PluginManager';
+import { audioService } from '@/services/audio/AudioService';
+import { useLibraryStore } from '@/store/libraryStore';
+import { usePluginStore } from '@/store/pluginStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { commonStyles } from '@/theme/commonStyles';
+import { theme } from '@/theme/tokens';
+import { useAppTheme } from '@/theme/useAppTheme';
+
+const QUALITY_OPTIONS: Array<{ key: 'standard' | 'high' | 'lossless'; label: string }> = [
+  { key: 'standard', label: '标准' },
+  { key: 'high', label: '高品' },
+  { key: 'lossless', label: '无损' },
+];
+
+export default function SettingsScreen() {
+  const { colors } = useAppTheme();
+
+  const plugins = usePluginStore((s) => s.plugins);
+  const configs = usePluginStore((s) => s.configs);
+  const importing = usePluginStore((s) => s.importing);
+  const pluginError = usePluginStore((s) => s.error);
+  const importPluginFromUrl = usePluginStore((s) => s.importPluginFromUrl);
+  const importPluginFromScript = usePluginStore((s) => s.importPluginFromScript);
+  const togglePluginEnabled = usePluginStore((s) => s.togglePluginEnabled);
+  const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
+  const updatePluginConfig = usePluginStore((s) => s.updatePluginConfig);
+  const clearPluginError = usePluginStore((s) => s.clearError);
+
+  const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
+
+  const showTranslation = useSettingsStore((s) => s.showTranslation);
+  const showRomanization = useSettingsStore((s) => s.showRomanization);
+  const preferredQuality = useSettingsStore((s) => s.preferredQuality);
+  const setShowTranslation = useSettingsStore((s) => s.setShowTranslation);
+  const setShowRomanization = useSettingsStore((s) => s.setShowRomanization);
+  const setPreferredQuality = useSettingsStore((s) => s.setPreferredQuality);
+
+  const [importVisible, setImportVisible] = useState(false);
+  const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
+
+  const handleUninstall = (pluginId: string, name: string) => {
+    Alert.alert('卸载音源插件', `确认卸载「${name}」及其本地配置？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '卸载',
+        style: 'destructive',
+        onPress: () => {
+          void uninstallPlugin(pluginId).then(() => fetchPlaylists());
+        },
+      },
+    ]);
+  };
+
+  return (
+    <ScrollView
+      style={commonStyles.screenContainer}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.pageHeader}>
+        <View>
+          <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
+            插件与设置
+          </Text>
+          <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+            黑曜棱镜多主题外观、外部音源脚本管理与歌词默认偏好
+          </Text>
+        </View>
+        <FramelessButton
+          label="导入插件"
+          icon="add"
+          active
+          onPress={() => setImportVisible(true)}
+        />
+      </View>
+
+      {pluginError ? (
+        <View style={[styles.errorBanner, { backgroundColor: colors.dangerSoft }]}>
+          <Text style={[styles.errorText, { color: colors.danger }]}>
+            {pluginError}
+          </Text>
+          <Pressable onPress={clearPluginError} hitSlop={8}>
+            <Ionicons name="close" size={16} color={colors.danger} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* 1. 外观与主题配色 */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          外观与主题配色
+        </Text>
+        <ThemePickerSection />
+      </View>
+
+      {/* 1.5 多平台账号仓（扫码登录与凭证自动续签） */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          多平台账号仓
+        </Text>
+        <AccountVaultSection />
+      </View>
+
+      {/* 2. 已安装音源插件 */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          音源插件 · {plugins.length}
+        </Text>
+
+        {plugins.map((plugin) => {
+          const isExpanded = expandedPluginId === plugin.id;
+          const hasConfig = plugin.configSchema.length > 0;
+          const originLabel =
+            plugin.origin === 'builtin'
+              ? '内置'
+              : plugin.origin === 'url'
+                ? 'URL'
+                : '脚本';
+
+          return (
+            <View
+              key={plugin.id}
+              style={[styles.pluginCard, { backgroundColor: colors.surface }]}
+            >
+              <View style={styles.pluginHeader}>
+                <View style={styles.pluginInfo}>
+                  <Text style={[styles.pluginName, { color: colors.textPrimary }]}>
+                    {plugin.name}
+                  </Text>
+                  <Text style={[styles.pluginMeta, { color: colors.textMuted }]}>
+                    {originLabel} · v{plugin.version} · {plugin.id}
+                  </Text>
+                  {plugin.lastError ? (
+                    <Text style={[styles.pluginErrText, { color: colors.danger }]}>
+                      最近异常（已隔离）：{plugin.lastError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <View style={styles.pluginActions}>
+                  {hasConfig ? (
+                    <FramelessButton
+                      label={isExpanded ? '收起' : '配置'}
+                      icon="options-outline"
+                      size="sm"
+                      active={isExpanded}
+                      onPress={() =>
+                        setExpandedPluginId(isExpanded ? null : plugin.id)
+                      }
+                    />
+                  ) : null}
+
+                  {plugin.origin !== 'builtin' ? (
+                    <Pressable
+                      style={styles.uninstallBtn}
+                      onPress={() => handleUninstall(plugin.id, plugin.name)}
+                      hitSlop={8}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={18}
+                        color={colors.danger}
+                      />
+                    </Pressable>
+                  ) : null}
+
+                  <Switch
+                    value={plugin.enabled}
+                    onValueChange={(value) => {
+                      void togglePluginEnabled(plugin.id, value).then(() =>
+                        fetchPlaylists()
+                      );
+                    }}
+                    trackColor={{
+                      false: colors.surfaceMuted,
+                      true: colors.accent,
+                    }}
+                  />
+                </View>
+              </View>
+
+              {isExpanded && hasConfig ? (
+                <PluginConfigForm
+                  schema={plugin.configSchema}
+                  values={configs[plugin.id] ?? {}}
+                  onSave={async (nextValues) => {
+                    await updatePluginConfig(plugin.id, nextValues);
+                    void fetchPlaylists();
+                  }}
+                  onTestConnection={async () => {
+                    const plRes = await pluginManager.safeGetUserPlaylists(plugin.id);
+                    if (plRes.ok && plRes.data) {
+                      return {
+                        ok: true,
+                        message: `连接成功：同步到 ${plRes.data.length} 个歌单`,
+                      };
+                    }
+                    const searchRes = await pluginManager.safeSearch(plugin.id, 'Yellow');
+                    if (searchRes.ok && searchRes.data) {
+                      return {
+                        ok: true,
+                        message: `搜索接口正常（命中 ${searchRes.data.length} 首）`,
+                      };
+                    }
+                    return {
+                      ok: false,
+                      message: plRes.error || searchRes.error || '无法连接到插件服务',
+                    };
+                  }}
+                />
+              ) : null}
+            </View>
+          );
+        })}
+      </View>
+
+      {/* 3. 歌词与播放偏好 */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          歌词与播放偏好
+        </Text>
+        <View style={[styles.prefCard, { backgroundColor: colors.surface }]}>
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                默认显示中文翻译 [译]
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                外语歌曲含翻译轨时自动展示，单曲播放页随时可切换
+              </Text>
+            </View>
+            <Switch
+              value={showTranslation}
+              onValueChange={(v) => void setShowTranslation(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                默认显示罗马音 / 音译 [音]
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                适配日语、韩语等三轨歌词曲目
+              </Text>
+            </View>
+            <Switch
+              value={showRomanization}
+              onValueChange={(v) => void setShowRomanization(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                请求音质偏好
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                透传至插件 getMediaSource(item, quality)
+              </Text>
+            </View>
+            <View style={styles.qualityGroup}>
+              {QUALITY_OPTIONS.map((opt) => (
+                <FramelessButton
+                  key={opt.key}
+                  label={opt.label}
+                  size="sm"
+                  active={preferredQuality === opt.key}
+                  onPress={() => void setPreferredQuality(opt.key)}
+                />
+              ))}
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 4. 音频引擎抽象层状态 */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          音频播放引擎
+        </Text>
+        <View style={[styles.engineCard, { backgroundColor: colors.surface }]}>
+          <View style={styles.engineRow}>
+            <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+              当前激活实现
+            </Text>
+            <Text style={[styles.engineValue, { color: colors.success }]}>
+              {audioService.engineName}
+            </Text>
+          </View>
+          <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+            已通过 IAudioService 彻底解耦：现阶段采用 Expo Go 原生支持的 expo-audio；后续打 APK 接入系统通知栏与锁屏控制时，在 AudioService.ts 一键切换至 TrackPlayerAudioService 即可。
+          </Text>
+        </View>
+      </View>
+
+      <PluginImportModal
+        visible={importVisible}
+        importing={importing}
+        onClose={() => setImportVisible(false)}
+        onImportUrl={async (url) => {
+          await importPluginFromUrl(url);
+          await fetchPlaylists();
+        }}
+        onImportScript={async (code) => {
+          await importPluginFromScript(code);
+          await fetchPlaylists();
+        }}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingHorizontal: theme.spacing.xl,
+    paddingTop: theme.spacing.lg,
+    paddingBottom: theme.layout.miniPlayerHeight + theme.spacing.xxl + 12,
+    gap: theme.spacing.xl,
+    maxWidth: theme.layout.contentMaxWidth,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  pageHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    flexWrap: 'wrap',
+  },
+  pageTitle: {
+    ...theme.typography.display,
+  },
+  pageSubtitle: {
+    ...theme.typography.caption,
+    marginTop: 2,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.md,
+  },
+  errorText: {
+    flex: 1,
+    ...theme.typography.caption,
+  },
+  sectionBlock: {
+    gap: theme.spacing.md,
+  },
+  pluginCard: {
+    padding: theme.spacing.lg,
+    borderRadius: theme.radius.xl,
+    ...theme.shadows.soft,
+  },
+  pluginHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    flexWrap: 'wrap',
+  },
+  pluginInfo: {
+    flex: 1,
+    minWidth: 200,
+    gap: 4,
+  },
+  pluginName: {
+    ...theme.typography.titleSm,
+  },
+  pluginMeta: {
+    ...theme.typography.caption,
+  },
+  pluginErrText: {
+    ...theme.typography.caption,
+  },
+  pluginActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  uninstallBtn: {
+    padding: 6,
+  },
+  prefCard: {
+    padding: theme.spacing.lg,
+    gap: theme.spacing.lg,
+    borderRadius: theme.radius.xl,
+    ...theme.shadows.soft,
+  },
+  prefRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    flexWrap: 'wrap',
+  },
+  prefText: {
+    flex: 1,
+    minWidth: 200,
+    gap: 3,
+  },
+  prefTitle: {
+    ...theme.typography.titleSm,
+  },
+  prefDesc: {
+    ...theme.typography.caption,
+  },
+  qualityGroup: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  engineCard: {
+    padding: theme.spacing.lg,
+    gap: theme.spacing.sm,
+    borderRadius: theme.radius.xl,
+    ...theme.shadows.soft,
+  },
+  engineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  engineValue: {
+    ...theme.typography.caption,
+    fontWeight: '600',
+  },
+});
