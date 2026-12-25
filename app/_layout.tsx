@@ -1,51 +1,109 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAppBootstrap } from '@/hooks/useAppBootstrap';
-import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 export default function RootLayout() {
   const { ready } = useAppBootstrap();
   const { colors } = useAppTheme();
+  const [curtainMounted, setCurtainMounted] = useState(true);
+  const revealAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!ready) return;
+    revealAnim.stopAnimation();
+    revealAnim.setValue(0);
+    // 短暂等待首帧主页面就绪后，以 950ms 丝绸缓出缓慢褪去全黑幕布，显现主页面
+    const timer = setTimeout(() => {
+      Animated.timing(revealAnim, {
+        toValue: 1,
+        duration: 950,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          setCurtainMounted(false);
+        }
+      });
+    }, 60);
+
+    return () => clearTimeout(timer);
+  }, [ready, revealAnim]);
+
+  const curtainOpacity = revealAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0],
+  });
+  const contentScale = revealAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.985, 1],
+  });
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style={colors.statusBarStyle} />
+    <SafeAreaProvider style={styles.root}>
+      <StatusBar style={curtainMounted ? 'light' : colors.statusBarStyle} />
       {ready ? (
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(main)" />
-          <Stack.Screen
-            name="player"
-            options={{
-              presentation: 'transparentModal',
-              animation: 'none',
-              contentStyle: { backgroundColor: 'transparent' },
-            }}
-          />
-        </Stack>
+        <Animated.View
+          style={[
+            styles.contentWrap,
+            curtainMounted && { transform: [{ scale: contentScale }] },
+          ]}
+        >
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="(main)" />
+            <Stack.Screen
+              name="player"
+              options={{
+                presentation: 'transparentModal',
+                animation: 'none',
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="album-wall"
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'fade',
+                contentStyle: { backgroundColor: '#07090F' },
+              }}
+            />
+          </Stack>
+        </Animated.View>
       ) : (
-        <View style={[styles.splash, { backgroundColor: colors.background }]}>
-          <ActivityIndicator size="large" color={colors.accent} />
-          <Text style={[styles.splashText, { color: colors.textSecondary }]}>
-            正在初始化音源插件框架...
-          </Text>
-        </View>
+        <View style={styles.blackSplash} />
       )}
+
+      {curtainMounted ? (
+        <Animated.View
+          pointerEvents={ready ? 'none' : 'auto'}
+          style={[
+            StyleSheet.absoluteFill,
+            styles.blackCurtain,
+            { opacity: curtainOpacity },
+          ]}
+        />
+      ) : null}
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  splash: {
+  root: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.md,
+    backgroundColor: '#000000',
   },
-  splashText: {
-    ...theme.typography.body,
+  contentWrap: {
+    flex: 1,
+  },
+  blackSplash: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  blackCurtain: {
+    backgroundColor: '#000000',
+    zIndex: 999,
   },
 });

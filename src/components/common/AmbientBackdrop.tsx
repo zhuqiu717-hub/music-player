@@ -168,36 +168,52 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
         />
       ) : null}
 
-      {/* Apple Music 风格双层高饱和流动光斑（主色 + 邻近撞色） */}
+      {/* 全屏柔和双色斜向光洗（避免 Android 无模糊实心圆形产生生硬圆弧边界） */}
       <Animated.View
         pointerEvents="none"
         style={[
-          styles.fluidOrb,
+          StyleSheet.absoluteFill,
           {
-            backgroundColor: auraColor,
+            opacity: 0.55,
             transform: [
+              { scale: animStyles.orb1Scale },
               { translateX: animStyles.orb1Tx },
               { translateY: animStyles.orb1Ty },
-              { scale: animStyles.orb1Scale },
             ],
           },
         ]}
-      />
+      >
+        <LinearGradient
+          colors={[auraColor, 'rgba(0, 0, 0, 0)', secondaryColor]}
+          locations={[0, 0.52, 1]}
+          start={{ x: 0.05, y: 0.05 }}
+          end={{ x: 0.95, y: 0.95 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
 
       <Animated.View
         pointerEvents="none"
         style={[
-          styles.fluidOrbSecondary,
+          StyleSheet.absoluteFill,
           {
-            backgroundColor: secondaryColor,
+            opacity: 0.36,
             transform: [
+              { scale: animStyles.orb2Scale },
               { translateX: animStyles.orb2Tx },
               { translateY: animStyles.orb2Ty },
-              { scale: animStyles.orb2Scale },
             ],
           },
         ]}
-      />
+      >
+        <LinearGradient
+          colors={[secondaryColor, 'rgba(0, 0, 0, 0)', auraColor]}
+          locations={[0, 0.5, 1]}
+          start={{ x: 0.92, y: 0.08 }}
+          end={{ x: 0.08, y: 0.92 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
 
       {/* 极轻暗角保护白色歌词可读性，不再用厚重灰黑压死专辑色彩 */}
       <LinearGradient
@@ -232,23 +248,5 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
 const styles = StyleSheet.create({
   blurredImage: {
     transform: [{ scale: 1.28 }],
-  },
-  fluidOrb: {
-    position: 'absolute',
-    top: '-22%',
-    left: '-14%',
-    width: '78%',
-    height: '78%',
-    borderRadius: 999,
-    opacity: 0.58,
-  },
-  fluidOrbSecondary: {
-    position: 'absolute',
-    bottom: '-24%',
-    right: '-14%',
-    width: '74%',
-    height: '74%',
-    borderRadius: 999,
-    opacity: 0.52,
   },
 });

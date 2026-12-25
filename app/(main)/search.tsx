@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -11,10 +11,11 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { TrackRow } from '@/components/music/TrackRow';
 import { pluginManager } from '@/core/plugin/PluginManager';
+import { useResponsive } from '@/hooks/useResponsive';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { commonStyles } from '@/theme/commonStyles';
@@ -22,7 +23,13 @@ import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
 
-const QUICK_KEYWORDS = ['Yellow', '星梦', 'tsuki', 'One More Light'];
+const QUICK_KEYWORDS = [
+  'Yellow',
+  'Young',
+  '晴天',
+  '卢广仲',
+  'Memories...Do Not Open',
+];
 
 function SearchListSeparator() {
   return <View style={styles.separator} />;
@@ -30,6 +37,8 @@ function SearchListSeparator() {
 
 export default function SearchScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ q?: string }>();
+  const { isTablet } = useResponsive();
   const { colors } = useThemeColors();
   const fontScale = useFontScale();
   const searchSeqRef = useRef(0);
@@ -59,6 +68,7 @@ export default function SearchScreen() {
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchErrors, setSearchErrors] = useState<Array<{ pluginId: string; error: string }>>([]);
+  const lastAppliedParamRef = useRef<string | null>(null);
 
   const runSearch = async (keyword = query, targetPlugin = selectedPluginId) => {
     const seq = ++searchSeqRef.current;
@@ -85,6 +95,15 @@ export default function SearchScreen() {
     setSearching(false);
   };
 
+  useEffect(() => {
+    const incoming = typeof params.q === 'string' ? params.q.trim() : '';
+    if (!incoming || incoming === lastAppliedParamRef.current) return;
+    lastAppliedParamRef.current = incoming;
+    setQuery(incoming);
+    void runSearch(incoming, selectedPluginId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.q]);
+
   const renderSearchItem = useCallback(
     ({ item, index }: { item: MusicItem; index: number }) => {
       const isActive =
@@ -109,7 +128,7 @@ export default function SearchScreen() {
 
   return (
     <View style={commonStyles.screenContainer}>
-      <View style={styles.topPanel}>
+      <View style={[styles.topPanel, !isTablet && styles.topPanelCompact]}>
         <View>
           <Text
             style={[
@@ -174,7 +193,7 @@ export default function SearchScreen() {
             style={[styles.searchInput, { color: colors.textPrimary }]}
             value={query}
             onChangeText={setQuery}
-            placeholder="输入歌名、歌手，或留空搜索演示曲库..."
+            placeholder="输入歌名、歌手或专辑名搜索..."
             placeholderTextColor={colors.textMuted}
             returnKeyType="search"
             onSubmitEditing={() => void runSearch()}
@@ -222,7 +241,10 @@ export default function SearchScreen() {
       <FlatList
         data={results}
         keyExtractor={(item) => `${item.pluginId}-${item.id}`}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          !isTablet && styles.listContentCompact,
+        ]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
         maxToRenderPerBatch={10}
@@ -244,7 +266,7 @@ export default function SearchScreen() {
                 未找到匹配曲目
               </Text>
               <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-                换个关键词试试，或点击上方快捷词验证测试曲
+                换个关键词试试，或点击上方快速试搜
               </Text>
             </View>
           ) : (
@@ -254,7 +276,7 @@ export default function SearchScreen() {
                 无边界跨插件搜歌
               </Text>
               <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-                直接点「搜索」即可列出内置 4 首中/英/日/纯音乐测试曲目
+                输入歌名、歌手或专辑名，即可跨已启用音源一键检索
               </Text>
             </View>
           )
@@ -274,6 +296,11 @@ const styles = StyleSheet.create({
     maxWidth: theme.layout.contentMaxWidth,
     width: '100%',
     alignSelf: 'center',
+  },
+  topPanelCompact: {
+    paddingHorizontal: 16,
+    paddingTop: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   pageTitle: {
     ...theme.typography.display,
@@ -322,6 +349,9 @@ const styles = StyleSheet.create({
     maxWidth: theme.layout.contentMaxWidth,
     width: '100%',
     alignSelf: 'center',
+  },
+  listContentCompact: {
+    paddingHorizontal: 16,
   },
   separator: {
     height: 4,

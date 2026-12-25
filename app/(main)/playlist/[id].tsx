@@ -20,6 +20,11 @@ import {
 } from '@/components/music/AlbumCarousel';
 import { TrackRow } from '@/components/music/TrackRow';
 import { useResponsive } from '@/hooks/useResponsive';
+import {
+  CUSTOM_HERO_PLUGIN_ID,
+  flattenCustomHeroTracks,
+  useCustomHeroStore,
+} from '@/store/customHeroStore';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { originMotion } from '@/theme/motion';
@@ -52,12 +57,16 @@ export default function PlaylistDetailScreen() {
 
   const playlistId = params.id ?? '';
   const pluginId = params.pluginId ?? '';
+  const isCustomHeroPlaylist = pluginId === CUSTOM_HERO_PLUGIN_ID;
   const key = buildPlaylistKey(pluginId, playlistId);
 
   const playlists = useLibraryStore((s) => s.playlists);
   const playlistTracks = useLibraryStore((s) => s.tracksByKey[key]);
-  const isLoading = useLibraryStore((s) => Boolean(s.loadingTracksMap[key]));
+  const isLoading = useLibraryStore((s) =>
+    isCustomHeroPlaylist ? false : Boolean(s.loadingTracksMap[key])
+  );
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
+  const customHeroShelves = useCustomHeroStore((s) => s.shelves);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
@@ -105,14 +114,34 @@ export default function PlaylistDetailScreen() {
     [playlists, playlistId, pluginId]
   );
 
-  const tracks = playlistTracks ?? EMPTY_TRACKS;
+  const matchedCustomShelf = useMemo(
+    () =>
+      isCustomHeroPlaylist
+        ? (customHeroShelves.find((s) => s.id === playlistId) ??
+          customHeroShelves[0] ??
+          null)
+        : null,
+    [isCustomHeroPlaylist, customHeroShelves, playlistId]
+  );
+
+  const customHeroTracks = useMemo(
+    () =>
+      matchedCustomShelf
+        ? flattenCustomHeroTracks(matchedCustomShelf.entries)
+        : EMPTY_TRACKS,
+    [matchedCustomShelf]
+  );
+
+  const tracks = isCustomHeroPlaylist
+    ? customHeroTracks
+    : (playlistTracks ?? EMPTY_TRACKS);
 
   useEffect(() => {
     setFocusedTrack(null);
-    if (pluginId && playlistId) {
+    if (!isCustomHeroPlaylist && pluginId && playlistId) {
       void fetchPlaylistTracks(pluginId, playlistId);
     }
-  }, [pluginId, playlistId, fetchPlaylistTracks]);
+  }, [isCustomHeroPlaylist, pluginId, playlistId, fetchPlaylistTracks]);
 
   const handleFocusChange = useCallback((track: MusicItem) => {
     setFocusedTrack(track);
@@ -148,7 +177,8 @@ export default function PlaylistDetailScreen() {
     [currentTrack?.id, currentTrack?.pluginId, status, playQueue, tracks, router, addToQueue]
   );
 
-  const title = matchedPlaylist?.name || params.name || '歌单选曲';
+  const title =
+    matchedCustomShelf?.name || matchedPlaylist?.name || params.name || '歌单选曲';
   const activeArtwork =
     focusedTrack?.coverUrl ||
     tracks[0]?.coverUrl ||
@@ -204,88 +234,138 @@ export default function PlaylistDetailScreen() {
         intensity="carousel"
       />
 
-      {/* 顶部无边框悬浮工具条（左上返回 + 右上模式切换胶囊） */}
-      <View style={[styles.topBar, { paddingTop: insets.top + theme.spacing.md }]}>
-        <View style={styles.topLeft}>
-          <Pressable
-            style={styles.glassIconBtn}
-            onPress={handleBack}
-            accessibilityLabel="返回我的音乐"
-          >
-            <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
-          </Pressable>
-          <View style={styles.titleMeta}>
-            <Text style={styles.playlistTitle} numberOfLines={1}>
-              {title}
-            </Text>
-            <Text style={styles.playlistCount}>
-              {tracks.length} 首曲目 ·{' '}
-              {viewMode === 'carousel'
-                ? perspectiveMode === 'inside'
-                  ? '圆柱内环抱视角'
-                  : '圆柱外环绕视角'
-                : '列表模式'}
-            </Text>
+      {/* 顶部无边框悬浮工具条：平板单行展开；手机窄屏分两行防挤压打架 */}
+      <View
+        style={[
+          styles.topBar,
+          !isTablet && styles.topBarCompact,
+          { paddingTop: insets.top + (isTablet ? theme.spacing.md : theme.spacing.sm) },
+        ]}
+      >
+        <View style={styles.topPrimaryRow}>
+          <View style={styles.topLeft}>
+            <Pressable
+              style={[styles.glassIconBtn, !isTablet && styles.glassIconBtnCompact]}
+              onPress={handleBack}
+              accessibilityLabel="返回我的音乐"
+            >
+              <Ionicons name="chevron-back" size={isTablet ? 20 : 18} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.titleMeta}>
+              <Text
+                style={[styles.playlistTitle, !isTablet && styles.playlistTitleCompact]}
+                numberOfLines={1}
+              >
+                {title}
+              </Text>
+              {isTablet ? (
+                <Text style={styles.playlistCount} numberOfLines={1}>
+                  {tracks.length} 首曲目 ·{' '}
+                  {viewMode === 'carousel'
+                    ? perspectiveMode === 'inside'
+                      ? '圆柱内环抱视角'
+                      : '圆柱外环绕视角'
+                    : '列表模式'}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={[styles.topRightCapsule, !isTablet && styles.topRightCapsuleCompact]}>
+            <Pressable
+              style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
+              disabled={tracks.length === 0}
+              onPress={() => {
+                void playQueue(tracks, 0);
+                router.push('/player');
+              }}
+              accessibilityLabel="播放全部"
+            >
+              <Ionicons name="play" size={15} color="#FFFFFF" />
+            </Pressable>
+
+            {isTablet && viewMode === 'carousel' ? (
+              <Pressable
+                style={[
+                  styles.perspectivePill,
+                  perspectiveMode === 'inside' && styles.capsuleActionActive,
+                ]}
+                onPress={() =>
+                  setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
+                }
+                accessibilityLabel="切换圆柱内外 3D 视角"
+              >
+                <Ionicons
+                  name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
+                  size={15}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.perspectivePillText}>
+                  {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              style={[
+                styles.capsuleAction,
+                !isTablet && styles.capsuleActionCompact,
+                viewMode === 'carousel' && styles.capsuleActionActive,
+              ]}
+              onPress={() => switchViewMode('carousel')}
+              accessibilityLabel="切换为专辑滚动视图"
+            >
+              <Ionicons name="albums-outline" size={16} color="#FFFFFF" />
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.capsuleAction,
+                !isTablet && styles.capsuleActionCompact,
+                viewMode === 'list' && styles.capsuleActionActive,
+              ]}
+              onPress={() => switchViewMode('list')}
+              accessibilityLabel="切换为列表视图"
+            >
+              <Ionicons name="grid-outline" size={16} color="#FFFFFF" />
+            </Pressable>
           </View>
         </View>
 
-        <View style={styles.topRightCapsule}>
-          <Pressable
-            style={styles.capsuleAction}
-            disabled={tracks.length === 0}
-            onPress={() => {
-              void playQueue(tracks, 0);
-              router.push('/player');
-            }}
-            accessibilityLabel="播放全部"
-          >
-            <Ionicons name="play" size={16} color="#FFFFFF" />
-          </Pressable>
-
-          {viewMode === 'carousel' ? (
-            <Pressable
-              style={[
-                styles.perspectivePill,
-                perspectiveMode === 'inside' && styles.capsuleActionActive,
-              ]}
-              onPress={() =>
-                setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
-              }
-              accessibilityLabel="切换圆柱内外 3D 视角"
-            >
-              <Ionicons
-                name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
-                size={15}
-                color="#FFFFFF"
-              />
-              <Text style={styles.perspectivePillText}>
-                {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            style={[
-              styles.capsuleAction,
-              viewMode === 'carousel' && styles.capsuleActionActive,
-            ]}
-            onPress={() => switchViewMode('carousel')}
-            accessibilityLabel="切换为专辑滚动视图"
-          >
-            <Ionicons name="albums-outline" size={17} color="#FFFFFF" />
-          </Pressable>
-
-          <Pressable
-            style={[
-              styles.capsuleAction,
-              viewMode === 'list' && styles.capsuleActionActive,
-            ]}
-            onPress={() => switchViewMode('list')}
-            accessibilityLabel="切换为列表视图"
-          >
-            <Ionicons name="grid-outline" size={17} color="#FFFFFF" />
-          </Pressable>
-        </View>
+        {/* 手机窄屏第二行：清晰展示曲目数与圆柱内外视角切换，彻底杜绝多行折行挤压 */}
+        {!isTablet ? (
+          <View style={styles.compactSubRow}>
+            <Text style={styles.playlistCount} numberOfLines={1}>
+              {tracks.length} 首曲目 ·{' '}
+              {viewMode === 'carousel'
+                ? perspectiveMode === 'inside'
+                  ? '圆柱内视角'
+                  : '圆柱外视角'
+                : '列表模式'}
+            </Text>
+            {viewMode === 'carousel' ? (
+              <Pressable
+                style={[
+                  styles.compactPerspectivePill,
+                  perspectiveMode === 'inside' && styles.capsuleActionActive,
+                ]}
+                onPress={() =>
+                  setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
+                }
+                accessibilityLabel="切换圆柱内外 3D 视角"
+              >
+                <Ionicons
+                  name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
+                  size={14}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.perspectivePillText}>
+                  {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       {/* 主展示区：默认 3D 专辑滚动 / 一键切精简列表 */}
@@ -344,7 +424,10 @@ export default function PlaylistDetailScreen() {
           <FlatList
             data={tracks}
             keyExtractor={(item) => `${item.pluginId}-${item.id}`}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              !isTablet && styles.listContentCompact,
+            ]}
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
             maxToRenderPerBatch={10}
@@ -353,7 +436,11 @@ export default function PlaylistDetailScreen() {
             refreshControl={
               <RefreshControl
                 refreshing={isLoading}
-                onRefresh={() => void fetchPlaylistTracks(pluginId, playlistId, true)}
+                onRefresh={() => {
+                  if (!isCustomHeroPlaylist) {
+                    void fetchPlaylistTracks(pluginId, playlistId, true);
+                  }
+                }}
                 tintColor="#FFFFFF"
               />
             }
@@ -373,19 +460,43 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.playerBg,
   },
   topBar: {
+    paddingHorizontal: theme.spacing.xl,
+    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.xs,
+    zIndex: 20,
+  },
+  topBarCompact: {
+    paddingHorizontal: 14,
+    paddingBottom: theme.spacing.sm,
+  },
+  topPrimaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.xl,
-    paddingBottom: theme.spacing.md,
-    gap: theme.spacing.md,
-    zIndex: 20,
+    gap: theme.spacing.sm,
+  },
+  compactSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 44,
+    gap: theme.spacing.sm,
+  },
+  compactPerspectivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    backgroundColor: 'rgba(15, 22, 32, 0.44)',
   },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
     flex: 1,
+    minWidth: 0,
   },
   glassIconBtn: {
     width: 40,
@@ -395,17 +506,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  glassIconBtnCompact: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
   titleMeta: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   playlistTitle: {
     ...theme.typography.titleMd,
     color: '#FFFFFF',
   },
+  playlistTitleCompact: {
+    fontSize: 17,
+    lineHeight: 22,
+  },
   playlistCount: {
     ...theme.typography.caption,
-    color: 'rgba(255, 255, 255, 0.64)',
+    color: 'rgba(255, 255, 255, 0.68)',
+    flexShrink: 1,
   },
   topRightCapsule: {
     flexDirection: 'row',
@@ -414,6 +536,11 @@ const styles = StyleSheet.create({
     padding: 4,
     borderRadius: theme.radius.pill,
     backgroundColor: 'rgba(15, 22, 32, 0.48)',
+    flexShrink: 0,
+  },
+  topRightCapsuleCompact: {
+    gap: 2,
+    padding: 3,
   },
   capsuleAction: {
     width: 36,
@@ -421,6 +548,11 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  capsuleActionCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
   capsuleActionActive: {
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
@@ -445,10 +577,13 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: theme.spacing.xl,
     paddingTop: theme.spacing.sm,
-    paddingBottom: theme.layout.miniPlayerHeight + theme.spacing.xxl,
+    paddingBottom: theme.layout.miniPlayerHeight + theme.spacing.xxl + 24,
     maxWidth: 960,
     width: '100%',
     alignSelf: 'center',
+  },
+  listContentCompact: {
+    paddingHorizontal: 14,
   },
   separator: {
     height: 8,

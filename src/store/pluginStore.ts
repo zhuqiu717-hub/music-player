@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { createLocalLibraryPlugin } from '@/core/plugin/localLibraryPlugin';
-import { createMockPlugin, MOCK_PLUGIN_ID } from '@/core/plugin/mockPlugin';
 import {
   createNeteaseDirectPlugin,
   NETEASE_DIRECT_PLUGIN_ID,
@@ -17,6 +16,8 @@ import {
 } from '@/services/storage/storage';
 import { LOCAL_PLUGIN_ID } from '@/store/localLibraryStore';
 import type { InstalledPluginRecord, PluginConfigValues } from '@/types/plugin';
+
+const LEGACY_MOCK_PLUGIN_ID = 'builtin-mock';
 
 interface PluginStoreState {
   plugins: InstalledPluginRecord[];
@@ -73,8 +74,13 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       appStorage.loadPluginConfigs(),
     ]);
 
-    // 先灌入所有配置，确保插件初始化与调用时可直接读取
+    // 先灌入所有配置，确保插件初始化与调用时可直接读取（跳过历史调试 Mock 配置）
+    let hadLegacyMockData =
+      LEGACY_MOCK_PLUGIN_ID in persistedPlugins.builtinEnabledMap ||
+      LEGACY_MOCK_PLUGIN_ID in persistedConfigs;
+
     Object.entries(persistedConfigs).forEach(([pluginId, config]) => {
+      if (pluginId === LEGACY_MOCK_PLUGIN_ID) return;
       pluginManager.setConfig(pluginId, config);
     });
 
@@ -99,16 +105,13 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       initialConfig: persistedConfigs[NETEASE_DIRECT_PLUGIN_ID],
     });
 
-    // 注册内置演示插件（MockPlugin）
-    const mockEnabled = persistedPlugins.builtinEnabledMap[MOCK_PLUGIN_ID] ?? true;
-    pluginManager.registerBuiltin(createMockPlugin, {
-      enabled: mockEnabled,
-      initialConfig: persistedConfigs[MOCK_PLUGIN_ID],
-    });
-
-    // 恢复已安装的外部插件，单插件损坏时隔离错误
+    // 恢复已安装的外部插件，单插件损坏时隔离错误（同时过滤历史调试 Mock 插件）
     const restoreErrors: string[] = [];
     for (const item of persistedPlugins.customPlugins) {
+      if (item.id === LEGACY_MOCK_PLUGIN_ID) {
+        hadLegacyMockData = true;
+        continue;
+      }
       try {
         pluginManager.importFromScript(item.scriptCode, {
           origin: item.origin,
@@ -123,9 +126,20 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       }
     }
 
+    const records = pluginManager.getAllRecords();
+    const configs = pluginManager.getAllConfigs();
+
+    // 若本地持久化中曾残留旧调试期 MockPlugin 配置，静默清理写回
+    if (hadLegacyMockData) {
+      void Promise.all([
+        appStorage.savePluginsState(buildPersistedPluginsState(records)),
+        appStorage.savePluginConfigs(configs),
+      ]);
+    }
+
     set({
-      plugins: pluginManager.getAllRecords(),
-      configs: pluginManager.getAllConfigs(),
+      plugins: records,
+      configs,
       hydrated: true,
       error: restoreErrors.length > 0 ? `部分插件恢复失败: ${restoreErrors.join('; ')}` : null,
     });

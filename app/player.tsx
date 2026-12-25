@@ -61,6 +61,7 @@ export default function FullScreenPlayer() {
   const [mvVisible, setMvVisible] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
   const chromeOpacity = useRef(new Animated.Value(1)).current;
+  const cleanCoverAnim = useRef(new Animated.Value(0)).current;
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
@@ -132,15 +133,46 @@ export default function FullScreenPlayer() {
     setCleanMode((prev) => {
       const next = !prev;
       chromeOpacity.stopAnimation();
-      Animated.timing(chromeOpacity, {
-        toValue: next ? 0 : 1,
-        duration: 420,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
-        useNativeDriver: true,
-      }).start();
+      cleanCoverAnim.stopAnimation();
+      if (next) {
+        // 进入纯净模式：UI 柔缓淡出，专辑封面错峰 60ms 后缓慢舒展放大并沉降回视觉正中
+        Animated.parallel([
+          Animated.timing(chromeOpacity, {
+            toValue: 0,
+            duration: 420,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+          }),
+          Animated.sequence([
+            Animated.delay(60),
+            Animated.timing(cleanCoverAnim, {
+              toValue: 1,
+              duration: 900,
+              easing: Easing.bezier(0.16, 1, 0.3, 1),
+              useNativeDriver: true,
+            }),
+          ]),
+        ]).start();
+      } else {
+        // 退出纯净模式：封面柔顺归位，UI 同步淡回
+        Animated.parallel([
+          Animated.timing(chromeOpacity, {
+            toValue: 1,
+            duration: 380,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+          }),
+          Animated.timing(cleanCoverAnim, {
+            toValue: 0,
+            duration: 580,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
       return next;
     });
-  }, [chromeOpacity]);
+  }, [chromeOpacity, cleanCoverAnim]);
 
   useEffect(() => {
     metaAnim.stopAnimation();
@@ -212,13 +244,44 @@ export default function FullScreenPlayer() {
       : undefined;
   const artworkPalette = useArtworkPalette(currentTrack?.coverUrl, fallbackTint);
 
-  // 大幅放大专辑封面尺寸：横屏占视口高度约 64%（最高 500dp），更有沉浸压迫感
-  const splitCoverSize = Math.round(
-    Math.min(500, Math.max(300, Math.min(width * 0.43, height * 0.64)))
-  );
+  // 矮屏横屏（如手机横屏 height < 560dp）启用紧凑高度预算，防止封面把进度条与播放控制挤出屏幕；
+  // 平板大横屏（height >= 560dp）保持 300–500dp 沉浸大封面不变。
+  const isCompactLandscape = isPlayerSplitLayout && height < 560;
+  const splitCoverSize = useMemo(() => {
+    if (isCompactLandscape) {
+      const verticalChrome =
+        Math.max(insets.top, 6) + Math.max(insets.bottom, 8) + 28;
+      const availableH = Math.max(210, height - verticalChrome);
+      // 预留紧凑进度条 (~44dp) + 紧凑播放控制行 (~44dp) + 间距 (~18dp) = 106dp
+      return Math.round(
+        Math.max(124, Math.min(236, width * 0.32, availableH - 106))
+      );
+    }
+    return Math.round(
+      Math.min(500, Math.max(300, Math.min(width * 0.43, height * 0.64)))
+    );
+  }, [isCompactLandscape, insets.top, insets.bottom, height, width]);
+
+  const splitLeftWidth = isCompactLandscape
+    ? Math.max(splitCoverSize, Math.min(300, Math.round(width * 0.37)))
+    : splitCoverSize;
+
   const portraitCoverSize = Math.round(
     Math.min(340, Math.max(220, Math.min(width * 0.72, height * 0.42)))
   );
+
+  const splitCleanTargetScale = useMemo(() => {
+    if (isCompactLandscape) {
+      return Number(
+        Math.min(1.36, Math.max(1.14, (height * 0.8) / Math.max(1, splitCoverSize))).toFixed(3)
+      );
+    }
+    return Number(
+      Math.min(1.16, Math.max(1.08, (height * 0.84) / Math.max(1, splitCoverSize))).toFixed(3)
+    );
+  }, [isCompactLandscape, height, splitCoverSize]);
+
+  const splitCleanShiftY = isCompactLandscape ? 38 : 42;
 
   const overlayAnims = useMemo(
     () => ({
@@ -238,14 +301,38 @@ export default function FullScreenPlayer() {
         inputRange: [0, 1],
         outputRange: [12, 0],
       }),
+      splitCoverScale: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, splitCleanTargetScale],
+      }),
+      splitCoverShiftY: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, splitCleanShiftY],
+      }),
+      portraitInstrumentalScale: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, 1.15],
+      }),
+      portraitInstrumentalShiftY: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 20],
+      }),
+      portraitCompactScale: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, 1.08],
+      }),
     }),
-    [height, metaAnim]
+    [height, metaAnim, cleanCoverAnim, splitCleanTargetScale, splitCleanShiftY]
   );
 
   const controlsBlock = (
     <Animated.View
       pointerEvents={cleanMode ? 'none' : 'auto'}
-      style={[styles.controlsSection, { opacity: chromeOpacity }]}
+      style={[
+        styles.controlsSection,
+        isCompactLandscape && styles.controlsSectionCompact,
+        { opacity: chromeOpacity },
+      ]}
     >
       <ProgressSlider
         accentColor={artworkPalette.glowColor}
@@ -255,13 +342,16 @@ export default function FullScreenPlayer() {
 
       <View style={styles.transportRow}>
         <Pressable
-          style={styles.secondaryControl}
+          style={[
+            styles.secondaryControl,
+            isCompactLandscape && styles.secondaryControlCompact,
+          ]}
           onPress={() => void cyclePlayMode()}
           accessibilityLabel={modeMeta.label}
         >
           <Ionicons
             name={modeMeta.icon}
-            size={20}
+            size={isCompactLandscape ? 18 : 20}
             color={
               playMode === 'sequence'
                 ? 'rgba(255, 255, 255, 0.46)'
@@ -271,16 +361,26 @@ export default function FullScreenPlayer() {
         </Pressable>
 
         <Pressable
-          style={styles.secondaryControl}
+          style={[
+            styles.secondaryControl,
+            isCompactLandscape && styles.secondaryControlCompact,
+          ]}
           disabled={!currentTrack}
           onPress={() => void previous()}
           accessibilityLabel="上一首"
         >
-          <Ionicons name="play-skip-back" size={26} color="#FFFFFF" />
+          <Ionicons
+            name="play-skip-back"
+            size={isCompactLandscape ? 21 : 26}
+            color="#FFFFFF"
+          />
         </Pressable>
 
         <Pressable
-          style={styles.applePlayBtn}
+          style={[
+            styles.applePlayBtn,
+            isCompactLandscape && styles.applePlayBtnCompact,
+          ]}
           disabled={!currentTrack}
           onPress={() => void togglePlayPause()}
           accessibilityLabel={isPlaying ? '暂停' : '播放'}
@@ -290,29 +390,39 @@ export default function FullScreenPlayer() {
           ) : (
             <Ionicons
               name={isPlaying ? 'pause' : 'play'}
-              size={40}
+              size={isCompactLandscape ? 30 : 40}
               color="#FFFFFF"
             />
           )}
         </Pressable>
 
         <Pressable
-          style={styles.secondaryControl}
+          style={[
+            styles.secondaryControl,
+            isCompactLandscape && styles.secondaryControlCompact,
+          ]}
           disabled={!currentTrack}
           onPress={() => void next()}
           accessibilityLabel="下一首"
         >
-          <Ionicons name="play-skip-forward" size={26} color="#FFFFFF" />
+          <Ionicons
+            name="play-skip-forward"
+            size={isCompactLandscape ? 21 : 26}
+            color="#FFFFFF"
+          />
         </Pressable>
 
         <Pressable
-          style={styles.secondaryControl}
+          style={[
+            styles.secondaryControl,
+            isCompactLandscape && styles.secondaryControlCompact,
+          ]}
           onPress={() => setQueueVisible(true)}
           accessibilityLabel="打开播放队列"
         >
           <Ionicons
             name="list-outline"
-            size={22}
+            size={isCompactLandscape ? 19 : 22}
             color="rgba(255, 255, 255, 0.72)"
           />
         </Pressable>
@@ -350,10 +460,14 @@ export default function FullScreenPlayer() {
           style={[
             styles.innerContainer,
             {
-              paddingTop: insets.top + theme.spacing.md,
-              paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
-              paddingLeft: insets.left + theme.spacing.xl,
-              paddingRight: insets.right + theme.spacing.xl,
+              paddingTop: isCompactLandscape
+                ? Math.max(insets.top, 6) + 2
+                : insets.top + theme.spacing.md,
+              paddingBottom: isCompactLandscape
+                ? Math.max(insets.bottom, 8)
+                : Math.max(insets.bottom, theme.spacing.lg),
+              paddingLeft: Math.max(insets.left, 0) + (isCompactLandscape ? 16 : theme.spacing.xl),
+              paddingRight: Math.max(insets.right, 0) + (isCompactLandscape ? 16 : theme.spacing.xl),
             },
           ]}
           onPress={toggleCleanMode}
@@ -361,11 +475,18 @@ export default function FullScreenPlayer() {
           {/* 顶部跟手下拉收起区（点按或向下轻滑即可伴随联动动效退回主界面） */}
           <Animated.View
             pointerEvents={cleanMode ? 'none' : 'auto'}
-            style={[styles.topHandleRow, { opacity: chromeOpacity }]}
+            style={[
+              styles.topHandleRow,
+              isCompactLandscape && styles.topHandleRowCompact,
+              { opacity: chromeOpacity },
+            ]}
             {...handlePanResponder.panHandlers}
           >
             <Pressable
-              style={styles.backHit}
+              style={[
+                styles.backHit,
+                isCompactLandscape && styles.backHitCompact,
+              ]}
               onPress={dismissPlayer}
               accessibilityLabel="收起播放页"
             >
@@ -397,18 +518,43 @@ export default function FullScreenPlayer() {
             </View>
           ) : isPlayerSplitLayout ? (
             /* 横屏/平板统一无边框布局：纯音乐与有词曲位置完全一致，纯音乐时右侧仅不显示歌词 */
-            <View style={styles.splitStage}>
-              <View style={[styles.leftStage, { width: splitCoverSize }]}>
-                <AnimatedAlbumDeck
-                  track={currentTrack}
-                  size={splitCoverSize}
-                  isPlaying={isPlaying}
-                  borderRadius={22}
-                />
+            <View
+              style={[
+                styles.splitStage,
+                isCompactLandscape && styles.splitStageCompact,
+              ]}
+            >
+              <View
+                style={[
+                  styles.leftStage,
+                  isCompactLandscape && styles.leftStageCompact,
+                  { width: splitLeftWidth },
+                ]}
+              >
+                <Animated.View
+                  style={{
+                    transform: [
+                      { translateY: overlayAnims.splitCoverShiftY },
+                      { scale: overlayAnims.splitCoverScale },
+                    ],
+                  }}
+                >
+                  <AnimatedAlbumDeck
+                    track={currentTrack}
+                    size={splitCoverSize}
+                    isPlaying={isPlaying}
+                    borderRadius={isCompactLandscape ? 16 : 22}
+                  />
+                </Animated.View>
                 {controlsBlock}
               </View>
 
-              <View style={styles.rightStage}>
+              <View
+                style={[
+                  styles.rightStage,
+                  isCompactLandscape && styles.rightStageCompact,
+                ]}
+              >
                 <Animated.View
                   style={[
                     styles.rightHeaderRow,
@@ -422,7 +568,13 @@ export default function FullScreenPlayer() {
                     <Text
                       style={[
                         styles.rightTitle,
-                        { fontSize: scaledFont(26, fontScale) },
+                        isCompactLandscape && styles.rightTitleCompact,
+                        {
+                          fontSize: scaledFont(
+                            isCompactLandscape ? 19 : 26,
+                            fontScale
+                          ),
+                        },
                       ]}
                       numberOfLines={1}
                     >
@@ -431,7 +583,13 @@ export default function FullScreenPlayer() {
                     <Text
                       style={[
                         styles.rightArtist,
-                        { fontSize: scaledFont(14, fontScale) },
+                        isCompactLandscape && styles.rightArtistCompact,
+                        {
+                          fontSize: scaledFont(
+                            isCompactLandscape ? 12 : 14,
+                            fontScale
+                          ),
+                        },
                       ]}
                       numberOfLines={1}
                     >
@@ -445,49 +603,65 @@ export default function FullScreenPlayer() {
                     style={[styles.rightActions, { opacity: chromeOpacity }]}
                   >
                     <Pressable
-                      style={styles.ghostIconBtn}
+                      style={[
+                        styles.ghostIconBtn,
+                        isCompactLandscape && styles.ghostIconBtnCompact,
+                      ]}
                       onPress={() => setCommentsVisible(true)}
                       accessibilityLabel="打开评论区"
                     >
                       <Ionicons
                         name="chatbubble-ellipses-outline"
-                        size={19}
+                        size={isCompactLandscape ? 16 : 19}
                         color="rgba(255,255,255,0.86)"
                       />
                     </Pressable>
                     <Pressable
-                      style={styles.ghostIconBtn}
+                      style={[
+                        styles.ghostIconBtn,
+                        isCompactLandscape && styles.ghostIconBtnCompact,
+                      ]}
                       onPress={() => void handleOpenMv()}
                       accessibilityLabel="观看 MV"
                     >
                       <Ionicons
                         name="videocam-outline"
-                        size={20}
+                        size={isCompactLandscape ? 17 : 20}
                         color="rgba(255,255,255,0.86)"
                       />
                     </Pressable>
                     <Pressable
-                      style={styles.ghostIconBtn}
+                      style={[
+                        styles.ghostIconBtn,
+                        isCompactLandscape && styles.ghostIconBtnCompact,
+                      ]}
                       onPress={() => setQueueVisible(true)}
                       accessibilityLabel="查看队列"
                     >
-                      <Ionicons name="list" size={20} color="rgba(255,255,255,0.84)" />
+                      <Ionicons
+                        name="list"
+                        size={isCompactLandscape ? 17 : 20}
+                        color="rgba(255,255,255,0.84)"
+                      />
                     </Pressable>
                     <Pressable
-                      style={styles.ghostIconBtn}
+                      style={[
+                        styles.ghostIconBtn,
+                        isCompactLandscape && styles.ghostIconBtnCompact,
+                      ]}
                       onPress={dismissPlayer}
                       accessibilityLabel="返回主界面"
                     >
                       <Ionicons
                         name="chevron-down"
-                        size={21}
+                        size={isCompactLandscape ? 18 : 21}
                         color="rgba(255,255,255,0.84)"
                       />
                     </Pressable>
                   </Animated.View>
                 </Animated.View>
 
-                {/* 有词曲展示 60fps 逐字扫光 + 准星定位歌词；纯音乐时右侧留白 */}
+                {/* 有词曲展示 60fps 逐字扫光 + 准星定位歌词；矮横屏自动启用 compact 紧凑字号 */}
                 {isInstrumental ? (
                   <View style={styles.instrumentalQuietArea} />
                 ) : (
@@ -496,6 +670,7 @@ export default function FullScreenPlayer() {
                     isPlaying={isPlaying}
                     accentColor={artworkPalette.glowColor}
                     loading={lyricLoading}
+                    compact={isCompactLandscape}
                     showTranslation={showTranslation}
                     showRomanization={showRomanization}
                     onToggleTranslation={handleToggleTranslation}
@@ -509,12 +684,23 @@ export default function FullScreenPlayer() {
             /* 竖屏/小窗统一布局：补全评论/MV/返回按钮，纯音乐同样保留关闭入口 */
             <View style={styles.portraitBody}>
               <View style={styles.portraitHeader}>
-                <AnimatedAlbumDeck
-                  track={currentTrack}
-                  size={isInstrumental ? portraitCoverSize : 68}
-                  isPlaying={isPlaying}
-                  borderRadius={12}
-                />
+                <Animated.View
+                  style={{
+                    transform: isInstrumental
+                      ? [
+                          { translateY: overlayAnims.portraitInstrumentalShiftY },
+                          { scale: overlayAnims.portraitInstrumentalScale },
+                        ]
+                      : [{ scale: overlayAnims.portraitCompactScale }],
+                  }}
+                >
+                  <AnimatedAlbumDeck
+                    track={currentTrack}
+                    size={isInstrumental ? portraitCoverSize : 68}
+                    isPlaying={isPlaying}
+                    borderRadius={12}
+                  />
+                </Animated.View>
                 {!isInstrumental ? (
                   <Animated.View
                     style={[
@@ -546,7 +732,10 @@ export default function FullScreenPlayer() {
                     </Text>
                   </Animated.View>
                 ) : null}
-                <View style={styles.rightActions}>
+                <Animated.View
+                  pointerEvents={cleanMode ? 'none' : 'auto'}
+                  style={[styles.rightActions, { opacity: chromeOpacity }]}
+                >
                   <Pressable
                     style={styles.ghostIconBtn}
                     onPress={() => setCommentsVisible(true)}
@@ -576,7 +765,7 @@ export default function FullScreenPlayer() {
                   >
                     <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
                   </Pressable>
-                </View>
+                </Animated.View>
               </View>
 
               {isInstrumental ? (
@@ -667,9 +856,17 @@ const styles = StyleSheet.create({
     height: 32,
     marginBottom: theme.spacing.sm,
   },
+  topHandleRowCompact: {
+    height: 18,
+    marginBottom: 4,
+  },
   backHit: {
     paddingHorizontal: 44,
     paddingVertical: 12,
+  },
+  backHitCompact: {
+    paddingHorizontal: 36,
+    paddingVertical: 5,
   },
   handlePill: {
     width: 48,
@@ -734,15 +931,26 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: theme.spacing.md,
   },
+  splitStageCompact: {
+    gap: 24,
+    paddingHorizontal: 4,
+  },
   leftStage: {
     alignItems: 'center',
     gap: theme.spacing.md,
+  },
+  leftStageCompact: {
+    gap: 6,
   },
   rightStage: {
     flex: 1,
     height: '86%',
     justifyContent: 'flex-start',
     gap: theme.spacing.md,
+  },
+  rightStageCompact: {
+    height: '100%',
+    gap: theme.spacing.xs,
   },
   rightHeaderRow: {
     flexDirection: 'row',
@@ -752,7 +960,8 @@ const styles = StyleSheet.create({
   },
   rightTitleGroup: {
     flex: 1,
-    gap: 3,
+    minWidth: 0,
+    gap: 2,
   },
   rightTitle: {
     fontSize: 23,
@@ -761,11 +970,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     color: '#FFFFFF',
   },
+  rightTitleCompact: {
+    lineHeight: 24,
+  },
   rightArtist: {
     fontSize: 17,
     lineHeight: 22,
     fontWeight: '400',
     color: 'rgba(255, 255, 255, 0.62)',
+  },
+  rightArtistCompact: {
+    lineHeight: 17,
   },
   rightActions: {
     flexDirection: 'row',
@@ -779,6 +994,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.10)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  ghostIconBtnCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
   instrumentalQuietArea: {
     flex: 1,
@@ -816,6 +1036,9 @@ const styles = StyleSheet.create({
     width: '100%',
     gap: theme.spacing.sm,
   },
+  controlsSectionCompact: {
+    gap: 2,
+  },
   transportRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -828,6 +1051,11 @@ const styles = StyleSheet.create({
     borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  secondaryControlCompact: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
   primaryPlayBtn: {
     width: 56,
@@ -845,5 +1073,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  applePlayBtnCompact: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
 });

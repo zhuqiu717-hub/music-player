@@ -5,7 +5,6 @@ import {
   Image,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -26,6 +25,7 @@ import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 const RAIL_ITEM_SIZE = 58;
+const BOTTOM_RAIL_ITEM_SIZE = 50;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfield.jpg');
 
@@ -84,7 +84,8 @@ interface ResponsiveShellProps {
  * - < 600dp（分屏/小窗）：自动退化为底部导航栏
  */
 export function ResponsiveShell({ children }: ResponsiveShellProps) {
-  const { isTablet } = useResponsive();
+  const { isTablet, height } = useResponsive();
+  const isShortLandscapeSidebar = isTablet && height < 520;
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const router = useRouter();
@@ -184,15 +185,22 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     }
   }, [pathname]);
 
-  // 动态记录每个图标槽位的真实 Y 坐标，驱动液滴流水状滑落动效
+  // 动态记录平板侧边栏 Y 坐标与手机底栏 X 坐标，分别驱动垂直 / 水平液滴流水状滑落动效
   const [slotYs, setSlotYs] = useState<Record<number, number>>({});
+  const [slotXs, setSlotXs] = useState<Record<number, number>>({});
   const indicatorReadyRef = useRef(false);
+  const bottomIndicatorReadyRef = useRef(false);
   const prevIndexRef = useRef(activeNavIndex);
+  const bottomPrevIndexRef = useRef(activeNavIndex);
 
-  // 单一液态圆：位置 + 体积守恒拉伸与表面张力果冻回弹（无多余拖尾）
+  // 单一液态圆（平板垂直 + 手机水平）：位置 + 体积守恒拉伸与表面张力果冻回弹
   const mainY = useRef(new Animated.Value(0)).current;
   const mainScaleY = useRef(new Animated.Value(1)).current;
   const mainScaleX = useRef(new Animated.Value(1)).current;
+
+  const bottomMainX = useRef(new Animated.Value(0)).current;
+  const bottomScaleX = useRef(new Animated.Value(1)).current;
+  const bottomScaleY = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     const targetY = slotYs[activeNavIndex];
@@ -277,6 +285,93 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     ]).start();
   }, [activeNavIndex, slotYs, mainY, mainScaleY, mainScaleX]);
 
+  useEffect(() => {
+    const targetX = slotXs[activeNavIndex];
+    if (targetX === undefined) return;
+
+    if (!bottomIndicatorReadyRef.current) {
+      bottomIndicatorReadyRef.current = true;
+      bottomPrevIndexRef.current = activeNavIndex;
+      bottomMainX.setValue(targetX);
+      return;
+    }
+
+    const prevIndex = bottomPrevIndexRef.current;
+    if (prevIndex === activeNavIndex) {
+      bottomMainX.stopAnimation();
+      bottomMainX.setValue(targetX);
+      return;
+    }
+    bottomPrevIndexRef.current = activeNavIndex;
+    const stepSpan = Math.max(1, Math.abs(activeNavIndex - prevIndex));
+    const stretchX = stepSpan > 1 ? 1.44 : 1.28;
+    const pinchY = stepSpan > 1 ? 0.72 : 0.8;
+
+    bottomMainX.stopAnimation();
+    bottomScaleX.stopAnimation();
+    bottomScaleY.stopAnimation();
+
+    Animated.parallel([
+      Animated.spring(bottomMainX, {
+        toValue: targetX,
+        stiffness: 145,
+        damping: 18,
+        mass: 1.05,
+        useNativeDriver: true,
+      }),
+      Animated.sequence([
+        Animated.timing(bottomScaleX, {
+          toValue: stretchX,
+          duration: 155,
+          easing: Easing.bezier(0.22, 0.8, 0.36, 1),
+          useNativeDriver: true,
+        }),
+        Animated.timing(bottomScaleX, {
+          toValue: 0.89,
+          duration: 125,
+          easing: Easing.bezier(0.4, 0, 0.2, 1),
+          useNativeDriver: true,
+        }),
+        Animated.spring(bottomScaleX, {
+          toValue: 1,
+          stiffness: 190,
+          damping: 11,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.timing(bottomScaleY, {
+          toValue: pinchY,
+          duration: 155,
+          easing: Easing.bezier(0.22, 0.8, 0.36, 1),
+          useNativeDriver: true,
+        }),
+        Animated.timing(bottomScaleY, {
+          toValue: 1.11,
+          duration: 125,
+          easing: Easing.bezier(0.4, 0, 0.2, 1),
+          useNativeDriver: true,
+        }),
+        Animated.spring(bottomScaleY, {
+          toValue: 1,
+          stiffness: 190,
+          damping: 11,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start();
+  }, [activeNavIndex, slotXs, bottomMainX, bottomScaleX, bottomScaleY]);
+
+  const cyclePalette = () => {
+    const idx = THEME_PALETTES.findIndex((p) => p.id === paletteId);
+    const next = THEME_PALETTES[(idx + 1) % THEME_PALETTES.length];
+    void setThemePalette(next.id);
+  };
+  const currentPaletteMeta =
+    THEME_PALETTES.find((p) => p.id === paletteId) ?? THEME_PALETTES[0];
+
   const prevPathRef = useRef<string>(effectiveMainPath);
   const motionPreset: MotionPreset = useMemo(() => {
     const prevPath = prevPathRef.current;
@@ -308,6 +403,8 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         style={styles.tabletRoot}
       >
         {renderBackdropLayers()}
+        {/* 四边氛围灯效置于背景之上、所有交互 UI 之下，避免覆盖底部播放条与左侧色点 */}
+        {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
         <View
           style={[
             styles.sidebar,
@@ -319,14 +416,19 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
                 : colors.isDark
                   ? colors.sidebarBg
                   : 'transparent',
-              paddingTop: insets.top + theme.spacing.xl,
-              paddingBottom: insets.bottom + theme.spacing.lg,
+              paddingTop: insets.top + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.xl),
+              paddingBottom: insets.bottom + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.lg),
               paddingLeft: insets.left,
             },
           ]}
         >
           {/* 纯图标居中导轨：无顶部图标、无文字标签，单一液态圆顺滑流动 */}
-          <View style={styles.railNavList}>
+          <View
+            style={[
+              styles.railNavList,
+              isShortLandscapeSidebar && styles.railNavListCompact,
+            ]}
+          >
             {slotYs[activeNavIndex] !== undefined ? (
               <Animated.View
                 pointerEvents="none"
@@ -425,7 +527,6 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
           </View>
           <MiniPlayerBar />
         </Animated.View>
-        {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
       </LinearGradient>
     );
   }
@@ -438,6 +539,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
       style={[styles.compactRoot, { paddingTop: isPlaylistImmersion ? 0 : insets.top }]}
     >
       {renderBackdropLayers()}
+      {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
       <Animated.View
         style={[
           styles.contentSlot,
@@ -455,49 +557,95 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         <MiniPlayerBar />
       </Animated.View>
 
+      {/* 手机底部极简无文字纯图标导轨：与平板侧边栏同款通透质感 + 单一液态圆水平果冻滑移 */}
       <View
         style={[
-          styles.bottomTabs,
+          styles.bottomRail,
           {
-            backgroundColor: colors.bottomTabBg,
+            backgroundColor: hasAnyBackdrop
+              ? colors.isDark
+                ? 'rgba(9, 10, 15, 0.52)'
+                : 'rgba(255, 255, 255, 0.46)'
+              : colors.isDark
+                ? colors.sidebarBg
+                : 'transparent',
             paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
           },
         ]}
       >
-        {NAV_ITEMS.map((item) => {
-          const active = activeKey === item.key;
-          return (
-            <Pressable
-              key={item.key}
-              style={styles.bottomTabItem}
-              onPress={() => navigate(item.href)}
-            >
-              <View
-                style={[
-                  styles.bottomIconPill,
-                  active && { backgroundColor: colors.sidebarActiveBg },
+        <View style={styles.bottomRailSpacer} />
+
+        <View style={styles.bottomRailNavList}>
+          {slotXs[activeNavIndex] !== undefined ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.bottomDropletMain,
+                {
+                  backgroundColor: colors.sidebarActiveBg,
+                  transform: [
+                    { translateX: bottomMainX },
+                    { scaleX: bottomScaleX },
+                    { scaleY: bottomScaleY },
+                  ],
+                },
+              ]}
+            />
+          ) : null}
+
+          {NAV_ITEMS.map((item, idx) => {
+            const active = activeKey === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                onLayout={(e) => {
+                  const x = e.nativeEvent.layout.x;
+                  setSlotXs((prev) =>
+                    prev[idx] === x ? prev : { ...prev, [idx]: x }
+                  );
+                }}
+                style={({ pressed }) => [
+                  styles.bottomRailItem,
+                  pressed && !active && { backgroundColor: colors.surfaceSubtle },
                 ]}
+                onPress={() => navigate(item.href)}
+                accessibilityLabel={item.label}
               >
                 <Ionicons
                   name={active ? item.activeIcon : item.icon}
-                  size={22}
+                  size={25}
                   color={active ? colors.sidebarActiveText : colors.textSecondary}
                 />
-              </View>
-              <Text
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.bottomRailRightSlot}>
+          <Pressable
+            onPress={cyclePalette}
+            accessibilityLabel={`切换主题：当前 ${currentPaletteMeta.name}`}
+            style={({ pressed }) => [
+              styles.bottomPaletteDotBtn,
+              pressed && { backgroundColor: colors.accentSoft },
+            ]}
+          >
+            <View
+              style={[
+                styles.quickDotInner,
+                { backgroundColor: currentPaletteMeta.previewCanvas },
+              ]}
+            >
+              <View
                 style={[
-                  styles.bottomTabLabel,
-                  { color: active ? colors.textPrimary : colors.textMuted },
-                  active && styles.bottomTabLabelActive,
+                  styles.quickDotAccent,
+                  { backgroundColor: currentPaletteMeta.previewAccent },
                 ]}
-              >
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+              />
+            </View>
+          </Pressable>
+        </View>
       </View>
-      {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
     </LinearGradient>
   );
 }
@@ -513,6 +661,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 8,
+    zIndex: 2,
   },
   railNavList: {
     flex: 1,
@@ -521,6 +670,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 36,
     position: 'relative',
+  },
+  railNavListCompact: {
+    gap: 14,
   },
   dropletMain: {
     position: 'absolute',
@@ -566,6 +718,7 @@ const styles = StyleSheet.create({
   tabletMainColumn: {
     flex: 1,
     position: 'relative',
+    zIndex: 2,
   },
   immersionFrame: {
     overflow: 'hidden',
@@ -576,27 +729,51 @@ const styles = StyleSheet.create({
   contentSlot: {
     flex: 1,
     position: 'relative',
+    zIndex: 2,
   },
-  bottomTabs: {
+  bottomRail: {
     flexDirection: 'row',
-    paddingTop: theme.spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 6,
     paddingHorizontal: theme.spacing.md,
+    zIndex: 2,
   },
-  bottomTabItem: {
-    flex: 1,
+  bottomRailSpacer: {
+    width: 38,
+  },
+  bottomRailNavList: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 28,
+    position: 'relative',
   },
-  bottomIconPill: {
-    paddingHorizontal: 18,
-    paddingVertical: 6,
-    borderRadius: theme.radius.pill,
+  bottomDropletMain: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: BOTTOM_RAIL_ITEM_SIZE,
+    height: BOTTOM_RAIL_ITEM_SIZE,
+    borderRadius: BOTTOM_RAIL_ITEM_SIZE / 2,
   },
-  bottomTabLabel: {
-    ...theme.typography.micro,
+  bottomRailItem: {
+    width: BOTTOM_RAIL_ITEM_SIZE,
+    height: BOTTOM_RAIL_ITEM_SIZE,
+    borderRadius: BOTTOM_RAIL_ITEM_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  bottomTabLabelActive: {
-    fontWeight: '600',
+  bottomRailRightSlot: {
+    width: 38,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  bottomPaletteDotBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

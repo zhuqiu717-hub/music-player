@@ -351,22 +351,45 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         const savedQueue = await appStorage.loadQueueState();
         const savedPlayMode = useSettingsStore.getState().playMode;
 
+        // 过滤调试期残留的 builtin-mock 测试曲目，避免正式安装包启动后出现残留播放记录
+        const cleanedQueue = savedQueue.queue.filter(
+          (item) => item.pluginId !== 'builtin-mock'
+        );
+        const hadLegacyMockTracks = cleanedQueue.length !== savedQueue.queue.length;
+        const previousCurrent =
+          savedQueue.currentIndex >= 0 && savedQueue.currentIndex < savedQueue.queue.length
+            ? savedQueue.queue[savedQueue.currentIndex]
+            : null;
+        const remappedIndex =
+          previousCurrent && previousCurrent.pluginId !== 'builtin-mock'
+            ? cleanedQueue.findIndex((item) => isSameTrack(item, previousCurrent))
+            : -1;
+
         const validIndex =
-          savedQueue.currentIndex >= 0 &&
-          savedQueue.currentIndex < savedQueue.queue.length
-            ? savedQueue.currentIndex
-            : savedQueue.queue.length > 0
-              ? 0
+          remappedIndex >= 0
+            ? remappedIndex
+            : cleanedQueue.length > 0
+              ? Math.min(
+                  Math.max(0, savedQueue.currentIndex),
+                  cleanedQueue.length - 1
+                )
               : -1;
 
+        if (hadLegacyMockTracks) {
+          void appStorage.saveQueueState({
+            queue: cleanedQueue,
+            currentIndex: validIndex,
+          });
+        }
+
         const restoredTrack =
-          validIndex >= 0 ? savedQueue.queue[validIndex] : null;
+          validIndex >= 0 ? cleanedQueue[validIndex] : null;
         const cachedLyric = restoredTrack
           ? trackPrefetchCache.getCachedLyric(restoredTrack)
           : null;
 
         set({
-          queue: savedQueue.queue,
+          queue: cleanedQueue,
           currentIndex: validIndex,
           currentTrack: restoredTrack,
           durationMs: restoredTrack?.duration ?? 0,

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
+import { useAlbumWallStore } from '@/store/albumWallStore';
+import { useCustomHeroStore } from '@/store/customHeroStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useLocalLibraryStore } from '@/store/localLibraryStore';
 import { usePlayerStore } from '@/store/playerStore';
@@ -26,6 +28,8 @@ export function useAppBootstrap(): { ready: boolean } {
         await Promise.all([
           runStep(() => useSettingsStore.getState().hydrate()),
           runStep(() => useLocalLibraryStore.getState().hydrate()),
+          runStep(() => useCustomHeroStore.getState().hydrate()),
+          runStep(() => useAlbumWallStore.getState().hydrate()),
         ]);
         await runStep(() => usePluginStore.getState().hydrate());
         await runStep(() => useAccountVaultStore.getState().hydrate());

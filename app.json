@@ -2,10 +2,14 @@
   "expo": {
     "name": "Tablet Music Player",
     "slug": "tablet-music-player",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "default",
     "scheme": "tablet-music-player",
     "icon": "./assets/icon.png",
+    "backgroundColor": "#000000",
+    "splash": {
+      "backgroundColor": "#000000"
+    },
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
@@ -15,8 +19,9 @@
     },
     "android": {
       "package": "com.tabletmusic.player",
+      "versionCode": 2,
       "adaptiveIcon": {
-        "backgroundColor": "#F5F7FA",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

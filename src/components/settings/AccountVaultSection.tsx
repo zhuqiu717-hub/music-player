@@ -3,8 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { QrLoginModal } from '@/components/settings/QrLoginModal';
-import { MOCK_PLUGIN_ID } from '@/core/plugin/mockPlugin';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
+
+const LEGACY_MOCK_PLUGIN_ID = 'builtin-mock';
 import { useLibraryStore } from '@/store/libraryStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { theme } from '@/theme/tokens';
@@ -42,7 +43,7 @@ export function AccountVaultSection() {
   const authCapablePlugins = plugins.filter(
     (p) =>
       p.enabled &&
-      p.id !== MOCK_PLUGIN_ID &&
+      p.id !== LEGACY_MOCK_PLUGIN_ID &&
       (p.supportsQrLogin || p.configSchema.some((f) => f.key === 'cookie'))
   );
 

@@ -15,13 +15,24 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
-import { LayeredHeroDeck } from '@/components/music/LayeredHeroDeck';
+import { CustomHeroManagerModal } from '@/components/music/CustomHeroManagerModal';
+import {
+  LayeredHeroDeck,
+  type HeroDeckItem,
+} from '@/components/music/LayeredHeroDeck';
 import { LocalImportModal } from '@/components/music/LocalImportModal';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
 import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
+import {
+  CUSTOM_HERO_PLUGIN_ID,
+  FAVORITE_HERO_SELECTION,
+  flattenCustomHeroTracks,
+  useCustomHeroStore,
+  type CustomHeroEntry,
+} from '@/store/customHeroStore';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
@@ -29,14 +40,14 @@ import { commonStyles } from '@/theme/commonStyles';
 import { THEME_PALETTES } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
-import type { PlaylistItem } from '@/types/plugin';
+import type { MusicItem, PlaylistItem } from '@/types/plugin';
 
 const CATEGORY_SECTIONS: Array<{
   key: PlaylistItem['category'];
   title: string;
   subtitle: string;
 }> = [
-  { key: 'favorite', title: '我喜欢', subtitle: '直读账号收藏与测试曲库' },
+  { key: 'favorite', title: '我喜欢', subtitle: '直读账号收藏与喜欢曲库' },
   { key: 'created', title: '自建歌单', subtitle: '按情境整理的个人精选' },
   { key: 'collected', title: '收藏歌单', subtitle: '来自外接平台的关注歌单' },
 ];
@@ -44,9 +55,10 @@ const CATEGORY_SECTIONS: Array<{
 export default function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width, height, isTablet } = useResponsive();
+  const { width, height, isTablet, isPhone } = useResponsive();
   const { paletteId, colors, setThemePalette } = useAppTheme();
   const [localImportVisible, setLocalImportVisible] = useState(false);
+  const [customManagerVisible, setCustomManagerVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuHovered, setMenuHovered] = useState(false);
   const [drawerCategory, setDrawerCategory] = useState<PlaylistItem['category'] | null>(null);
@@ -111,15 +123,22 @@ export default function LibraryScreen() {
   const playlists = useLibraryStore((s) => s.playlists);
   const tracksByKey = useLibraryStore((s) => s.tracksByKey);
   const loadingPlaylists = useLibraryStore((s) => s.loadingPlaylists);
+  const loadingTracksMap = useLibraryStore((s) => s.loadingTracksMap);
   const errors = useLibraryStore((s) => s.errors);
   const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
+
+  const activeHeroSelection = useCustomHeroStore((s) => s.activeSelection);
+  const customShelves = useCustomHeroStore((s) => s.shelves);
+  const setActiveHeroSelection = useCustomHeroStore((s) => s.setActiveSelection);
+  const createCustomShelf = useCustomHeroStore((s) => s.createShelf);
 
   const plugins = usePluginStore((s) => s.plugins);
   const accountSlots = useAccountVaultStore((s) => s.slots);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const playQueue = usePlayerStore((s) => s.playQueue);
 
   // 同时登录 QQ 音乐与网易云音乐时，在左上角展示双平台切换入口
   const isQqConnected = Boolean(
@@ -141,26 +160,6 @@ export default function LibraryScreen() {
     return playlists.filter((pl) => pl.pluginId !== hiddenPlatform);
   }, [playlists, showPlatformSwitcher, activeMusicPlatform]);
 
-  const primaryPlaylist = visiblePlaylists[0];
-  useEffect(() => {
-    if (primaryPlaylist) {
-      void fetchPlaylistTracks(primaryPlaylist.pluginId, primaryPlaylist.id);
-    }
-  }, [primaryPlaylist, fetchPlaylistTracks]);
-
-  const featuredTracks = useMemo(() => {
-    if (!primaryPlaylist) return [];
-    return tracksByKey[buildPlaylistKey(primaryPlaylist.pluginId, primaryPlaylist.id)] ?? [];
-  }, [primaryPlaylist, tracksByKey]);
-
-  const pluginNameMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    plugins.forEach((p) => {
-      map[p.id] = p.name;
-    });
-    return map;
-  }, [plugins]);
-
   const grouped = useMemo(() => {
     const map: Record<PlaylistItem['category'], PlaylistItem[]> = {
       favorite: [],
@@ -174,6 +173,81 @@ export default function LibraryScreen() {
     });
     return map;
   }, [visiblePlaylists]);
+
+  const favoritePlaylist = grouped.favorite[0];
+  const isFavoriteHero = activeHeroSelection === FAVORITE_HERO_SELECTION;
+  const activeCustomShelf = useMemo(
+    () =>
+      isFavoriteHero
+        ? null
+        : (customShelves.find((s) => s.id === activeHeroSelection) ??
+          customShelves[0] ??
+          null),
+    [isFavoriteHero, customShelves, activeHeroSelection]
+  );
+
+  useEffect(() => {
+    if (favoritePlaylist) {
+      void fetchPlaylistTracks(favoritePlaylist.pluginId, favoritePlaylist.id);
+    }
+  }, [favoritePlaylist, fetchPlaylistTracks]);
+
+  const favoriteTracks = useMemo(() => {
+    if (!favoritePlaylist) return [];
+    return tracksByKey[buildPlaylistKey(favoritePlaylist.pluginId, favoritePlaylist.id)] ?? [];
+  }, [favoritePlaylist, tracksByKey]);
+
+  const activeCustomEntries = activeCustomShelf?.entries ?? [];
+  const customFlatTracks = useMemo(
+    () => flattenCustomHeroTracks(activeCustomEntries),
+    [activeCustomEntries]
+  );
+
+  const heroItems = useMemo<HeroDeckItem[]>(() => {
+    if (!isFavoriteHero) {
+      return activeCustomEntries.map((entry) => ({
+        key: entry.entryId,
+        kind: entry.kind,
+        title: entry.title,
+        subtitle: entry.subtitle,
+        coverUrl: entry.coverUrl,
+        trackCount: entry.tracks.length,
+        primaryTrack: entry.primaryTrack,
+        tracks: entry.tracks,
+      }));
+    }
+
+    return favoriteTracks.map((track) => ({
+      key: `${track.pluginId}::${track.id}`,
+      kind: 'track',
+      title: track.title,
+      subtitle: track.artist,
+      coverUrl: track.coverUrl,
+      primaryTrack: track,
+      tracks: [track],
+    }));
+  }, [isFavoriteHero, activeCustomEntries, favoriteTracks]);
+
+  const heroLoading = useMemo(() => {
+    if (!isFavoriteHero) return false;
+    if (!favoritePlaylist) return loadingPlaylists;
+    return Boolean(
+      loadingTracksMap[buildPlaylistKey(favoritePlaylist.pluginId, favoritePlaylist.id)]
+    );
+  }, [isFavoriteHero, favoritePlaylist, loadingPlaylists, loadingTracksMap]);
+
+  const canBrowseHeroCarousel = useMemo(() => {
+    if (!isFavoriteHero) return customFlatTracks.length > 0;
+    return Boolean(favoritePlaylist);
+  }, [isFavoriteHero, customFlatTracks.length, favoritePlaylist]);
+
+  const pluginNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    plugins.forEach((p) => {
+      map[p.id] = p.name;
+    });
+    return map;
+  }, [plugins]);
 
   const useTwoColumns = isTablet && width >= 840;
   const activePaletteMeta = THEME_PALETTES.find((p) => p.id === paletteId);
@@ -230,6 +304,13 @@ export default function LibraryScreen() {
     onPress: () => void;
   }> = [
     {
+      key: 'album-wall',
+      label: '动态专辑墙',
+      hint: '51 张精选',
+      icon: 'grid-outline',
+      onPress: () => closeMenu(() => router.push('/album-wall')),
+    },
+    {
       key: 'import',
       label: '导入本地音乐',
       icon: 'folder-open-outline',
@@ -261,7 +342,10 @@ export default function LibraryScreen() {
   return (
     <ScrollView
       style={commonStyles.screenContainer}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        !isTablet && styles.scrollContentCompact,
+      ]}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
@@ -329,26 +413,46 @@ export default function LibraryScreen() {
           </Text>
         </View>
 
-        {/* 右上角单个收纳触发按钮：点击弹出 4 项功能收纳框 */}
-        <Pressable
-          onHoverIn={() => setMenuHovered(true)}
-          onHoverOut={() => setMenuHovered(false)}
-          onPress={() => (menuOpen ? closeMenu() : openMenu())}
-          accessibilityLabel="更多功能"
-          style={({ pressed }) => [
-            styles.menuTrigger,
-            (menuOpen || menuHovered || pressed) && {
-              backgroundColor: colors.accentSoft,
-            },
-            pressed && styles.menuTriggerPressed,
-          ]}
-        >
-          <Ionicons
-            name="ellipsis-horizontal"
-            size={22}
-            color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
-          />
-        </Pressable>
+        {/* 右上角：一键进入动态专辑墙 + 更多功能收纳按钮 */}
+        <View style={styles.headerRightActions}>
+          <Pressable
+            onPress={() => router.push('/album-wall')}
+            accessibilityLabel="打开动态专辑墙"
+            style={({ pressed }) => [
+              styles.menuTrigger,
+              pressed && {
+                backgroundColor: colors.accentSoft,
+              },
+              pressed && styles.menuTriggerPressed,
+            ]}
+          >
+            <Ionicons
+              name="grid-outline"
+              size={20}
+              color={colors.textSecondary}
+            />
+          </Pressable>
+
+          <Pressable
+            onHoverIn={() => setMenuHovered(true)}
+            onHoverOut={() => setMenuHovered(false)}
+            onPress={() => (menuOpen ? closeMenu() : openMenu())}
+            accessibilityLabel="更多功能"
+            style={({ pressed }) => [
+              styles.menuTrigger,
+              (menuOpen || menuHovered || pressed) && {
+                backgroundColor: colors.accentSoft,
+              },
+              pressed && styles.menuTriggerPressed,
+            ]}
+          >
+            <Ionicons
+              name="ellipsis-horizontal"
+              size={22}
+              color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
+            />
+          </Pressable>
+        </View>
       </View>
 
       {errors.length > 0 ? (
@@ -360,22 +464,53 @@ export default function LibraryScreen() {
         </View>
       ) : null}
 
-      {featuredTracks.length > 0 ? (
-        <LayeredHeroDeck
-          featuredTracks={featuredTracks}
-          currentTrack={currentTrack}
-          isPlaying={status === 'playing'}
-          isWide={useTwoColumns}
-          onPlayTrack={(track) => {
-            void playTrack(track, featuredTracks);
+      <LayeredHeroDeck
+        activeSelection={activeHeroSelection}
+        shelves={customShelves}
+        items={heroItems}
+        loading={heroLoading}
+        currentTrack={currentTrack}
+        isPlaying={status === 'playing'}
+        isWide={useTwoColumns}
+        isPhone={isPhone}
+        canBrowseCarousel={canBrowseHeroCarousel}
+        canCreateShelf={customShelves.length < 8}
+        onSelectMode={(nextSel) => void setActiveHeroSelection(nextSel)}
+        onCreateShelf={() => void createCustomShelf()}
+        onSelectItem={(item) => {
+          if (item.kind === 'album' && item.tracks.length > 1) {
+            void playQueue(item.tracks, 0);
             router.push('/player');
-          }}
-          onOpenPlayer={() => router.push('/player')}
-          onOpenFeaturedPlaylist={() => {
-            if (primaryPlaylist) openPlaylist(primaryPlaylist);
-          }}
-        />
-      ) : null}
+            return;
+          }
+          const contextQueue: MusicItem[] = isFavoriteHero
+            ? favoriteTracks
+            : customFlatTracks;
+          void playTrack(
+            item.primaryTrack,
+            contextQueue.length > 0 ? contextQueue : item.tracks
+          );
+          router.push('/player');
+        }}
+        onOpenPlayer={() => router.push('/player')}
+        onOpenBrowseCarousel={() => {
+          if (!isFavoriteHero && activeCustomShelf) {
+            router.push({
+              pathname: '/playlist/[id]',
+              params: {
+                id: activeCustomShelf.id,
+                pluginId: CUSTOM_HERO_PLUGIN_ID,
+                name: activeCustomShelf.name,
+                coverUrl: activeCustomShelf.entries[0]?.coverUrl ?? '',
+              },
+            });
+            return;
+          }
+          if (favoritePlaylist) openPlaylist(favoritePlaylist);
+        }}
+        onOpenCustomManager={() => setCustomManagerVisible(true)}
+        onOpenSettings={() => router.push('/settings')}
+      />
 
       {visiblePlaylists.length === 0 && !loadingPlaylists ? (
         <View style={[commonStyles.emptyState, styles.emptyStateFlat]}>
@@ -384,7 +519,7 @@ export default function LibraryScreen() {
             暂无可展示的歌单
           </Text>
           <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-            请前往「插件与设置」确认已启用至少一个支持歌单直读的音源插件
+            请前往「插件与设置」扫码登录 QQ 音乐或网易云音乐，或通过右上角菜单导入本地音乐
           </Text>
         </View>
       ) : (
@@ -704,6 +839,25 @@ export default function LibraryScreen() {
         </Pressable>
       </Modal>
 
+      <CustomHeroManagerModal
+        visible={customManagerVisible}
+        shelfId={activeCustomShelf?.id ?? customShelves[0]?.id ?? null}
+        playlists={playlists}
+        onClose={() => setCustomManagerVisible(false)}
+        onPlayEntry={(entry: CustomHeroEntry) => {
+          if (entry.kind === 'album' && entry.tracks.length > 1) {
+            void playQueue(entry.tracks, 0);
+          } else {
+            void playTrack(
+              entry.primaryTrack,
+              customFlatTracks.length > 0 ? customFlatTracks : entry.tracks
+            );
+          }
+          router.push('/player');
+        }}
+        onOpenLocalImport={() => setLocalImportVisible(true)}
+      />
+
       <LocalImportModal
         visible={localImportVisible}
         onClose={() => setLocalImportVisible(false)}
@@ -721,6 +875,11 @@ const styles = StyleSheet.create({
     maxWidth: theme.layout.contentMaxWidth,
     width: '100%',
     alignSelf: 'center',
+  },
+  scrollContentCompact: {
+    paddingHorizontal: 16,
+    paddingTop: theme.spacing.md,
+    gap: theme.spacing.lg,
   },
   pageHeader: {
     flexDirection: 'row',
@@ -747,6 +906,11 @@ const styles = StyleSheet.create({
   },
   pageSubtitle: {
     ...theme.typography.caption,
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   menuTrigger: {
     width: 42,

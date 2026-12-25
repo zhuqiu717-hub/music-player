@@ -43,3 +43,6 @@ yarn-error.*
 # local copyrighted test media (keep out of public Git repositories)
 assets/audio/
 assets/covers/
+
+# local downloaded/extracted APK artifacts
+release-apk/
