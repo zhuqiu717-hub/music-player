@@ -81,12 +81,32 @@ jobs:
 
           mkdir -p "$SDK_ROOT/licenses"
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+
+          # Google renamed API 37+ sdkmanager package IDs to include `.0` (e.g. platforms;android-37.0)
+          PLATFORM_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | grep -oE "platforms;android-${COMPILE_SDK}(\.[0-9]+)?" | sort -V | tail -n1 || true)
+          if [ -z "$PLATFORM_PKG" ]; then
+            PLATFORM_PKG="platforms;android-${COMPILE_SDK}.0"
+          fi
+          echo "Installing platform package: $PLATFORM_PKG"
+
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platforms;android-${COMPILE_SDK}" \
+            "$PLATFORM_PKG" \
             "build-tools;${BUILD_TOOLS}" \
             "ndk;${NDK_VER}" \
             "platform-tools" \
-            "cmake;3.22.1"
+            "cmake;3.22.1" || true
+
+          # Verify platform exists; fallback to non-suffixed name if needed
+          if ! ls "$SDK_ROOT/platforms" 2>/dev/null | grep -q "^android-${COMPILE_SDK}"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${COMPILE_SDK}" || true
+          fi
+          echo "Installed platforms:"
+          ls "$SDK_ROOT/platforms" 2>/dev/null || true
+          echo "Installed build-tools:"
+          ls "$SDK_ROOT/build-tools" 2>/dev/null || true
+          echo "Installed ndk:"
+          ls "$SDK_ROOT/ndk" 2>/dev/null || true
 
       - name: Generate placeholder demo assets for gitignored media
         run: |
