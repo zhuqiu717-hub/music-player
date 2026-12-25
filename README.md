@@ -12,11 +12,11 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.1.1` APK 下载（ZIP，29.38 MB）**：[点击下载 tablet-music-player-release-apk](https://github.com/zhuqiu717-hub/music-player/actions/runs/51828099656/artifacts/17865636692)（需登录 GitHub 账号）
-- **本次构建详情页**：[GitHub Actions Run #51828099656](https://github.com/zhuqiu717-hub/music-player/actions/runs/51828099656)
-- **全部历史构建列表**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
+- **最新版 `v1.1.1` APK 直接下载（51.99 MB，免登录）**：[TabletMusicPlayer-v1.1.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.1.1/TabletMusicPlayer-v1.1.1.apk)
+- **GitHub Release 发布页**：[Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
-> 下载 ZIP 后解压出 `app-release.apk`（支持 `arm64-v8a` / `armeabi-v7a`），拷贝到 Android 平板或手机直接点击即可安装或覆盖升级。
+> 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
 
 ---
 
