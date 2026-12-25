@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -34,10 +34,31 @@ export function PluginConfigForm({
     ok: boolean;
     text: string;
   } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastValuesKeyRef = useRef<string>('');
+
+  const clearNoticeTimer = () => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearNoticeTimer(), []);
 
   useEffect(() => {
-    setDraft(values);
+    // 仅当外部配置内容真正变化时才同步 draft，避免父组件重渲染清空用户输入中的内容
+    const key = JSON.stringify(
+      Object.keys(values)
+        .sort()
+        .map((k) => [k, values[k]])
+    );
+    if (key !== lastValuesKeyRef.current) {
+      lastValuesKeyRef.current = key;
+      setDraft(values);
+    }
   }, [values]);
 
   if (schema.length === 0) {
@@ -45,13 +66,29 @@ export function PluginConfigForm({
   }
 
   const handleSave = async () => {
-    await onSave(draft);
-    setStatusNotice({ ok: true, text: '已保存并注入插件上下文' });
-    setTimeout(() => setStatusNotice(null), 2200);
+    if (saving) return;
+    clearNoticeTimer();
+    setSaving(true);
+    try {
+      await onSave(draft);
+      setStatusNotice({ ok: true, text: '已保存并注入插件上下文' });
+      noticeTimerRef.current = setTimeout(() => {
+        noticeTimerRef.current = null;
+        setStatusNotice(null);
+      }, 2200);
+    } catch (err) {
+      setStatusNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : '保存失败',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleTest = async () => {
-    if (!onTestConnection) return;
+    if (!onTestConnection || testing) return;
+    clearNoticeTimer();
     setTesting(true);
     setStatusNotice(null);
     try {
@@ -123,15 +160,16 @@ export function PluginConfigForm({
 
       <View style={styles.footerRow}>
         <FramelessButton
-          label="保存配置"
+          label={saving ? '保存中...' : '保存配置'}
           active
+          disabled={saving || testing}
           onPress={() => void handleSave()}
         />
         {onTestConnection ? (
           <FramelessButton
             label={testing ? '正在检测...' : '测试连接'}
             icon="pulse-outline"
-            disabled={testing}
+            disabled={testing || saving}
             onPress={() => void handleTest()}
           />
         ) : null}
@@ -180,19 +218,12 @@ const styles = StyleSheet.create({
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.md,
-  },
-  saveBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: theme.radius.pill,
-  },
-  saveBtnText: {
-    ...theme.typography.caption,
-    fontWeight: '600',
   },
   savedText: {
     ...theme.typography.caption,
     fontWeight: '500',
+    flexShrink: 1,
   },
 });

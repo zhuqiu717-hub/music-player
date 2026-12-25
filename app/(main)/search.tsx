@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,14 +19,20 @@ import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
 
 const QUICK_KEYWORDS = ['Yellow', '星梦', 'tsuki', 'One More Light'];
 
+function SearchListSeparator() {
+  return <View style={styles.separator} />;
+}
+
 export default function SearchScreen() {
   const router = useRouter();
-  const { colors } = useAppTheme();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
+  const searchSeqRef = useRef(0);
   const plugins = usePluginStore((s) => s.plugins);
   const syncFromManager = usePluginStore((s) => s.syncFromManager);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -54,6 +61,7 @@ export default function SearchScreen() {
   const [searchErrors, setSearchErrors] = useState<Array<{ pluginId: string; error: string }>>([]);
 
   const runSearch = async (keyword = query, targetPlugin = selectedPluginId) => {
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setHasSearched(true);
     setSearchErrors([]);
@@ -61,11 +69,13 @@ export default function SearchScreen() {
     if (targetPlugin === 'all') {
       const { items, errors } = await pluginManager.searchAllEnabled(keyword);
       syncFromManager();
+      if (seq !== searchSeqRef.current) return;
       setResults(items);
       setSearchErrors(errors);
     } else {
       const res = await pluginManager.safeSearch(targetPlugin, keyword);
       syncFromManager();
+      if (seq !== searchSeqRef.current) return;
       setResults(res.ok && res.data ? res.data : []);
       setSearchErrors(
         res.ok || !res.error ? [] : [{ pluginId: targetPlugin, error: res.error }]
@@ -75,14 +85,52 @@ export default function SearchScreen() {
     setSearching(false);
   };
 
+  const renderSearchItem = useCallback(
+    ({ item, index }: { item: MusicItem; index: number }) => {
+      const isActive =
+        currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
+      return (
+        <TrackRow
+          track={item}
+          index={index}
+          isActive={isActive}
+          isPlaying={isActive && status === 'playing'}
+          pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
+          onPress={() => {
+            void playTrack(item, results);
+            router.push('/player');
+          }}
+          onAddToQueue={() => void addToQueue(item)}
+        />
+      );
+    },
+    [currentTrack?.id, currentTrack?.pluginId, status, pluginNameMap, playTrack, results, router, addToQueue]
+  );
+
   return (
     <View style={commonStyles.screenContainer}>
       <View style={styles.topPanel}>
         <View>
-          <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
+          <Text
+            style={[
+              styles.pageTitle,
+              {
+                color: colors.textPrimary,
+                fontSize: scaledFont(theme.typography.display.fontSize, fontScale),
+              },
+            ]}
+          >
             搜索音源
           </Text>
-          <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.pageSubtitle,
+              {
+                color: colors.textMuted,
+                fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+              },
+            ]}
+          >
             支持单插件精准检索或跨插件聚合搜歌
           </Text>
         </View>
@@ -176,7 +224,11 @@ export default function SearchScreen() {
         keyExtractor={(item) => `${item.pluginId}-${item.id}`}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        ItemSeparatorComponent={SearchListSeparator}
         ListEmptyComponent={
           searching ? (
             <View style={commonStyles.emptyState}>
@@ -207,24 +259,7 @@ export default function SearchScreen() {
             </View>
           )
         }
-        renderItem={({ item, index }) => {
-          const isActive =
-            currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
-          return (
-            <TrackRow
-              track={item}
-              index={index}
-              isActive={isActive}
-              isPlaying={isActive && status === 'playing'}
-              pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
-              onPress={() => {
-                void playTrack(item, results);
-                router.push('/player');
-              }}
-              onAddToQueue={() => void addToQueue(item)}
-            />
-          );
-        }}
+        renderItem={renderSearchItem}
       />
     </View>
   );

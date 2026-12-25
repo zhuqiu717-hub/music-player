@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 
@@ -9,26 +10,105 @@ interface AmbientBackdropProps {
   artworkUri?: string;
   /** 自动取色或兜底深色底垫 */
   tintColor?: string;
-  /** 自动提取的封面氛围光晕色（rgba） */
+  /** 自动提取的封面高饱和主色光晕（rgba） */
   auraColor?: string;
-  /** 暗度等级：player 更深沉突出大字歌词；carousel 更通透突出专辑层次 */
+  /** 邻近撞色光晕（rgba），增强双色流动层次 */
+  secondaryColor?: string;
+  /** 暗度等级：player 浓烈沉浸；carousel 更通透突出专辑层次 */
   intensity?: 'player' | 'carousel';
 }
 
 /**
- * 统一无边界氛围画布（支持非线性 880ms 交叉淡变 + 封面自动取色光晕）：
- * 切歌时新旧封面氛围与提取主色柔和交融，如水彩晕染般过渡。
+ * 统一无边界高饱和流体氛围画布：
+ * 切歌时新旧封面氛围与极端提取的主色/撞色柔和交融，彻底去灰、视觉冲击力更强。
  */
-export function AmbientBackdrop({
+export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   artworkUri,
   tintColor = theme.colors.playerBg,
-  auraColor = 'rgba(147, 197, 253, 0.16)',
+  auraColor = 'rgba(79, 155, 255, 0.56)',
+  secondaryColor = 'rgba(168, 85, 247, 0.42)',
   intensity = 'player',
 }: AmbientBackdropProps) {
+  const isAppActive = useIsAppActive();
   const isPlayer = intensity === 'player';
   const [prevArtwork, setPrevArtwork] = useState<string | undefined>(undefined);
   const [activeArtwork, setActiveArtwork] = useState<string | undefined>(artworkUri);
   const fadeAnim = useRef(new Animated.Value(1)).current;
+  // Apple Music 流体呼吸漂移（纯原生驱动，后台自动暂停）
+  const meshDrift = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!isAppActive) {
+      meshDrift.stopAnimation();
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(meshDrift, {
+          toValue: 1,
+          duration: 9500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(meshDrift, {
+          toValue: 0,
+          duration: 9500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [meshDrift, isAppActive]);
+
+  const targetOpacity = isPlayer ? 0.84 : 0.88;
+
+  const animStyles = useMemo(
+    () => ({
+      activeImgOpacity: fadeAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, targetOpacity],
+      }),
+      imgScale: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1.26, 1.38],
+      }),
+      imgTx: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-16, 18],
+      }),
+      imgTy: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [12, -16],
+      }),
+      orb1Tx: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-46, 56],
+      }),
+      orb1Ty: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [34, -40],
+      }),
+      orb1Scale: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1.02, 1.24],
+      }),
+      orb2Tx: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [44, -48],
+      }),
+      orb2Ty: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-28, 36],
+      }),
+      orb2Scale: meshDrift.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1.14, 0.96],
+      }),
+    }),
+    [fadeAnim, meshDrift, targetOpacity]
+  );
 
   useEffect(() => {
     if (artworkUri === activeArtwork) return;
@@ -50,13 +130,9 @@ export function AmbientBackdrop({
     });
   }, [artworkUri, activeArtwork, fadeAnim]);
 
-  const targetOpacity = isPlayer ? 0.60 : 0.70;
-
   return (
     <View
       pointerEvents="none"
-      renderToHardwareTextureAndroid
-      shouldRasterizeIOS
       style={[StyleSheet.absoluteFill, { backgroundColor: tintColor, overflow: 'hidden' }]}
     >
       {prevArtwork ? (
@@ -75,53 +151,104 @@ export function AmbientBackdrop({
       {activeArtwork ? (
         <Animated.Image
           source={{ uri: activeArtwork }}
-          blurRadius={Platform.OS === 'web' ? 54 : 38}
+          blurRadius={Platform.OS === 'web' ? 68 : 48}
           resizeMode="cover"
           style={[
             StyleSheet.absoluteFill,
             styles.blurredImage,
             {
-              opacity: fadeAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0, targetOpacity],
-              }),
+              opacity: animStyles.activeImgOpacity,
+              transform: [
+                { scale: animStyles.imgScale },
+                { translateX: animStyles.imgTx },
+                { translateY: animStyles.imgTy },
+              ],
             },
           ]}
         />
       ) : null}
 
-      {/* 顶部斜向氛围光影 + 底部沉稳暗角 */}
+      {/* Apple Music 风格双层高饱和流动光斑（主色 + 邻近撞色） */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.fluidOrb,
+          {
+            backgroundColor: auraColor,
+            transform: [
+              { translateX: animStyles.orb1Tx },
+              { translateY: animStyles.orb1Ty },
+              { scale: animStyles.orb1Scale },
+            ],
+          },
+        ]}
+      />
+
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.fluidOrbSecondary,
+          {
+            backgroundColor: secondaryColor,
+            transform: [
+              { translateX: animStyles.orb2Tx },
+              { translateY: animStyles.orb2Ty },
+              { scale: animStyles.orb2Scale },
+            ],
+          },
+        ]}
+      />
+
+      {/* 极轻暗角保护白色歌词可读性，不再用厚重灰黑压死专辑色彩 */}
       <LinearGradient
         colors={
           isPlayer
             ? [
-                'rgba(8, 14, 24, 0.42)',
-                'rgba(8, 16, 28, 0.56)',
-                'rgba(5, 10, 18, 0.84)',
+                'rgba(6, 10, 18, 0.14)',
+                'rgba(6, 10, 18, 0.26)',
+                'rgba(4, 8, 15, 0.62)',
               ]
             : [
-                'rgba(12, 20, 32, 0.34)',
-                'rgba(10, 16, 26, 0.46)',
-                'rgba(7, 12, 20, 0.78)',
+                'rgba(8, 12, 20, 0.12)',
+                'rgba(8, 12, 20, 0.24)',
+                'rgba(5, 8, 14, 0.56)',
               ]
         }
-        locations={[0, 0.52, 1]}
+        locations={[0, 0.55, 1]}
         style={StyleSheet.absoluteFill}
       />
 
-      {/* 来自封面自动取色的柔和主色环境光洗 */}
+      {/* 来自封面极端取色的斜向浓郁主色光洗 */}
       <LinearGradient
-        colors={[auraColor, 'rgba(255, 255, 255, 0)', 'rgba(0, 0, 0, 0.24)']}
-        start={{ x: 0.08, y: 0.04 }}
-        end={{ x: 0.92, y: 0.96 }}
-        style={StyleSheet.absoluteFill}
+        colors={[auraColor, 'rgba(255, 255, 255, 0)', secondaryColor]}
+        start={{ x: 0.04, y: 0.02 }}
+        end={{ x: 0.96, y: 0.98 }}
+        style={[StyleSheet.absoluteFill, { opacity: 0.42 }]}
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   blurredImage: {
-    transform: [{ scale: 1.24 }],
+    transform: [{ scale: 1.28 }],
+  },
+  fluidOrb: {
+    position: 'absolute',
+    top: '-22%',
+    left: '-14%',
+    width: '78%',
+    height: '78%',
+    borderRadius: 999,
+    opacity: 0.58,
+  },
+  fluidOrbSecondary: {
+    position: 'absolute',
+    bottom: '-24%',
+    right: '-14%',
+    width: '74%',
+    height: '74%',
+    borderRadius: 999,
+    opacity: 0.52,
   },
 });

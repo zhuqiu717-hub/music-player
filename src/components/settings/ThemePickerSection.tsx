@@ -1,24 +1,116 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { FramelessButton } from '@/components/common/FramelessButton';
+import { LinearSlider } from '@/components/common/LinearSlider';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   ACCENT_TONES,
   THEME_PALETTES,
+  contrastForegroundForHex,
   type AccentToneId,
   type ThemePaletteId,
 } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
-/**
- * 参考「黑曜棱镜 (Obsidian Prism)」的无边框外观配色选择器：
- * - 4 套深浅基础色板卡片：未选中零描边，选中浮现主题柔彩底色
- * - 5 档工业强调色：静息无框，选中/悬停显色
- */
+// 12 色相 × 3 档明度 = 36 色自由取色卡矩阵
+const SWATCH_ROWS: string[][] = [
+  ['#FDA4AF', '#FDBA74', '#FDE047', '#BEF264', '#6EE7B7', '#67E8F9', '#93C5FD', '#A5B4FC', '#C4B5FD', '#D8B4FE', '#F0ABFC', '#F9A8D4'],
+  ['#F43F5E', '#F97316', '#EAB308', '#84CC16', '#10B981', '#06B6D4', '#3B82F6', '#6366F1', '#9B7EDE', '#A855F7', '#D946EF', '#EC4899'],
+  ['#BE123C', '#C2410C', '#A16207', '#4D7C0F', '#047857', '#0E7490', '#1D4ED8', '#4338CA', '#6D28D9', '#7E22CE', '#A21CAF', '#BE185D'],
+];
+
 export function ThemePickerSection() {
-  const { paletteId, accentTone, colors, setThemePalette, setAccentTone } =
-    useAppTheme();
+  const {
+    paletteId,
+    accentTone,
+    customAccentHex,
+    customBackgroundUri,
+    useAlbumBackground,
+    backgroundBlur,
+    backgroundOpacity,
+    fontScale,
+    customTextColor,
+    ambientEdgeGlow,
+    ambientEdgeIntensity,
+    colors,
+    setThemePalette,
+    setAccentTone,
+    setCustomAccentHex,
+    setCustomBackgroundUri,
+    setUseAlbumBackground,
+    setBackgroundBlur,
+    setBackgroundOpacity,
+    setFontScale,
+    setCustomTextColor,
+    setAmbientEdgeGlow,
+    setAmbientEdgeIntensity,
+  } = useAppTheme();
+  const [hexDraft, setHexDraft] = useState(customAccentHex ?? colors.accent);
+  const [textHexDraft, setTextHexDraft] = useState(customTextColor ?? colors.textPrimary);
+  const [glowPreview, setGlowPreview] = useState(ambientEdgeIntensity);
+  const [blurPreview, setBlurPreview] = useState(backgroundBlur);
+  const [opacityPreview, setOpacityPreview] = useState(backgroundOpacity);
+
+  useEffect(() => {
+    setGlowPreview(ambientEdgeIntensity);
+  }, [ambientEdgeIntensity]);
+
+  useEffect(() => {
+    setBlurPreview(backgroundBlur);
+  }, [backgroundBlur]);
+
+  useEffect(() => {
+    setOpacityPreview(backgroundOpacity);
+  }, [backgroundOpacity]);
+
+  useEffect(() => {
+    setHexDraft(customAccentHex ?? colors.accent);
+  }, [customAccentHex, colors.accent]);
+
+  useEffect(() => {
+    setTextHexDraft(customTextColor ?? colors.textPrimary);
+  }, [customTextColor, colors.textPrimary]);
+
+  const applyTextHexDraft = (raw: string) => {
+    const cleaned = raw.trim();
+    setTextHexDraft(cleaned);
+    const normalized = cleaned.startsWith('#') ? cleaned : `#${cleaned}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(normalized)) {
+      void setCustomTextColor(normalized.toUpperCase());
+    }
+  };
+
+  const handlePickBackground = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: 'image/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (!res.canceled && res.assets?.[0]?.uri) {
+        await setCustomBackgroundUri(res.assets[0].uri);
+      }
+    } catch {
+      // 忽略取消或选择异常
+    }
+  };
+
+  const previewBackgroundBlur = useSettingsStore((s) => s.previewBackgroundBlur);
+  const previewBackgroundOpacity = useSettingsStore((s) => s.previewBackgroundOpacity);
+  const previewAmbientEdgeIntensity = useSettingsStore((s) => s.previewAmbientEdgeIntensity);
+  const resetBackgroundToDefault = useSettingsStore((s) => s.resetBackgroundToDefault);
+
+  const applyHexDraft = (raw: string) => {
+    const cleaned = raw.trim();
+    setHexDraft(cleaned);
+    const normalized = cleaned.startsWith('#') ? cleaned : `#${cleaned}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(normalized)) {
+      void setCustomAccentHex(normalized.toUpperCase());
+    }
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
@@ -27,7 +119,7 @@ export function ThemePickerSection() {
           光学基础色板
         </Text>
         <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
-          参考黑曜棱镜 · 两套深色与两套浅色，切换后立即生效并持久保存
+          参考黑曜棱镜 · 三套深色与一套浅色，切换后立即生效并持久保存
         </Text>
       </View>
 
@@ -164,12 +256,18 @@ export function ThemePickerSection() {
       </View>
 
       <View style={styles.accentBlock}>
-        <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
-          工业强调色
-        </Text>
+        <View style={styles.blockHeader}>
+          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+            自由取色卡
+          </Text>
+          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+            点选任意色块或输入自定义 #HEX 色值，实时全局生效
+          </Text>
+        </View>
+
         <View style={styles.accentRow}>
           {ACCENT_TONES.map((tone) => {
-            const active = tone.id === accentTone;
+            const active = !customAccentHex && tone.id === accentTone;
             const swatchColor =
               tone.id === 'default'
                 ? THEME_PALETTES.find((p) => p.id === paletteId)?.previewAccent ??
@@ -185,10 +283,303 @@ export function ThemePickerSection() {
                 dotColor={swatchColor}
                 size="sm"
                 active={active}
-                onPress={() => void setAccentTone(tone.id as AccentToneId)}
+                onPress={() => {
+                  setHexDraft(swatchColor);
+                  void setAccentTone(tone.id as AccentToneId);
+                }}
               />
             );
           })}
+        </View>
+
+        <View style={styles.swatchCard}>
+          {SWATCH_ROWS.map((row, rowIdx) => (
+            <View key={rowIdx} style={styles.swatchRow}>
+              {row.map((hex) => {
+                const selected =
+                  (customAccentHex || colors.accent).toUpperCase() === hex.toUpperCase();
+                return (
+                  <Pressable
+                    key={hex}
+                    onPress={() => {
+                      setHexDraft(hex);
+                      void setCustomAccentHex(hex);
+                    }}
+                    style={[
+                      styles.swatchCell,
+                      { backgroundColor: hex },
+                      selected && styles.swatchCellSelected,
+                    ]}
+                    accessibilityLabel={`选择颜色 ${hex}`}
+                  >
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={14}
+                        color={contrastForegroundForHex(hex)}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.customHexRow}>
+          <View
+            style={[styles.customHexPreview, { backgroundColor: colors.accent }]}
+          />
+          <TextInput
+            value={hexDraft}
+            onChangeText={applyHexDraft}
+            placeholder="#C4B5FD"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={7}
+            style={[
+              styles.customHexInput,
+              {
+                backgroundColor: colors.surfaceMuted,
+                color: colors.textPrimary,
+              },
+            ]}
+          />
+          {customAccentHex ? (
+            <FramelessButton
+              label="恢复默认"
+              size="sm"
+              onPress={() => {
+                void setCustomAccentHex(undefined);
+              }}
+            />
+          ) : null}
+        </View>
+      </View>
+
+      {/* 自定义背景图片 + 磨砂度与不透明度实时调节 */}
+      <View style={styles.accentBlock}>
+        <View style={styles.blockHeader}>
+          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+            自定义背景与磨砂质感
+          </Text>
+          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+            深空黑曜默认采用银河星空背景；也可从本机任选图片，并自由调节磨砂度与不透明度
+          </Text>
+        </View>
+
+        <View style={styles.accentRow}>
+          <FramelessButton
+            label="跟随当前专辑封面"
+            icon="disc-outline"
+            size="sm"
+            active={useAlbumBackground}
+            onPress={() => void setUseAlbumBackground(!useAlbumBackground)}
+          />
+          <FramelessButton
+            label={customBackgroundUri ? '更换自定义图片' : '选择自定义背景图片'}
+            icon="image-outline"
+            size="sm"
+            active={!useAlbumBackground && Boolean(customBackgroundUri)}
+            onPress={() => void handlePickBackground()}
+          />
+          {customBackgroundUri || useAlbumBackground ? (
+            <FramelessButton
+              label="恢复默认背景"
+              icon="refresh-outline"
+              size="sm"
+              onPress={() => {
+                void resetBackgroundToDefault();
+              }}
+            />
+          ) : null}
+        </View>
+
+        <View style={styles.sliderControlBlock}>
+          <View style={styles.sliderLabelRow}>
+            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+              背景磨砂度（模糊半径）
+            </Text>
+            <Text style={[styles.sliderValue, { color: colors.accent }]}>
+              {Math.round(blurPreview)} px
+            </Text>
+          </View>
+          <LinearSlider
+            value={blurPreview}
+            min={0}
+            max={36}
+            step={1}
+            accentColor={colors.accent}
+            trackColor={colors.surfaceMuted}
+            onChange={(v) => {
+              setBlurPreview(v);
+              previewBackgroundBlur(v);
+            }}
+            onCommit={(v) => void setBackgroundBlur(v)}
+          />
+        </View>
+
+        <View style={styles.sliderControlBlock}>
+          <View style={styles.sliderLabelRow}>
+            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+              背景不透明度
+            </Text>
+            <Text style={[styles.sliderValue, { color: colors.accent }]}>
+              {Math.round(opacityPreview * 100)}%
+            </Text>
+          </View>
+          <LinearSlider
+            value={opacityPreview}
+            min={0.1}
+            max={1}
+            step={0.01}
+            accentColor={colors.accent}
+            trackColor={colors.surfaceMuted}
+            onChange={(v) => {
+              setOpacityPreview(v);
+              previewBackgroundOpacity(v);
+            }}
+            onCommit={(v) => void setBackgroundOpacity(v)}
+          />
+        </View>
+      </View>
+
+      {/* 字体大小与字体颜色自定义（适配任意自定义背景确保清晰易读） */}
+      <View style={styles.accentBlock}>
+        <View style={styles.blockHeader}>
+          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+            字体大小与颜色
+          </Text>
+          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+            更换自定义背景后若文字不够清晰，可随时调节全局文字颜色与字号比例
+          </Text>
+        </View>
+
+        <View style={styles.sliderControlBlock}>
+          <View style={styles.sliderLabelRow}>
+            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+              字体大小比例
+            </Text>
+            <Text style={[styles.sliderValue, { color: colors.accent }]}>
+              {Math.round(fontScale * 100)}%
+            </Text>
+          </View>
+          <View style={styles.stepPillRow}>
+            {[
+              { label: '紧凑 90%', val: 0.9 },
+              { label: '标准 100%', val: 1.0 },
+              { label: '偏大 110%', val: 1.1 },
+              { label: '超大 120%', val: 1.2 },
+            ].map((opt) => (
+              <FramelessButton
+                key={opt.label}
+                label={opt.label}
+                size="sm"
+                active={Math.abs(fontScale - opt.val) < 0.02}
+                onPress={() => void setFontScale(opt.val)}
+              />
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.sliderControlBlock}>
+          <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+            全局文字颜色
+          </Text>
+          <View style={styles.accentRow}>
+            {[
+              { label: '跟随主题', hex: undefined },
+              { label: '纯白', hex: '#FFFFFF' },
+              { label: '雾银', hex: '#E2E8F0' },
+              { label: '暖米白', hex: '#FEF3C7' },
+              { label: '薰衣草白', hex: '#EDE9FE' },
+              { label: '深墨黑', hex: '#0F172A' },
+            ].map((opt) => {
+              const active = opt.hex
+                ? customTextColor?.toUpperCase() === opt.hex
+                : !customTextColor;
+              return (
+                <FramelessButton
+                  key={opt.label}
+                  label={opt.label}
+                  dotColor={opt.hex ?? colors.textPrimary}
+                  size="sm"
+                  active={active}
+                  onPress={() => {
+                    setTextHexDraft(opt.hex ?? colors.textPrimary);
+                    void setCustomTextColor(opt.hex);
+                  }}
+                />
+              );
+            })}
+          </View>
+          <View style={styles.customHexRow}>
+            <View
+              style={[styles.customHexPreview, { backgroundColor: colors.textPrimary }]}
+            />
+            <TextInput
+              value={textHexDraft}
+              onChangeText={applyTextHexDraft}
+              placeholder="#FFFFFF"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={7}
+              style={[
+                styles.customHexInput,
+                {
+                  backgroundColor: colors.surfaceMuted,
+                  color: colors.textPrimary,
+                },
+              ]}
+            />
+          </View>
+        </View>
+      </View>
+
+      {/* 屏幕边缘音乐氛围灯开关 + 线性光效强弱滑动条 */}
+      <View style={styles.accentBlock}>
+        <View style={styles.edgeGlowRow}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+              屏幕边缘音乐氛围灯
+            </Text>
+            <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+              按专辑封面实时取色，在屏幕四边随音乐柔和呼吸律动
+            </Text>
+          </View>
+          <Switch
+            value={ambientEdgeGlow}
+            onValueChange={(v) => void setAmbientEdgeGlow(v)}
+            trackColor={{ false: colors.surfaceMuted, true: colors.accent }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
+        <View style={styles.sliderControlBlock}>
+          <View style={styles.sliderLabelRow}>
+            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+              氛围灯效强弱
+            </Text>
+            <Text style={[styles.sliderValue, { color: colors.accent }]}>
+              {Math.round(glowPreview * 100)}%
+            </Text>
+          </View>
+          <LinearSlider
+            value={glowPreview}
+            min={0.1}
+            max={1}
+            step={0.01}
+            disabled={!ambientEdgeGlow}
+            accentColor={colors.accent}
+            trackColor={colors.surfaceMuted}
+            onChange={(v) => {
+              setGlowPreview(v);
+              previewAmbientEdgeIntensity(v);
+            }}
+            onCommit={(v) => void setAmbientEdgeIntensity(v)}
+          />
         </View>
       </View>
     </View>
@@ -305,5 +696,75 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 4,
+  },
+  swatchCard: {
+    gap: 6,
+    marginTop: 4,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  swatchCell: {
+    flex: 1,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchCellSelected: {
+    transform: [{ scale: 1.08 }],
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  customHexRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  customHexPreview: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  customHexInput: {
+    width: 112,
+    height: 34,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 10,
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  sliderControlBlock: {
+    gap: 6,
+    marginTop: 4,
+  },
+  sliderLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sliderLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  sliderValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  stepPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  edgeGlowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    paddingTop: 4,
   },
 });

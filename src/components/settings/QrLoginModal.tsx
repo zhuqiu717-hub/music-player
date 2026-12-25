@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -17,6 +17,7 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { PluginQrLoginSession } from '@/types/plugin';
+import { generateQrMatrix } from '@/utils/qrMatrix';
 
 interface QrLoginModalProps {
   visible: boolean;
@@ -46,19 +47,46 @@ export function QrLoginModal({
   const [expired, setExpired] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRef = useRef(false);
+  const sessionSeqRef = useRef(0);
+  const activeQrKeyRef = useRef<string | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const { matrix: generatedQrMatrix, qrEncodeError } = useMemo(() => {
+    if (!session?.qrUrl || session.qrImageBase64) {
+      return { matrix: null as boolean[][] | null, qrEncodeError: null as string | null };
+    }
+    try {
+      return { matrix: generateQrMatrix(session.qrUrl), qrEncodeError: null };
+    } catch (err) {
+      return {
+        matrix: null,
+        qrEncodeError: err instanceof Error ? err.message : '二维码编码失败',
+      };
+    }
+  }, [session?.qrUrl, session?.qrImageBase64]);
 
   const stopPolling = useCallback(() => {
+    sessionSeqRef.current += 1;
     if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
-  }, []);
+    if (pluginId && activeQrKeyRef.current) {
+      pluginManager.safeCancelQrLogin(pluginId, activeQrKeyRef.current);
+      activeQrKeyRef.current = null;
+    } else if (pluginId) {
+      pluginManager.safeCancelQrLogin(pluginId, '');
+    }
+  }, [pluginId]);
 
   const startSession = useCallback(async () => {
     if (!pluginId) return;
     stopPolling();
+    const mySeq = sessionSeqRef.current;
+
     setLoading(true);
     setExpired(false);
     setErrorText(null);
@@ -66,7 +94,13 @@ export function QrLoginModal({
     setStatusText('正在生成登录二维码…');
 
     const res = await pluginManager.safeStartQrLogin(pluginId);
-    if (!activeRef.current) return;
+    // 若等待二维码期间弹窗已关闭或用户触发了新会话，立即释放迟到的 MQTT/会话资源
+    if (!activeRef.current || mySeq !== sessionSeqRef.current) {
+      if (res.ok && res.data?.qrKey) {
+        pluginManager.safeCancelQrLogin(pluginId, res.data.qrKey);
+      }
+      return;
+    }
     setLoading(false);
 
     if (!res.ok || !res.data) {
@@ -75,21 +109,36 @@ export function QrLoginModal({
     }
 
     const qrSession = res.data;
+    activeQrKeyRef.current = qrSession.qrKey;
     setSession(qrSession);
     setStatusText(qrSession.tip || '请使用对应手机 App 扫描二维码并确认登录');
 
-    pollTimerRef.current = setInterval(async () => {
-      if (!activeRef.current || !pluginId) return;
+    const scheduleNextPoll = () => {
+      if (!activeRef.current || mySeq !== sessionSeqRef.current) return;
+      pollTimerRef.current = setTimeout(() => {
+        void runPoll();
+      }, 2200);
+    };
+
+    const runPoll = async () => {
+      if (!activeRef.current || mySeq !== sessionSeqRef.current || !pluginId) return;
       const pollRes = await pluginManager.safePollQrLogin(pluginId, qrSession.qrKey);
-      if (!activeRef.current) return;
+      if (!activeRef.current || mySeq !== sessionSeqRef.current) return;
 
       if (!pollRes.ok || !pollRes.data) {
+        if (pollRes.error) {
+          setStatusText(`轮询状态重试中：${pollRes.error}`);
+        }
+        scheduleNextPoll();
         return;
       }
 
       const poll = pollRes.data;
       if (poll.status === 'scanned') {
         setStatusText(poll.message || '已扫码，请在手机上点击确认登录…');
+        scheduleNextPoll();
+      } else if (poll.status === 'waiting') {
+        scheduleNextPoll();
       } else if (poll.status === 'expired') {
         stopPolling();
         setExpired(true);
@@ -100,16 +149,26 @@ export function QrLoginModal({
       } else if (poll.status === 'confirmed' && poll.credential) {
         stopPolling();
         setStatusText('登录成功，正在同步歌单…');
-        await saveLoginResult(pluginId, {
-          credential: poll.credential,
-          profile: poll.profile,
-          expiresAt: poll.expiresAt,
-        });
-        void fetchPlaylists();
-        onClose();
+        try {
+          await saveLoginResult(pluginId, {
+            credential: poll.credential,
+            profile: poll.profile,
+            expiresAt: poll.expiresAt,
+          });
+          void fetchPlaylists();
+          if (activeRef.current) {
+            onCloseRef.current();
+          }
+        } catch (err) {
+          if (activeRef.current) {
+            setErrorText(err instanceof Error ? err.message : '保存登录凭证失败');
+          }
+        }
       }
-    }, 2200);
-  }, [pluginId, stopPolling, saveLoginResult, fetchPlaylists, onClose]);
+    };
+
+    scheduleNextPoll();
+  }, [pluginId, stopPolling, saveLoginResult, fetchPlaylists]);
 
   useEffect(() => {
     if (visible && pluginId) {
@@ -159,26 +218,70 @@ export function QrLoginModal({
                 {errorText}
               </Text>
             ) : session?.qrImageBase64 ? (
-              <Image
-                source={{ uri: session.qrImageBase64 }}
-                style={[styles.qrImage, expired && styles.qrExpired]}
-                resizeMode="contain"
-              />
+              <View style={styles.qrLinkBox}>
+                <Image
+                  source={{ uri: session.qrImageBase64 }}
+                  style={[styles.qrImage, expired && styles.qrExpired]}
+                  resizeMode="contain"
+                />
+                {session.qrUrl && !expired ? (
+                  <FramelessButton
+                    label={`去 ${pluginName.replace(/（.*?）/g, '')} App 授权`}
+                    icon="open-outline"
+                    size="sm"
+                    active
+                    onPress={() => {
+                      void Linking.openURL(session.qrUrl!).catch(() => {
+                        setStatusText('本机未安装对应 App，请使用手机扫一扫上方二维码');
+                      });
+                    }}
+                  />
+                ) : null}
+              </View>
             ) : session?.qrUrl ? (
               <View style={styles.qrLinkBox}>
-                <Ionicons name="qr-code-outline" size={56} color={colors.accent} />
-                <Text
-                  style={[styles.qrUrlText, { color: colors.textSecondary }]}
-                  numberOfLines={3}
-                  selectable
-                >
-                  {session.qrUrl}
-                </Text>
+                {generatedQrMatrix ? (
+                  <View
+                    style={[
+                      styles.qrMatrixBox,
+                      expired && styles.qrExpired,
+                    ]}
+                  >
+                    {generatedQrMatrix.map((row, rIdx) => (
+                      <View key={rIdx} style={styles.qrMatrixRow}>
+                        {row.map((dark, cIdx) => (
+                          <View
+                            key={cIdx}
+                            style={{
+                              width: Math.floor(176 / generatedQrMatrix.length),
+                              height: Math.floor(176 / generatedQrMatrix.length),
+                              backgroundColor: dark ? '#111111' : '#FFFFFF',
+                            }}
+                          />
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.qrLinkBox}>
+                    <Ionicons name="qr-code-outline" size={56} color={colors.accent} />
+                    {qrEncodeError ? (
+                      <Text style={[styles.errorText, { color: colors.danger }]}>
+                        {qrEncodeError}
+                      </Text>
+                    ) : null}
+                  </View>
+                )}
                 <FramelessButton
                   label="在浏览器/客户端中打开授权链接"
                   icon="open-outline"
+                  size="sm"
                   active
-                  onPress={() => void Linking.openURL(session.qrUrl!)}
+                  onPress={() => {
+                    void Linking.openURL(session.qrUrl!).catch(() => {
+                      setStatusText('无法自动拉起授权链接，请用手机扫一扫二维码');
+                    });
+                  }}
                 />
               </View>
             ) : null}
@@ -192,6 +295,7 @@ export function QrLoginModal({
             <FramelessButton
               label="刷新二维码"
               icon="refresh-outline"
+              disabled={loading}
               onPress={() => void startSession()}
             />
             <FramelessButton label="关闭" onPress={onClose} />
@@ -244,6 +348,18 @@ const styles = StyleSheet.create({
   },
   qrExpired: {
     opacity: 0.3,
+  },
+  qrMatrixBox: {
+    width: 196,
+    height: 196,
+    borderRadius: theme.radius.md,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  qrMatrixRow: {
+    flexDirection: 'row',
   },
   qrLinkBox: {
     alignItems: 'center',

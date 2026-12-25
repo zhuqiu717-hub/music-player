@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,8 +12,6 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { FramelessButton } from '@/components/common/FramelessButton';
-import { QQ_MUSIC_ADAPTER_SCRIPT } from '@/core/plugin/qqMusicTemplate';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
@@ -35,13 +35,17 @@ export function PluginImportModal({
   const [url, setUrl] = useState('');
   const [script, setScript] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   const resetAndClose = () => {
+    if (importing || submittingRef.current) return;
     setLocalError(null);
     onClose();
   };
 
   const handleSubmit = async () => {
+    if (importing || submittingRef.current) return;
+    submittingRef.current = true;
     setLocalError(null);
     try {
       if (mode === 'url') {
@@ -51,9 +55,12 @@ export function PluginImportModal({
         await onImportScript(script);
         setScript('');
       }
-      resetAndClose();
+      setLocalError(null);
+      onClose();
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -64,6 +71,10 @@ export function PluginImportModal({
       animationType="fade"
       onRequestClose={resetAndClose}
     >
+      <KeyboardAvoidingView
+        style={styles.flexOne}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <Pressable style={styles.backdrop} onPress={resetAndClose}>
         <Pressable
           style={[
@@ -154,7 +165,7 @@ export function PluginImportModal({
                   keyboardType="url"
                 />
                 <Text style={[styles.hint, { color: colors.textMuted }]}>
-                  脚本需导出符合 MusicPlugin 协议的对象或工厂函数 (context) =&gt; MusicPlugin。
+                  脚本需导出符合 MusicPlugin 协议的对象或工厂函数 (context) =&gt; MusicPlugin。仅导入来源可信的脚本。
                 </Text>
               </View>
             ) : (
@@ -163,12 +174,6 @@ export function PluginImportModal({
                   <Text style={[styles.label, { color: colors.textSecondary }]}>
                     JavaScript 插件代码
                   </Text>
-                  <FramelessButton
-                    label="一键填入 QQ 音乐适配插件"
-                    size="sm"
-                    active
-                    onPress={() => setScript(QQ_MUSIC_ADAPTER_SCRIPT)}
-                  />
                 </View>
                 <TextInput
                   style={[
@@ -232,11 +237,15 @@ export function PluginImportModal({
           </View>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(6, 8, 12, 0.56)',
@@ -294,10 +303,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   label: {
-    ...theme.typography.caption,
-    fontWeight: '600',
-  },
-  templateLink: {
     ...theme.typography.caption,
     fontWeight: '600',
   },

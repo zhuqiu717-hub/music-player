@@ -44,38 +44,67 @@ class TrackPrefetchCache {
   private lyricL1 = new Map<string, CachedLyricEntry>();
   private inFlight = new Map<string, Promise<void>>();
   private l2Hydrated = false;
+  private hydratePromise: Promise<void> | null = null;
   private l2Records: PersistedLyricRecord[] = [];
+  private l2PersistTimer: ReturnType<typeof setTimeout> | null = null;
+  private l2WriteChain: Promise<void> = Promise.resolve();
   private scheduleTimer: ReturnType<typeof setTimeout> | null = null;
 
   async hydrateL2(): Promise<void> {
     if (this.l2Hydrated) return;
-    this.l2Hydrated = true;
-    try {
-      const raw = await AsyncStorage.getItem(L2_LYRIC_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as PersistedLyricRecord[];
-      if (Array.isArray(parsed)) {
-        this.l2Records = parsed.slice(0, MAX_L2_LYRIC_ENTRIES);
+    if (this.hydratePromise) return this.hydratePromise;
+
+    this.hydratePromise = (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(L2_LYRIC_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          const now = Date.now();
+          this.l2Records = parsed
+            .filter(
+              (item): item is PersistedLyricRecord =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof (item as PersistedLyricRecord).key === 'string' &&
+                typeof (item as PersistedLyricRecord).cachedAt === 'number' &&
+                now - (item as PersistedLyricRecord).cachedAt <= LYRIC_TTL_MS
+            )
+            .slice(0, MAX_L2_LYRIC_ENTRIES);
+        }
+      } catch {
+        // 忽略缓存读取异常
+      } finally {
+        this.l2Hydrated = true;
+        this.hydratePromise = null;
       }
-    } catch {
-      // 忽略缓存读取异常
-    }
+    })();
+
+    return this.hydratePromise;
   }
 
-  private async persistL2(key: string, raw: LyricData): Promise<void> {
+  private schedulePersistL2(): void {
+    if (this.l2PersistTimer) {
+      clearTimeout(this.l2PersistTimer);
+    }
+    this.l2PersistTimer = setTimeout(() => {
+      this.l2PersistTimer = null;
+      const snapshot = JSON.stringify(this.l2Records);
+      this.l2WriteChain = this.l2WriteChain
+        .then(() => AsyncStorage.setItem(L2_LYRIC_STORAGE_KEY, snapshot))
+        .catch(() => {
+          // 忽略持久化配额异常
+        });
+    }, 300);
+  }
+
+  private persistL2(key: string, raw: LyricData): void {
     const now = Date.now();
     this.l2Records = [
       { key, raw, cachedAt: now },
       ...this.l2Records.filter((r) => r.key !== key),
     ].slice(0, MAX_L2_LYRIC_ENTRIES);
-    try {
-      await AsyncStorage.setItem(
-        L2_LYRIC_STORAGE_KEY,
-        JSON.stringify(this.l2Records)
-      );
-    } catch {
-      // 忽略持久化配额异常
-    }
+    this.schedulePersistL2();
   }
 
   private trimMap<T>(map: Map<string, T>): void {
@@ -94,6 +123,9 @@ class TrackPrefetchCache {
       this.mediaL1.delete(key);
       return null;
     }
+    // 真正 LRU：命中时刷新到队尾
+    this.mediaL1.delete(key);
+    this.mediaL1.set(key, entry);
     return entry.source;
   }
 
@@ -104,16 +136,34 @@ class TrackPrefetchCache {
     this.trimMap(this.mediaL1);
   }
 
+  invalidateMedia(track: MusicItem): void {
+    this.mediaL1.delete(buildTrackCacheKey(track));
+  }
+
   getCachedLyric(track: MusicItem): ParsedLyric | null {
     const key = buildTrackCacheKey(track);
+    const now = Date.now();
     const l1 = this.lyricL1.get(key);
-    if (l1 && Date.now() - l1.cachedAt <= LYRIC_TTL_MS) {
-      return l1.parsed;
+    if (l1) {
+      if (now - l1.cachedAt <= LYRIC_TTL_MS) {
+        this.lyricL1.delete(key);
+        this.lyricL1.set(key, l1);
+        return l1.parsed;
+      }
+      this.lyricL1.delete(key);
     }
-    const l2 = this.l2Records.find((r) => r.key === key);
-    if (l2) {
+    const l2Idx = this.l2Records.findIndex((r) => r.key === key);
+    if (l2Idx >= 0) {
+      const l2 = this.l2Records[l2Idx];
+      if (now - l2.cachedAt > LYRIC_TTL_MS) {
+        this.l2Records.splice(l2Idx, 1);
+        this.schedulePersistL2();
+        return null;
+      }
       const parsed = parseLyricData(l2.raw);
-      this.lyricL1.set(key, { raw: l2.raw, parsed, cachedAt: Date.now() });
+      this.lyricL1.delete(key);
+      this.lyricL1.set(key, { raw: l2.raw, parsed, cachedAt: l2.cachedAt });
+      this.trimMap(this.lyricL1);
       return parsed;
     }
     return null;
@@ -124,7 +174,17 @@ class TrackPrefetchCache {
     this.lyricL1.delete(key);
     this.lyricL1.set(key, { raw, parsed, cachedAt: Date.now() });
     this.trimMap(this.lyricL1);
-    void this.persistL2(key, raw);
+    this.persistL2(key, raw);
+  }
+
+  invalidateLyric(track: MusicItem): void {
+    const key = buildTrackCacheKey(track);
+    this.lyricL1.delete(key);
+    const prevLen = this.l2Records.length;
+    this.l2Records = this.l2Records.filter((r) => r.key !== key);
+    if (this.l2Records.length !== prevLen) {
+      this.schedulePersistL2();
+    }
   }
 
   async prefetchTrack(track: MusicItem, quality: string): Promise<void> {
@@ -177,7 +237,15 @@ class TrackPrefetchCache {
     quality: string
   ): void {
     this.cancelScheduledPrefetch();
-    if (queue.length <= 1 || currentIndex < 0 || playMode === 'loop') return;
+    // 随机模式下一首不可预测，单曲循环无需预取下一首，避免无效流媒体请求
+    if (
+      queue.length <= 1 ||
+      currentIndex < 0 ||
+      playMode === 'loop' ||
+      playMode === 'shuffle'
+    ) {
+      return;
+    }
 
     const nextIndex = (currentIndex + 1) % queue.length;
     const nextTrack = queue[nextIndex];

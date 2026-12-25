@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { theme } from '@/theme/tokens';
 
@@ -14,16 +15,18 @@ export interface ResponsiveInfo {
 
 export function useResponsive(): ResponsiveInfo {
   const { width, height } = useWindowDimensions();
-  const isTablet = width >= theme.breakpoints.tablet;
-  const isLandscape = width > height;
-  const isPlayerSplitLayout =
-    width >= theme.breakpoints.playerSplit || (isTablet && isLandscape);
+  return useMemo(() => {
+    const isTablet = width >= theme.breakpoints.tablet;
+    const isLandscape = width > height;
+    const isPlayerSplitLayout =
+      width >= theme.breakpoints.playerSplit || (isTablet && isLandscape);
 
-  return {
-    width,
-    height,
-    isTablet,
-    isLandscape,
-    isPlayerSplitLayout,
-  };
+    return {
+      width,
+      height,
+      isTablet,
+      isLandscape,
+      isPlayerSplitLayout,
+    };
+  }, [width, height]);
 }

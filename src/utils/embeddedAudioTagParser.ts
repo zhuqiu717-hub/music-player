@@ -10,19 +10,38 @@ const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
+  const chunks: string[] = [];
+  let buf = '';
   const len = bytes.length;
   for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i];
     const b1 = i + 1 < len ? bytes[i + 1] : 0;
     const b2 = i + 2 < len ? bytes[i + 2] : 0;
     const triplet = (b0 << 16) | (b1 << 8) | b2;
-    out += BASE64_CHARS[(triplet >> 18) & 0x3f];
-    out += BASE64_CHARS[(triplet >> 12) & 0x3f];
-    out += i + 1 < len ? BASE64_CHARS[(triplet >> 6) & 0x3f] : '=';
-    out += i + 2 < len ? BASE64_CHARS[triplet & 0x3f] : '=';
+    buf +=
+      BASE64_CHARS[(triplet >> 18) & 0x3f] +
+      BASE64_CHARS[(triplet >> 12) & 0x3f] +
+      (i + 1 < len ? BASE64_CHARS[(triplet >> 6) & 0x3f] : '=') +
+      (i + 2 < len ? BASE64_CHARS[triplet & 0x3f] : '=');
+    if (buf.length >= 2048) {
+      chunks.push(buf);
+      buf = '';
+    }
   }
-  return out;
+  if (buf) chunks.push(buf);
+  return chunks.join('');
+}
+
+function removeUnsyncBytes(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length);
+  let w = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    out[w++] = bytes[i];
+    if (bytes[i] === 0xff && i + 1 < bytes.length && bytes[i + 1] === 0x00) {
+      i += 1;
+    }
+  }
+  return out.subarray(0, w);
 }
 
 function decodeUtf16(bytes: Uint8Array, defaultLittleEndian: boolean): string {
@@ -157,7 +176,18 @@ export function extractEmbeddedAudioMetadata(
           : readUInt32BE(bytes, pos + 4);
       if (frameSize <= 0 || pos + 10 + frameSize > tagEnd) break;
 
-      const payload = bytes.subarray(pos + 10, pos + 10 + frameSize);
+      const formatFlags = bytes[pos + 9];
+      let payload = bytes.subarray(pos + 10, pos + 10 + frameSize);
+      // 处理 ID3v2.4 帧级 unsync 与 Data Length Indicator
+      if (majorVer === 4 && (formatFlags & 0x02) !== 0) {
+        payload = removeUnsyncBytes(payload);
+      }
+      if (majorVer === 4 && (formatFlags & 0x01) !== 0 && payload.length > 4) {
+        payload = payload.subarray(4);
+      }
+      if ((flags & 0x80) !== 0 && majorVer === 3) {
+        payload = removeUnsyncBytes(payload);
+      }
 
       if (frameId === 'TIT2' && payload.length > 1) {
         const val = decodeId3String(payload[0], payload.subarray(1));

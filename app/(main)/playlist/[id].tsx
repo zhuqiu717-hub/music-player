@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -13,7 +14,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
-import { AlbumCarousel } from '@/components/music/AlbumCarousel';
+import {
+  AlbumCarousel,
+  type CarouselPerspective,
+} from '@/components/music/AlbumCarousel';
 import { TrackRow } from '@/components/music/TrackRow';
 import { useResponsive } from '@/hooks/useResponsive';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
@@ -28,6 +32,12 @@ import { useArtworkPalette } from '@/utils/artworkColor';
  * - 默认呈现横向 3D 专辑封面滚动（Cover Flow + 倒影 + 随焦点动态切换的氛围底色）
  * - 右上角悬浮极简胶囊可一键切换「专辑滚动态 / 精简列表态」
  */
+const EMPTY_TRACKS: MusicItem[] = [];
+
+function PlaylistTrackSeparator() {
+  return <View style={styles.separator} />;
+}
+
 export default function PlaylistDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -45,8 +55,8 @@ export default function PlaylistDetailScreen() {
   const key = buildPlaylistKey(pluginId, playlistId);
 
   const playlists = useLibraryStore((s) => s.playlists);
-  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
-  const loadingTracksKey = useLibraryStore((s) => s.loadingTracksKey);
+  const playlistTracks = useLibraryStore((s) => s.tracksByKey[key]);
+  const isLoading = useLibraryStore((s) => Boolean(s.loadingTracksMap[key]));
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -55,9 +65,12 @@ export default function PlaylistDetailScreen() {
   const addToQueue = usePlayerStore((s) => s.addToQueue);
 
   const [viewMode, setViewMode] = useState<'carousel' | 'list'>('carousel');
+  const [perspectiveMode, setPerspectiveMode] =
+    useState<CarouselPerspective>('outside');
   const [focusedTrack, setFocusedTrack] = useState<MusicItem | null>(null);
   const exitAnim = useRef(new Animated.Value(0)).current;
   const modeAnim = useRef(new Animated.Value(1)).current;
+  const isBackingRef = useRef(false);
 
   const switchViewMode = (nextMode: 'carousel' | 'list') => {
     if (nextMode === viewMode) return;
@@ -71,6 +84,8 @@ export default function PlaylistDetailScreen() {
   };
 
   const handleBack = () => {
+    if (isBackingRef.current) return;
+    isBackingRef.current = true;
     Animated.timing(exitAnim, {
       toValue: 1,
       duration: 220,
@@ -90,10 +105,10 @@ export default function PlaylistDetailScreen() {
     [playlists, playlistId, pluginId]
   );
 
-  const tracks = tracksByKey[key] ?? [];
-  const isLoading = loadingTracksKey === key;
+  const tracks = playlistTracks ?? EMPTY_TRACKS;
 
   useEffect(() => {
+    setFocusedTrack(null);
     if (pluginId && playlistId) {
       void fetchPlaylistTracks(pluginId, playlistId);
     }
@@ -102,6 +117,36 @@ export default function PlaylistDetailScreen() {
   const handleFocusChange = useCallback((track: MusicItem) => {
     setFocusedTrack(track);
   }, []);
+
+  const handleSelectTrack = useCallback(
+    (_track: MusicItem, index: number) => {
+      void playQueue(tracks, index);
+      router.push('/player');
+    },
+    [playQueue, tracks, router]
+  );
+
+  const renderTrackItem = useCallback(
+    ({ item, index }: { item: MusicItem; index: number }) => {
+      const isActive =
+        currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
+      return (
+        <TrackRow
+          track={item}
+          index={index}
+          isActive={isActive}
+          isPlaying={isActive && status === 'playing'}
+          dark
+          onPress={() => {
+            void playQueue(tracks, index);
+            router.push('/player');
+          }}
+          onAddToQueue={() => void addToQueue(item)}
+        />
+      );
+    },
+    [currentTrack?.id, currentTrack?.pluginId, status, playQueue, tracks, router, addToQueue]
+  );
 
   const title = matchedPlaylist?.name || params.name || '歌单选曲';
   const activeArtwork =
@@ -139,10 +184,14 @@ export default function PlaylistDetailScreen() {
         },
       ]}
       onLayout={(e) => {
-        const nextW = e.nativeEvent.layout.width;
-        const nextH = e.nativeEvent.layout.height;
+        const nextW = Math.round(e.nativeEvent.layout.width);
+        const nextH = Math.round(e.nativeEvent.layout.height);
         if (nextW > 0 && nextH > 0) {
-          setStageSize({ width: nextW, height: nextH });
+          setStageSize((prev) =>
+            prev.width === nextW && prev.height === nextH
+              ? prev
+              : { width: nextW, height: nextH }
+          );
         }
       }}
     >
@@ -151,6 +200,7 @@ export default function PlaylistDetailScreen() {
         artworkUri={activeArtwork}
         tintColor={artworkPalette.backdropTint}
         auraColor={artworkPalette.auraRgba}
+        secondaryColor={artworkPalette.secondaryRgba}
         intensity="carousel"
       />
 
@@ -169,7 +219,12 @@ export default function PlaylistDetailScreen() {
               {title}
             </Text>
             <Text style={styles.playlistCount}>
-              {tracks.length} 首曲目 · {viewMode === 'carousel' ? '左右滑动切换专辑' : '列表模式'}
+              {tracks.length} 首曲目 ·{' '}
+              {viewMode === 'carousel'
+                ? perspectiveMode === 'inside'
+                  ? '圆柱内环抱视角'
+                  : '圆柱外环绕视角'
+                : '列表模式'}
             </Text>
           </View>
         </View>
@@ -186,6 +241,28 @@ export default function PlaylistDetailScreen() {
           >
             <Ionicons name="play" size={16} color="#FFFFFF" />
           </Pressable>
+
+          {viewMode === 'carousel' ? (
+            <Pressable
+              style={[
+                styles.perspectivePill,
+                perspectiveMode === 'inside' && styles.capsuleActionActive,
+              ]}
+              onPress={() =>
+                setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
+              }
+              accessibilityLabel="切换圆柱内外 3D 视角"
+            >
+              <Ionicons
+                name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
+                size={15}
+                color="#FFFFFF"
+              />
+              <Text style={styles.perspectivePillText}>
+                {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
+              </Text>
+            </Pressable>
+          ) : null}
 
           <Pressable
             style={[
@@ -244,11 +321,9 @@ export default function PlaylistDetailScreen() {
             viewportHeight={stageSize.height}
             activeTrackId={currentTrack?.id}
             isPlaying={status === 'playing'}
+            perspectiveMode={perspectiveMode}
             onFocusChange={handleFocusChange}
-            onSelectTrack={(_track, index) => {
-              void playQueue(tracks, index);
-              router.push('/player');
-            }}
+            onSelectTrack={handleSelectTrack}
           />
         </Animated.View>
       ) : (
@@ -271,6 +346,10 @@ export default function PlaylistDetailScreen() {
             keyExtractor={(item) => `${item.pluginId}-${item.id}`}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
+            initialNumToRender={12}
+            maxToRenderPerBatch={10}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === 'android'}
             refreshControl={
               <RefreshControl
                 refreshing={isLoading}
@@ -278,25 +357,8 @@ export default function PlaylistDetailScreen() {
                 tintColor="#FFFFFF"
               />
             }
-            ItemSeparatorComponent={() => <View style={styles.separator} />}
-            renderItem={({ item, index }) => {
-              const isActive =
-                currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
-              return (
-                <TrackRow
-                  track={item}
-                  index={index}
-                  isActive={isActive}
-                  isPlaying={isActive && status === 'playing'}
-                  dark
-                  onPress={() => {
-                    void playQueue(tracks, index);
-                    router.push('/player');
-                  }}
-                  onAddToQueue={() => void addToQueue(item)}
-                />
-              );
-            }}
+            ItemSeparatorComponent={PlaylistTrackSeparator}
+            renderItem={renderTrackItem}
           />
         </Animated.View>
       )}
@@ -362,6 +424,19 @@ const styles = StyleSheet.create({
   },
   capsuleActionActive: {
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  perspectivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+  },
+  perspectivePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   carouselStage: {
     flex: 1,

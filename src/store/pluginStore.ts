@@ -1,9 +1,15 @@
 import { create } from 'zustand';
 import { createLocalLibraryPlugin } from '@/core/plugin/localLibraryPlugin';
 import { createMockPlugin, MOCK_PLUGIN_ID } from '@/core/plugin/mockPlugin';
+import {
+  createNeteaseDirectPlugin,
+  NETEASE_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
-import { createWebSyncPlugin } from '@/core/plugin/webSyncPlugin';
-import { WEB_SYNC_PLUGIN_ID } from '@/core/webSync/types';
+import {
+  createQQMusicDirectPlugin,
+  QQ_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/qqMusicDirectPlugin';
 import {
   appStorage,
   type PersistedCustomPlugin,
@@ -26,6 +32,7 @@ interface PluginStoreState {
   uninstallPlugin: (pluginId: string) => Promise<void>;
   updatePluginConfig: (pluginId: string, config: PluginConfigValues) => Promise<void>;
   syncFromManager: () => void;
+  syncConfigsFromManager: () => void;
   clearError: () => void;
 }
 
@@ -77,10 +84,19 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       enabled: localEnabled,
     });
 
-    // 注册内置「网页同步歌单」插件（展示官方网页只读扫描同步的 QQ / 网易云歌单，并跨音源匹配播放）
-    const webSyncEnabled = persistedPlugins.builtinEnabledMap[WEB_SYNC_PLUGIN_ID] ?? true;
-    pluginManager.registerBuiltin(createWebSyncPlugin, {
-      enabled: webSyncEnabled,
+    // 注册内置「QQ 音乐（端侧直连）」插件（零网关扫码登录、直连同步歌单/搜歌/歌词/播放）
+    const qqDirectEnabled = persistedPlugins.builtinEnabledMap[QQ_DIRECT_PLUGIN_ID] ?? true;
+    pluginManager.registerBuiltin(createQQMusicDirectPlugin, {
+      enabled: qqDirectEnabled,
+      initialConfig: persistedConfigs[QQ_DIRECT_PLUGIN_ID],
+    });
+
+    // 注册内置「网易云音乐（端侧直连）」插件（零网关扫码登录、直连同步歌单/搜歌/歌词/播放）
+    const neteaseDirectEnabled =
+      persistedPlugins.builtinEnabledMap[NETEASE_DIRECT_PLUGIN_ID] ?? true;
+    pluginManager.registerBuiltin(createNeteaseDirectPlugin, {
+      enabled: neteaseDirectEnabled,
+      initialConfig: persistedConfigs[NETEASE_DIRECT_PLUGIN_ID],
     });
 
     // 注册内置演示插件（MockPlugin）
@@ -188,6 +204,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
 
   syncFromManager: () => {
     set({ plugins: pluginManager.getAllRecords() });
+  },
+
+  syncConfigsFromManager: () => {
+    set({ configs: pluginManager.getAllConfigs() });
   },
 
   clearError: () => set({ error: null }),

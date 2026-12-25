@@ -1,22 +1,49 @@
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { extractDominantColorsFromJpeg } from './jpegDominantColor';
 
 export interface ExtractedArtworkPalette {
-  /** 深沉氛围背景底色 */
+  /** 浓郁氛围背景底色（高饱和，避免发灰） */
   backdropTint: string;
-  /** 柔光主色（用于进度条与微光高光） */
+  /** 高饱和主色（用于进度条、流动光晕与磨砂渐变边框） */
   glowColor: string;
-  /** 轻透明环境光晕色 */
+  /** 浓烈主色环境光晕 */
   auraRgba: string;
+  /** 邻近撞色（用于双色流体渐变与磨砂玻璃层次感） */
+  secondaryColor: string;
+  /** 邻近撞色半透明光晕 */
+  secondaryRgba: string;
 }
 
 const DEFAULT_PALETTE: ExtractedArtworkPalette = {
-  backdropTint: '#0D1B2A',
-  glowColor: '#93C5FD',
-  auraRgba: 'rgba(147, 197, 253, 0.22)',
+  backdropTint: '#112B52',
+  glowColor: '#4F9BFF',
+  auraRgba: 'rgba(79, 155, 255, 0.56)',
+  secondaryColor: '#A855F7',
+  secondaryRgba: 'rgba(168, 85, 247, 0.44)',
 };
 
+const MAX_PALETTE_CACHE = 100;
 const paletteCache = new Map<string, ExtractedArtworkPalette>();
+const inFlightSamplers = new Map<string, Promise<ExtractedArtworkPalette | null>>();
+
+function getCachedPalette(uri: string): ExtractedArtworkPalette | undefined {
+  const hit = paletteCache.get(uri);
+  if (!hit) return undefined;
+  paletteCache.delete(uri);
+  paletteCache.set(uri, hit);
+  return hit;
+}
+
+function setCachedPalette(uri: string, palette: ExtractedArtworkPalette): void {
+  paletteCache.delete(uri);
+  paletteCache.set(uri, palette);
+  while (paletteCache.size > MAX_PALETTE_CACHE) {
+    const oldest = paletteCache.keys().next().value;
+    if (oldest === undefined) break;
+    paletteCache.delete(oldest);
+  }
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -81,16 +108,34 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-function buildPaletteFromRgb(r: number, g: number, b: number): ExtractedArtworkPalette {
+function buildPaletteFromRgb(
+  r: number,
+  g: number,
+  b: number,
+  secRgb?: [number, number, number]
+): ExtractedArtworkPalette {
   const [h, s] = rgbToHsl(r, g, b);
-  // 氛围底色：压低明度至 13%~17%，保留克制饱和度，确保白色大字歌词对比度清晰
-  const [bgR, bgG, bgB] = hslToRgb(h, clamp(s * 0.85, 0.24, 0.56), 0.14);
-  // 柔光主色：柔和提亮用于进度条与微光点缀
-  const [glR, glG, glB] = hslToRgb(h, clamp(s * 1.08, 0.36, 0.78), 0.72);
+  // 真实提取的专辑主色：保持高纯度色彩感，彻底告别发灰背景
+  const vividSat = s < 0.08 ? 0.12 : clamp(s * 1.45, 0.58, 0.94);
+  const [bgR, bgG, bgB] = hslToRgb(h, vividSat, 0.21);
+  const [glR, glG, glB] = hslToRgb(h, s < 0.08 ? 0.18 : clamp(s * 1.55, 0.68, 0.96), 0.60);
+
+  let secR: number;
+  let secG: number;
+  let secB: number;
+  if (secRgb) {
+    const [sh, ss] = rgbToHsl(secRgb[0], secRgb[1], secRgb[2]);
+    [secR, secG, secB] = hslToRgb(sh, ss < 0.08 ? 0.16 : clamp(ss * 1.45, 0.62, 0.92), 0.52);
+  } else {
+    [secR, secG, secB] = hslToRgb((h + 44) % 360, clamp(s * 1.45, 0.66, 0.92), 0.54);
+  }
+
   return {
     backdropTint: rgbToHex(bgR, bgG, bgB),
     glowColor: rgbToHex(glR, glG, glB),
-    auraRgba: `rgba(${glR}, ${glG}, ${glB}, 0.24)`,
+    auraRgba: `rgba(${glR}, ${glG}, ${glB}, 0.58)`,
+    secondaryColor: rgbToHex(secR, secG, secB),
+    secondaryRgba: `rgba(${secR}, ${secG}, ${secB}, 0.46)`,
   };
 }
 
@@ -112,7 +157,7 @@ function derivePaletteFromSeed(seed: string): ExtractedArtworkPalette {
     hash = Math.imul(hash, 16777619);
   }
   const hue = Math.abs(hash) % 360;
-  const [r, g, b] = hslToRgb(hue, 0.48, 0.45);
+  const [r, g, b] = hslToRgb(hue, 0.82, 0.52);
   return buildPaletteFromRgb(r, g, b);
 }
 
@@ -187,17 +232,143 @@ async function extractWebArtworkPalette(uri: string): Promise<ExtractedArtworkPa
   });
 }
 
+/** 将远程专辑封面 URL 转为小尺寸缩略图，仅需几 KB 即可极速完成真实像素取色 */
+function toSamplingThumbnailUrl(uri: string): string {
+  // QQ 音乐封面：统一降采样至 R150x150，仅需数 KB
+  if (uri.includes('y.gtimg.cn/music/photo_new/')) {
+    return uri.replace(/R\d+x\d+[A-Z]\d+/i, (match) =>
+      match.replace(/R\d+x\d+/i, 'R150x150')
+    );
+  }
+  // 网易云封面：覆盖已有 param 或追加 ?param=120y120
+  if (uri.includes('music.126.net')) {
+    if (/param=\d+y\d+/i.test(uri)) {
+      return uri.replace(/param=\d+y\d+/i, 'param=120y120');
+    }
+    return `${uri}${uri.includes('?') ? '&' : '?'}param=120y120`;
+  }
+  return uri;
+}
+
+const MAX_NATIVE_IMAGE_BYTES = 1024 * 1024; // 1MB 安全上限，避免下载超大封面
+
+function decodeBase64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const clean = b64.replace(/\s+/g, '');
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const len = clean.length;
+    if (len === 0) return null;
+    const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    const out = new Uint8Array((len * 3) / 4 - pad);
+    let p = 0;
+    for (let i = 0; i < len; i += 4) {
+      const n0 = chars.indexOf(clean[i]);
+      const n1 = chars.indexOf(clean[i + 1]);
+      const n2 = clean[i + 2] === '=' ? 0 : chars.indexOf(clean[i + 2]);
+      const n3 = clean[i + 3] === '=' ? 0 : chars.indexOf(clean[i + 3]);
+      if (n0 < 0 || n1 < 0 || n2 < 0 || n3 < 0) return null;
+      const trip = (n0 << 18) | (n1 << 12) | (n2 << 6) | n3;
+      if (p < out.length) out[p++] = (trip >> 16) & 255;
+      if (p < out.length) out[p++] = (trip >> 8) & 255;
+      if (p < out.length) out[p++] = trip & 255;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 原生端（Android/iOS）真实 JPEG 像素取色：
+ * 拉取封面缩略图字节（含超时与体积保护），直接解码 JPEG 8x8 块 DC 直流分量，提取真实专辑主色与辅色。
+ */
+async function extractNativeJpegPalette(uri: string): Promise<ExtractedArtworkPalette | null> {
+  // 支持本地内嵌 data:image/jpeg;base64 封面
+  if (/^data:image\/jpe?g;base64,/i.test(uri)) {
+    const raw = decodeBase64ToBytes(uri.slice(uri.indexOf(',') + 1));
+    if (!raw || raw.length > MAX_NATIVE_IMAGE_BYTES) return null;
+    const extracted = extractDominantColorsFromJpeg(raw);
+    if (!extracted) return null;
+    return buildPaletteFromRgb(
+      extracted.primary[0],
+      extracted.primary[1],
+      extracted.primary[2],
+      extracted.secondary
+    );
+  }
+
+  if (!/^https?:\/\//i.test(uri) && !/^file:\/\//i.test(uri)) return null;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const sampleUrl = /^https?:\/\//i.test(uri) ? toSamplingThumbnailUrl(uri) : uri;
+    const headers: Record<string, string> = {};
+    if (sampleUrl.includes('music.126.net')) {
+      headers.Referer = 'https://music.163.com/';
+    } else if (sampleUrl.includes('gtimg.cn') || sampleUrl.includes('y.qq.com')) {
+      headers.Referer = 'https://y.qq.com/';
+    }
+    const res = await fetch(sampleUrl, {
+      headers,
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res.ok) return null;
+    const contentLen = Number(res.headers?.get?.('content-length') ?? 0);
+    if (contentLen > MAX_NATIVE_IMAGE_BYTES) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_NATIVE_IMAGE_BYTES) return null;
+    const extracted = extractDominantColorsFromJpeg(new Uint8Array(buf));
+    if (!extracted) return null;
+    return buildPaletteFromRgb(
+      extracted.primary[0],
+      extracted.primary[1],
+      extracted.primary[2],
+      extracted.secondary
+    );
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function getOrSamplePalette(uri: string): Promise<ExtractedArtworkPalette | null> {
+  const existing = inFlightSamplers.get(uri);
+  if (existing) return existing;
+
+  const task = (
+    Platform.OS === 'web'
+      ? extractWebArtworkPalette(uri)
+      : extractNativeJpegPalette(uri)
+  ).then((sampled) => {
+    // 仅缓存真实提取成功的色板，避免瞬时断网把兜底色永久锁死
+    if (sampled) {
+      setCachedPalette(uri, sampled);
+    }
+    return sampled;
+  }).finally(() => {
+    inFlightSamplers.delete(uri);
+  });
+
+  inFlightSamplers.set(uri, task);
+  return task;
+}
+
 /**
  * 专辑封面自动取色 Hook：
- * 优先执行真实像素采样并缓存；若跨域或原生环境受限，则优雅回退到插件提示色或封面 URL 确定性色板。
+ * - Web 端走 Canvas 像素采样；
+ * - Android / iOS 原生端走纯 TS Baseline/Progressive JPEG 真实像素 DC 分量聚类；
+ * - 内置 LRU 缓存（上限 100）与并发请求去重。
  */
 export function useArtworkPalette(
   artworkUri?: string,
   fallbackTint?: string
 ): ExtractedArtworkPalette {
   const initialPalette = (() => {
-    if (artworkUri && paletteCache.has(artworkUri)) {
-      return paletteCache.get(artworkUri)!;
+    if (artworkUri) {
+      const cached = getCachedPalette(artworkUri);
+      if (cached) return cached;
     }
     if (fallbackTint) return hexToPalette(fallbackTint);
     if (artworkUri) return derivePaletteFromSeed(artworkUri);
@@ -212,7 +383,7 @@ export function useArtworkPalette(
       return;
     }
 
-    const cached = paletteCache.get(artworkUri);
+    const cached = getCachedPalette(artworkUri);
     if (cached) {
       setPalette(cached);
       return;
@@ -225,11 +396,9 @@ export function useArtworkPalette(
     setPalette(immediate);
 
     let active = true;
-    void extractWebArtworkPalette(artworkUri).then((sampled) => {
-      if (!active) return;
-      const finalPalette = sampled ?? immediate;
-      paletteCache.set(artworkUri, finalPalette);
-      setPalette(finalPalette);
+    void getOrSamplePalette(artworkUri).then((sampled) => {
+      if (!active || !sampled) return;
+      setPalette(sampled);
     });
 
     return () => {

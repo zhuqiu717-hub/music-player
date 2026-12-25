@@ -52,7 +52,7 @@ export function createLocalLibraryPlugin(): MusicPlugin {
         .getState()
         .entries.find((e) => e.item.id === item.id);
       if (!found || !found.lyric) {
-        return { isInstrumental: true };
+        return {};
       }
       return found.lyric;
     },

@@ -8,7 +8,10 @@ export type BundledAudioKey =
   | 'ainidekiru'
   | 'smooth';
 
-function resolveAssetModule(assetModule: unknown, fallbackUrl: string): string {
+function resolveAssetModule(
+  assetModule: unknown,
+  fallbackUrl?: string
+): string | undefined {
   if (typeof assetModule === 'string') {
     return assetModule;
   }
@@ -24,7 +27,7 @@ function resolveAssetModule(assetModule: unknown, fallbackUrl: string): string {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { Asset } = require('expo-asset') as typeof import('expo-asset');
     const asset = Asset.fromModule(assetModule as number);
-    return asset.localUri || asset.uri;
+    return asset.localUri || asset.uri || fallbackUrl;
   } catch {
     return fallbackUrl;
   }
@@ -38,35 +41,36 @@ export function resolveBundledAudioUri(key: BundledAudioKey): string {
     return `https://example.com/local-${key}.mp3`;
   }
 
+  const fallback = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
   try {
     switch (key) {
       case 'yellow':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/yellow.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/yellow.mp3'), fallback) || fallback;
       case 'xiaobuwuqu':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/xiaobuwuqu.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/xiaobuwuqu.mp3'), fallback) || fallback;
       case 'buweishei':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/buweishei.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/buweishei.mp3'), fallback) || fallback;
       case 'guduyule':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/guduyule.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/guduyule.mp3'), fallback) || fallback;
       case 'jianggushi':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/jianggushi.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/jianggushi.mp3'), fallback) || fallback;
       case 'yuanyuchou':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/yuanyuchou.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/yuanyuchou.mp3'), fallback) || fallback;
       case 'ainidekiru':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/ainidekiru.mp3'), '');
+        return resolveAssetModule(require('../../../assets/audio/ainidekiru.mp3'), fallback) || fallback;
       case 'smooth':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/audio/smooth.ogg'), '');
+        return resolveAssetModule(require('../../../assets/audio/smooth.ogg'), fallback) || fallback;
     }
   } catch {
-    return 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+    return fallback;
   }
 }
 
@@ -82,19 +86,19 @@ export function resolveBundledCoverUri(key: BundledAudioKey): string | undefined
     switch (key) {
       case 'buweishei':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/covers/buweishei.jpg'), '');
+        return resolveAssetModule(require('../../../assets/covers/buweishei.jpg'));
       case 'guduyule':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/covers/guduyule.jpg'), '');
+        return resolveAssetModule(require('../../../assets/covers/guduyule.jpg'));
       case 'jianggushi':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/covers/jianggushi.jpg'), '');
+        return resolveAssetModule(require('../../../assets/covers/jianggushi.jpg'));
       case 'yuanyuchou':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/covers/yuanyuchou.jpg'), '');
+        return resolveAssetModule(require('../../../assets/covers/yuanyuchou.jpg'));
       case 'ainidekiru':
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return resolveAssetModule(require('../../../assets/covers/ainidekiru.jpg'), '');
+        return resolveAssetModule(require('../../../assets/covers/ainidekiru.jpg'));
       default:
         return undefined;
     }

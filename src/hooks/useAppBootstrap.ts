@@ -5,7 +5,6 @@ import { useLocalLibraryStore } from '@/store/localLibraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { useWebSyncStore } from '@/store/webSyncStore';
 
 export function useAppBootstrap(): { ready: boolean } {
   const [ready, setReady] = useState(false);
@@ -13,15 +12,25 @@ export function useAppBootstrap(): { ready: boolean } {
   useEffect(() => {
     let active = true;
 
+    async function runStep(fn: () => Promise<unknown>) {
+      try {
+        await fn();
+      } catch {
+        // 单模块恢复异常不阻断其余模块初始化
+      }
+    }
+
     async function bootstrap() {
       try {
-        await useSettingsStore.getState().hydrate();
-        await useLocalLibraryStore.getState().hydrate();
-        await useWebSyncStore.getState().hydrate();
-        await usePluginStore.getState().hydrate();
-        await useAccountVaultStore.getState().hydrate();
-        await usePlayerStore.getState().hydrate();
-        void useLibraryStore.getState().fetchPlaylists();
+        // 无依赖存储并启动
+        await Promise.all([
+          runStep(() => useSettingsStore.getState().hydrate()),
+          runStep(() => useLocalLibraryStore.getState().hydrate()),
+        ]);
+        await runStep(() => usePluginStore.getState().hydrate());
+        await runStep(() => useAccountVaultStore.getState().hydrate());
+        await runStep(() => usePlayerStore.getState().hydrate());
+        void runStep(() => useLibraryStore.getState().fetchPlaylists());
       } finally {
         if (active) {
           setReady(true);

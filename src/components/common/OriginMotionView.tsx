@@ -122,7 +122,6 @@ export function OriginMotionView({
 
   return (
     <Animated.View
-      renderToHardwareTextureAndroid
       style={[
         styles.container,
         {

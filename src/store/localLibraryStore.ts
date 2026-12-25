@@ -45,22 +45,47 @@ interface LocalLibraryState {
     role: LyricTrackRole,
     content: string
   ) => Promise<boolean>;
+  attachLyricsBatch: (
+    items: Array<{ baseKey: string; role: LyricTrackRole; text: string }>
+  ) => Promise<MusicItem[]>;
   attachLyricToTrack: (
     trackId: string,
     role: LyricTrackRole,
     content: string
   ) => Promise<void>;
   attachCoverByKey: (baseKey: string, coverUri: string) => Promise<boolean>;
+  attachCoversBatch: (
+    items: Array<{ baseKey: string; uri: string }>
+  ) => Promise<number>;
   removeTrack: (trackId: string) => Promise<void>;
   clearAll: () => Promise<void>;
 }
 
+const MAX_PERSISTED_LOCAL_COVER_DATA_URI = 64 * 1024;
+
+function revokeWebBlobUrl(uri?: string): void {
+  if (Platform.OS === 'web' && uri && uri.startsWith('blob:') && typeof URL !== 'undefined') {
+    try {
+      URL.revokeObjectURL(uri);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 async function persistEntries(entries: LocalTrackEntry[]): Promise<void> {
-  // Web 端 blob: URL 仅在当前浏览器会话内有效，不写入持久化避免刷新后出现失效地址
+  // Web 端 blob: URL 仅在当前浏览器会话内有效，不写入持久化避免刷新后出现失效地址；
+  // 原生端剥离超大 Base64 封面防止撑爆 Android AsyncStorage 2MB CursorWindow。
   const persistable =
     Platform.OS === 'web'
       ? entries.filter((e) => !e.mediaUri.startsWith('blob:'))
-      : entries;
+      : entries.map((e) =>
+          e.item.coverUrl &&
+          e.item.coverUrl.startsWith('data:') &&
+          e.item.coverUrl.length > MAX_PERSISTED_LOCAL_COVER_DATA_URI
+            ? { ...e, item: { ...e.item, coverUrl: undefined } }
+            : e
+        );
 
   try {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
@@ -99,7 +124,9 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => ({
     for (const input of inputs) {
       const meta = parseAudioMetadataFromFilename(input.filename);
       const existingIdx = current.findIndex(
-        (e) => e.baseKey === meta.baseKey || e.filename === input.filename
+        (e) =>
+          e.filename === input.filename ||
+          (meta.baseKey.length > 0 && e.baseKey === meta.baseKey)
       );
 
       const id =
@@ -232,13 +259,95 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => ({
     return true;
   },
 
+  attachLyricsBatch: async (items) => {
+    const current = [...get().entries];
+    const matched: MusicItem[] = [];
+    let dirty = false;
+
+    for (const lrc of items) {
+      const normalized = normalizeMatchKey(lrc.baseKey);
+      if (!normalized) continue;
+      const idx = current.findIndex(
+        (e) => e.baseKey === normalized || e.titleKey === normalized
+      );
+      if (idx === -1) continue;
+
+      const nextLyric = mergeLyricTrack(current[idx].lyric, lrc.role, lrc.text);
+      const hasTrans = Boolean(nextLyric.translation?.trim());
+      const hasRoma = Boolean(nextLyric.romanization?.trim());
+      const tag = hasRoma
+        ? '本地 · 三轨歌词'
+        : hasTrans
+          ? '本地 · 双语歌词'
+          : '本地 · 含 LRC';
+
+      current[idx] = {
+        ...current[idx],
+        lyric: nextLyric,
+        item: {
+          ...current[idx].item,
+          extra: { ...current[idx].item.extra, tag },
+        },
+      };
+      matched.push(current[idx].item);
+      dirty = true;
+    }
+
+    if (dirty) {
+      set({ entries: current });
+      await persistEntries(current);
+    }
+    return matched;
+  },
+
+  attachCoversBatch: async (items) => {
+    const current = [...get().entries];
+    let count = 0;
+
+    for (const img of items) {
+      const normalized = normalizeMatchKey(img.baseKey);
+      if (!normalized) continue;
+      const idx = current.findIndex(
+        (e) => e.baseKey === normalized || e.titleKey === normalized
+      );
+      if (idx === -1) continue;
+
+      if (current[idx].item.coverUrl !== img.uri) {
+        revokeWebBlobUrl(current[idx].item.coverUrl);
+      }
+      current[idx] = {
+        ...current[idx],
+        item: {
+          ...current[idx].item,
+          coverUrl: img.uri,
+        },
+      };
+      count += 1;
+    }
+
+    if (count > 0) {
+      set({ entries: current });
+      await persistEntries(current);
+    }
+    return count;
+  },
+
   removeTrack: async (trackId) => {
+    const removed = get().entries.find((e) => e.item.id === trackId);
+    if (removed) {
+      revokeWebBlobUrl(removed.mediaUri);
+      revokeWebBlobUrl(removed.item.coverUrl);
+    }
     const next = get().entries.filter((e) => e.item.id !== trackId);
     set({ entries: next });
     await persistEntries(next);
   },
 
   clearAll: async () => {
+    get().entries.forEach((e) => {
+      revokeWebBlobUrl(e.mediaUri);
+      revokeWebBlobUrl(e.item.coverUrl);
+    });
     set({ entries: [] });
     await persistEntries([]);
   },

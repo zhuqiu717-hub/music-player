@@ -4,6 +4,7 @@ import { pluginManager } from '@/core/plugin/PluginManager';
 import { trackPrefetchCache } from '@/core/prefetchCache';
 import { audioService } from '@/services/audio/AudioService';
 import { appStorage } from '@/services/storage/storage';
+import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { ParsedLyric } from '@/types/lyric';
@@ -46,8 +47,52 @@ let audioListenersBound = false;
 let activeLoadToken = 0;
 let desiredPlaying = false;
 let hasLoadedCurrentTrack = false;
+let recoveredErrorToken = -1;
+let playerHydratePromise: Promise<void> | null = null;
+let queueSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let queueWriteChain: Promise<void> = Promise.resolve();
+
+function scheduleSaveQueueState(queue: MusicItem[], currentIndex: number): void {
+  if (queueSaveTimer) {
+    clearTimeout(queueSaveTimer);
+  }
+  queueSaveTimer = setTimeout(() => {
+    queueSaveTimer = null;
+    queueWriteChain = queueWriteChain
+      .then(() => appStorage.saveQueueState({ queue, currentIndex }))
+      .catch(() => {
+        // ignore
+      });
+  }, 220);
+}
 
 export const usePlayerStore = create<PlayerStoreState>((set, get) => {
+  const resolveLyricAsync = (track: MusicItem, loadToken: number): void => {
+    void pluginManager
+      .safeGetLyric(track)
+      .then((lyricRes) => {
+        if (loadToken !== activeLoadToken) return;
+        const current = get().currentTrack;
+        if (!current || !isSameTrack(current, track)) return;
+
+        const parsedLyric =
+          lyricRes.ok && lyricRes.data
+            ? parseLyricData(lyricRes.data)
+            : EMPTY_LYRIC;
+        if (lyricRes.ok && lyricRes.data) {
+          trackPrefetchCache.setCachedLyric(track, lyricRes.data, parsedLyric);
+        }
+        set({
+          parsedLyric,
+          lyricLoading: false,
+        });
+      })
+      .catch(() => {
+        if (loadToken !== activeLoadToken) return;
+        set({ lyricLoading: false });
+      });
+  };
+
   const loadAndPlayIndex = async (
     targetQueue: MusicItem[],
     targetIndex: number,
@@ -59,11 +104,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     const loadToken = ++activeLoadToken;
     desiredPlaying = autoPlay;
     hasLoadedCurrentTrack = false;
+    recoveredErrorToken = -1;
+    trackPrefetchCache.cancelScheduledPrefetch();
 
-    // 切歌瞬间立即停掉旧曲目，避免在拉取新歌地址期间两首歌继续叠加
-    await audioService.stop();
-    if (loadToken !== activeLoadToken) return;
+    const quality = useSettingsStore.getState().preferredQuality;
+    const cachedLyric = trackPrefetchCache.getCachedLyric(track);
 
+    // 同步推进 currentIndex 与曲目状态（先于异步 stop），防止快速连点下一首被吞掉
     set({
       queue: targetQueue,
       currentIndex: targetIndex,
@@ -71,65 +118,43 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       status: autoPlay ? 'loading' : 'paused',
       positionMs: 0,
       durationMs: track.duration ?? 0,
-      parsedLyric: EMPTY_LYRIC,
-      lyricLoading: true,
+      parsedLyric: cachedLyric ?? EMPTY_LYRIC,
+      lyricLoading: !cachedLyric,
       errorMessage: null,
     });
 
-    void appStorage.saveQueueState({
-      queue: targetQueue,
-      currentIndex: targetIndex,
-    });
+    scheduleSaveQueueState(targetQueue, targetIndex);
 
-    const quality = useSettingsStore.getState().preferredQuality;
-    const cachedMedia = autoPlay
-      ? trackPrefetchCache.getCachedMedia(track, quality)
-      : null;
-    const cachedLyric = trackPrefetchCache.getCachedLyric(track);
-
-    if (cachedLyric) {
-      set({ parsedLyric: cachedLyric, lyricLoading: false });
-    }
-
-    // 音频源与歌词并发拉取（优先命中 L1/L2 预取缓存，未命中时再走 PluginManager 异常隔离调用）
-    const [mediaRes, lyricRes] = await Promise.all([
-      autoPlay
-        ? cachedMedia
-          ? Promise.resolve({
-              ok: true as const,
-              data: cachedMedia,
-              pluginId: track.pluginId,
-              error: undefined as string | undefined,
-            })
-          : pluginManager.safeGetMediaSource(track, quality)
-        : Promise.resolve(null),
-      cachedLyric
-        ? Promise.resolve(null)
-        : pluginManager.safeGetLyric(track),
-    ]);
-
-    usePluginStore.getState().syncFromManager();
-
-    // 若用户已快速切到下一首，忽略过期请求
+    // 切歌瞬间立即停掉旧曲目，避免在拉取新歌地址期间两首歌继续叠加
+    await audioService.stop();
     if (loadToken !== activeLoadToken) return;
 
+    // 歌词走完全独立的异步任务，绝不阻塞音频直链起播！
     if (!cachedLyric) {
-      const parsedLyric =
-        lyricRes?.ok && lyricRes.data
-          ? parseLyricData(lyricRes.data)
-          : parseLyricData(null);
-      if (lyricRes?.ok && lyricRes.data) {
-        trackPrefetchCache.setCachedLyric(track, lyricRes.data, parsedLyric);
-      }
-      set({
-        parsedLyric,
-        lyricLoading: false,
-      });
+      resolveLyricAsync(track, loadToken);
     }
 
     if (!autoPlay) return;
 
+    const cachedMedia = trackPrefetchCache.getCachedMedia(track, quality);
+    const mediaRes = cachedMedia
+      ? {
+          ok: true as const,
+          data: cachedMedia,
+          pluginId: track.pluginId,
+          error: undefined as string | undefined,
+        }
+      : await pluginManager.safeGetMediaSource(track, quality);
+
+    if (!cachedMedia) {
+      usePluginStore.getState().syncFromManager();
+    }
+
+    // 若用户已快速切到下一首，忽略过期请求
+    if (loadToken !== activeLoadToken) return;
+
     if (!mediaRes || !mediaRes.ok || !mediaRes.data) {
+      desiredPlaying = false;
       set({
         status: 'error',
         errorMessage: mediaRes?.error || '无法获取音频流地址',
@@ -163,6 +188,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       );
     } catch (err) {
       if (loadToken !== activeLoadToken) return;
+      desiredPlaying = false;
       const message = err instanceof Error ? err.message : String(err);
       set({
         status: 'error',
@@ -179,6 +205,19 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const state = get();
       if (!state.currentTrack) return;
 
+      const nextDurationMs =
+        snapshot.durationMs > 0 ? snapshot.durationMs : state.durationMs;
+
+      // 出错态未重新起播前，不要被停滞的进度帧覆写为 paused
+      if (
+        state.status === 'error' &&
+        !desiredPlaying &&
+        !snapshot.isPlaying &&
+        !snapshot.isBuffering
+      ) {
+        return;
+      }
+
       const nextStatus: PlaybackStatus = !desiredPlaying
         ? 'paused'
         : snapshot.isBuffering
@@ -189,16 +228,33 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
               ? 'loading'
               : 'paused';
 
-      set({
-        positionMs: snapshot.positionMs,
-        durationMs: snapshot.durationMs > 0 ? snapshot.durationMs : state.durationMs,
-        status: nextStatus,
-      });
+      // 数值与状态均未变化时直接跳过 set()，避免静止/暂停期无效触发所有订阅者
+      if (
+        snapshot.positionMs !== state.positionMs ||
+        nextDurationMs !== state.durationMs ||
+        nextStatus !== state.status
+      ) {
+        set({
+          positionMs: snapshot.positionMs,
+          durationMs: nextDurationMs,
+          status: nextStatus,
+        });
+      }
 
       if (snapshot.didJustFinish && desiredPlaying) {
         const mode = get().playMode;
         if (mode === 'loop') {
-          void get().seekTo(0).then(() => audioService.play());
+          const finishToken = activeLoadToken;
+          void get()
+            .seekTo(0)
+            .then(async () => {
+              if (finishToken === activeLoadToken && desiredPlaying) {
+                await audioService.play();
+              }
+            })
+            .catch(() => {
+              // ignore seek/replay error
+            });
         } else {
           void get().next();
         }
@@ -206,6 +262,64 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     });
 
     audioService.subscribeError((error) => {
+      hasLoadedCurrentTrack = false;
+      const state = get();
+      const track = state.currentTrack;
+      const errToken = activeLoadToken;
+
+      // 当 CDN 签名链接（如 QQ vkey / 网易云临时直链）暂停过久失效时，自动失效缓存并静默续签重连 1 次
+      if (track && desiredPlaying && recoveredErrorToken !== errToken) {
+        recoveredErrorToken = errToken;
+        const resumePositionMs = state.positionMs;
+        const quality = useSettingsStore.getState().preferredQuality;
+        set({ status: 'buffering', errorMessage: null });
+
+        void (async () => {
+          try {
+            trackPrefetchCache.invalidateMedia(track);
+            await useAccountVaultStore
+              .getState()
+              .ensureFreshCredential(track.pluginId)
+              .catch(() => false);
+            if (errToken !== activeLoadToken || !desiredPlaying) return;
+
+            const retryRes = await pluginManager.safeGetMediaSource(track, quality);
+            usePluginStore.getState().syncFromManager();
+            if (errToken !== activeLoadToken || !desiredPlaying) return;
+
+            if (retryRes.ok && retryRes.data) {
+              trackPrefetchCache.setCachedMedia(track, quality, retryRes.data);
+              await audioService.load({
+                track,
+                source: retryRes.data,
+                autoPlay: true,
+              });
+              if (errToken !== activeLoadToken) return;
+              if (resumePositionMs > 1000) {
+                await audioService.seekTo(resumePositionMs).catch(() => {});
+              }
+              if (errToken !== activeLoadToken) return;
+              hasLoadedCurrentTrack = true;
+              set({
+                status: desiredPlaying ? 'playing' : 'paused',
+                errorMessage: null,
+              });
+              return;
+            }
+          } catch {
+            // 重连失败则落回错误状态
+          }
+          if (errToken !== activeLoadToken) return;
+          desiredPlaying = false;
+          set({
+            status: 'error',
+            errorMessage: `音频播放异常: ${error.message}`,
+          });
+        })();
+        return;
+      }
+
+      desiredPlaying = false;
       set({
         status: 'error',
         errorMessage: `音频播放异常: ${error.message}`,
@@ -228,43 +342,49 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
     hydrate: async () => {
       if (get().hydrated) return;
+      if (playerHydratePromise) return playerHydratePromise;
 
-      await audioService.init();
-      await trackPrefetchCache.hydrateL2();
-      bindAudioEvents();
+      playerHydratePromise = (async () => {
+        await Promise.all([audioService.init(), trackPrefetchCache.hydrateL2()]);
+        bindAudioEvents();
 
-      const [savedQueue, savedSettings] = await Promise.all([
-        appStorage.loadQueueState(),
-        appStorage.loadSettings(),
-      ]);
+        const savedQueue = await appStorage.loadQueueState();
+        const savedPlayMode = useSettingsStore.getState().playMode;
 
-      const validIndex =
-        savedQueue.currentIndex >= 0 &&
-        savedQueue.currentIndex < savedQueue.queue.length
-          ? savedQueue.currentIndex
-          : savedQueue.queue.length > 0
-            ? 0
-            : -1;
+        const validIndex =
+          savedQueue.currentIndex >= 0 &&
+          savedQueue.currentIndex < savedQueue.queue.length
+            ? savedQueue.currentIndex
+            : savedQueue.queue.length > 0
+              ? 0
+              : -1;
 
-      const restoredTrack =
-        validIndex >= 0 ? savedQueue.queue[validIndex] : null;
+        const restoredTrack =
+          validIndex >= 0 ? savedQueue.queue[validIndex] : null;
+        const cachedLyric = restoredTrack
+          ? trackPrefetchCache.getCachedLyric(restoredTrack)
+          : null;
 
-      set({
-        queue: savedQueue.queue,
-        currentIndex: validIndex,
-        currentTrack: restoredTrack,
-        durationMs: restoredTrack?.duration ?? 0,
-        playMode: savedSettings.playMode,
-        hydrated: true,
+        set({
+          queue: savedQueue.queue,
+          currentIndex: validIndex,
+          currentTrack: restoredTrack,
+          durationMs: restoredTrack?.duration ?? 0,
+          playMode: savedPlayMode,
+          parsedLyric: cachedLyric ?? EMPTY_LYRIC,
+          lyricLoading: Boolean(restoredTrack && !cachedLyric),
+          hydrated: true,
+        });
+
+        // 未命中本地 L2 缓存时在后台静默拉取歌词，绝不阻塞 App 首屏启动
+        if (restoredTrack && !cachedLyric) {
+          resolveLyricAsync(restoredTrack, activeLoadToken);
+        }
+      })().finally(() => {
+        playerHydratePromise = null;
       });
 
-      // 若恢复了上次播放曲目，预解析其歌词以便用户打开播放页立即查看
-      if (restoredTrack) {
-        const lyricRes = await pluginManager.safeGetLyric(restoredTrack);
-        if (lyricRes.ok && lyricRes.data && get().currentTrack?.id === restoredTrack.id) {
-          set({ parsedLyric: parseLyricData(lyricRes.data) });
-        }
-      }
+      return playerHydratePromise;
     },
 
     playQueue: async (tracks, startIndex = 0) => {
@@ -377,6 +497,12 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
       const nextQueue = queue.filter((_, idx) => idx !== index);
       if (nextQueue.length === 0) {
+        // 递增 activeLoadToken 并复位播放意图，彻底阻断加载中残留任务起播幽灵音频
+        activeLoadToken += 1;
+        desiredPlaying = false;
+        hasLoadedCurrentTrack = false;
+        recoveredErrorToken = -1;
+        trackPrefetchCache.cancelScheduledPrefetch();
         await audioService.stop();
         set({
           queue: [],
@@ -386,8 +512,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           positionMs: 0,
           durationMs: 0,
           parsedLyric: EMPTY_LYRIC,
+          lyricLoading: false,
+          errorMessage: null,
         });
-        await appStorage.saveQueueState({ queue: [], currentIndex: -1 });
+        scheduleSaveQueueState([], -1);
         return;
       }
 
@@ -395,13 +523,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (index < currentIndex) {
         nextIndex = currentIndex - 1;
         set({ queue: nextQueue, currentIndex: nextIndex });
-        await appStorage.saveQueueState({ queue: nextQueue, currentIndex: nextIndex });
+        scheduleSaveQueueState(nextQueue, nextIndex);
       } else if (index === currentIndex) {
         nextIndex = Math.min(currentIndex, nextQueue.length - 1);
-        await loadAndPlayIndex(nextQueue, nextIndex, get().status === 'playing');
+        await loadAndPlayIndex(nextQueue, nextIndex, desiredPlaying);
       } else {
         set({ queue: nextQueue });
-        await appStorage.saveQueueState({ queue: nextQueue, currentIndex });
+        scheduleSaveQueueState(nextQueue, currentIndex);
       }
     },
 

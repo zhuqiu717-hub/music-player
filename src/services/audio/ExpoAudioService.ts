@@ -58,6 +58,8 @@ export class ExpoAudioService implements IAudioService {
   private finishEmitted = false;
   private lastErrorText: string | null = null;
   private pausedByUser = false;
+  private suppressAutoPlayOnce = false;
+  private volume = 1;
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -117,21 +119,31 @@ export class ExpoAudioService implements IAudioService {
     this.lastPositionMs = positionMs;
     this.lastDurationMs = durationMs;
 
-    if (status.error && status.error !== this.lastErrorText) {
-      this.lastErrorText = status.error;
-      const err = new Error(status.error);
-      this.errorListeners.forEach((listener) => listener(err));
-    } else if (!status.error) {
-      this.lastErrorText = null;
-    }
-
-    // 若用户已明确暂停但原生底层在缓冲完后意外开始播放，强制再次暂停
-    if (this.pausedByUser && status.playing) {
-      try {
-        player.pause();
-      } catch {
-        // ignore
+    if (status.error) {
+      if (status.error !== this.lastErrorText) {
+        this.lastErrorText = status.error;
+        const err = new Error(status.error);
+        this.errorListeners.forEach((listener) => listener(err));
       }
+      // 发生底层播放错误时提前返回，防止后续 progressListeners 立即用 paused 覆盖 error 状态
+      return;
+    }
+    this.lastErrorText = null;
+
+    // 仅在加载后首次或显式暂停后尚未平稳停下时抑制底层自动起播；
+    // 一旦已平稳暂停，允许用户从蓝牙耳机或系统锁屏外部重新唤起播放。
+    if (this.suppressAutoPlayOnce) {
+      if (status.playing) {
+        try {
+          player.pause();
+        } catch {
+          // ignore
+        }
+      } else if (!status.isBuffering) {
+        this.suppressAutoPlayOnce = false;
+      }
+    } else if (this.pausedByUser && status.playing) {
+      this.pausedByUser = false;
     }
 
     let didJustFinish = false;
@@ -155,6 +167,7 @@ export class ExpoAudioService implements IAudioService {
     const seq = ++this.loadSeq;
     const shouldAutoPlay = input.autoPlay !== false;
     this.pausedByUser = !shouldAutoPlay;
+    this.suppressAutoPlayOnce = !shouldAutoPlay;
 
     // 1. 立即同步销毁旧播放器，确保上一首歌瞬间静音且不会与新歌重叠
     this.releaseCurrentPlayer();
@@ -175,7 +188,7 @@ export class ExpoAudioService implements IAudioService {
     };
 
     const player = createAudioPlayer(audioSource, {
-      updateInterval: 250,
+      updateInterval: 80,
       keepAudioSessionActive: true,
     });
 
@@ -191,6 +204,11 @@ export class ExpoAudioService implements IAudioService {
 
     this.player = player;
     globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__ = player;
+    try {
+      player.volume = this.volume;
+    } catch {
+      // ignore
+    }
 
     this.statusSubscription = player.addListener(
       'playbackStatusUpdate',
@@ -221,6 +239,7 @@ export class ExpoAudioService implements IAudioService {
 
   async play(): Promise<void> {
     this.pausedByUser = false;
+    this.suppressAutoPlayOnce = false;
     if (!this.player) return;
     if (this.finishEmitted) {
       this.finishEmitted = false;
@@ -231,6 +250,7 @@ export class ExpoAudioService implements IAudioService {
 
   async pause(): Promise<void> {
     this.pausedByUser = true;
+    this.suppressAutoPlayOnce = true;
     const target = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
     if (!target) return;
     try {
@@ -242,22 +262,29 @@ export class ExpoAudioService implements IAudioService {
 
   async stop(): Promise<void> {
     this.pausedByUser = true;
+    this.suppressAutoPlayOnce = true;
     this.loadSeq += 1;
     this.releaseCurrentPlayer();
     this.lastPositionMs = 0;
   }
 
   async seekTo(positionMs: number): Promise<void> {
-    if (!this.player) return;
+    const target = this.player;
+    if (!target) return;
+    const seq = this.loadSeq;
     const clampedMs = Math.max(0, positionMs);
-    this.finishEmitted = false;
-    await this.player.seekTo(clampedMs / 1000);
-    this.lastPositionMs = clampedMs;
+    await target.seekTo(clampedMs / 1000);
+    // 仅在 seek 期间未被切歌/停止替换时才重置结束标记与进度，避免 didJustFinish 二次触发
+    if (seq === this.loadSeq && this.player === target) {
+      this.finishEmitted = false;
+      this.lastPositionMs = clampedMs;
+    }
   }
 
   async setVolume(volume: number): Promise<void> {
+    this.volume = Math.max(0, Math.min(1, volume));
     if (!this.player) return;
-    this.player.volume = Math.max(0, Math.min(1, volume));
+    this.player.volume = this.volume;
   }
 
   getPositionMs(): number {

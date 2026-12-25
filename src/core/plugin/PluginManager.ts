@@ -12,11 +12,25 @@ import type {
   PluginQrPollResult,
   PluginRuntimeContext,
   SafePluginCallResult,
+  TrackComment,
 } from '@/types/plugin';
 import { createPluginHttpClient } from './pluginHttp';
 import { evaluatePluginScript, validateMusicPlugin } from './pluginRuntime';
 
 const DEFAULT_CALL_TIMEOUT_MS = 15000;
+const PLAYLIST_CALL_TIMEOUT_MS = 45000;
+const QR_START_TIMEOUT_MS = 25000;
+const MAX_REMOTE_SCRIPT_BYTES = 512 * 1024; // 512KB
+
+function getTimeoutForAction(actionName: string): number {
+  if (actionName === 'getPlaylistTracks' || actionName === 'getUserPlaylists') {
+    return PLAYLIST_CALL_TIMEOUT_MS;
+  }
+  if (actionName === 'auth.startQrLogin') {
+    return QR_START_TIMEOUT_MS;
+  }
+  return DEFAULT_CALL_TIMEOUT_MS;
+}
 
 interface RegisteredPluginEntry {
   record: InstalledPluginRecord;
@@ -58,6 +72,7 @@ function formatError(error: unknown): string {
 export class PluginManager {
   private entries = new Map<string, RegisteredPluginEntry>();
   private configs = new Map<string, PluginConfigValues>();
+  private inFlightReads = new Map<string, Promise<SafePluginCallResult<any>>>();
 
   createContext(pluginId: string): PluginRuntimeContext {
     const http = createPluginHttpClient((...args) => fetch(...args));
@@ -148,6 +163,11 @@ export class PluginManager {
     const instance = evaluatePluginScript(scriptCode, lazyContext);
     boundId = instance.id;
 
+    const existing = this.entries.get(instance.id);
+    if (existing?.record.origin === 'builtin') {
+      throw new Error(`无法覆盖内置插件 ID: ${instance.id}`);
+    }
+
     if (options?.initialConfig) {
       this.configs.set(instance.id, {
         ...(this.configs.get(instance.id) ?? {}),
@@ -155,9 +175,13 @@ export class PluginManager {
       });
     }
 
-    const existing = this.entries.get(instance.id);
-    if (existing?.record.origin === 'builtin') {
-      throw new Error(`无法覆盖内置插件 ID: ${instance.id}`);
+    // 覆盖已有插件前尝试取消遗留的扫码会话
+    if (existing) {
+      try {
+        existing.instance.auth?.cancelQrLogin?.('');
+      } catch {
+        // ignore
+      }
     }
 
     const record: InstalledPluginRecord = {
@@ -178,29 +202,50 @@ export class PluginManager {
     return record;
   }
 
-  /** 通过远程 URL 拉取 JS 脚本并动态安装插件 */
+  /** 通过远程 URL 拉取 JS 脚本并动态安装插件（含整体超时与大小上限保护） */
   async importFromUrl(url: string): Promise<InstalledPluginRecord> {
     const trimmed = url.trim();
     if (!/^https?:\/\//i.test(trimmed)) {
       throw new Error('插件地址必须以 http:// 或 https:// 开头');
     }
 
-    const response = await withTimeout(
-      fetch(trimmed),
-      DEFAULT_CALL_TIMEOUT_MS,
-      '拉取远程插件脚本'
-    );
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(() => controller.abort(), DEFAULT_CALL_TIMEOUT_MS)
+      : null;
 
-    if (!response.ok) {
-      throw new Error(`下载插件失败 (HTTP ${response.status})`);
+    try {
+      const response = await withTimeout(
+        (async () => {
+          const res = await fetch(trimmed, {
+            signal: controller ? controller.signal : undefined,
+          });
+          if (!res.ok) {
+            throw new Error(`下载插件失败 (HTTP ${res.status})`);
+          }
+          const contentLen = Number(res.headers?.get?.('content-length') ?? 0);
+          if (contentLen > MAX_REMOTE_SCRIPT_BYTES) {
+            throw new Error('插件脚本体积超过 512KB 安全上限');
+          }
+          const text = await res.text();
+          if (text.length > MAX_REMOTE_SCRIPT_BYTES) {
+            throw new Error('插件脚本体积超过 512KB 安全上限');
+          }
+          return text;
+        })(),
+        DEFAULT_CALL_TIMEOUT_MS,
+        '拉取远程插件脚本'
+      );
+
+      return this.importFromScript(response, {
+        origin: 'url',
+        sourceUrl: trimmed,
+        enabled: true,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-
-    const scriptCode = await response.text();
-    return this.importFromScript(scriptCode, {
-      origin: 'url',
-      sourceUrl: trimmed,
-      enabled: true,
-    });
   }
 
   setEnabled(pluginId: string, enabled: boolean): void {
@@ -214,6 +259,11 @@ export class PluginManager {
     if (!entry) return false;
     if (entry.record.origin === 'builtin') {
       throw new Error('内置演示插件不支持卸载，可将其关闭禁用');
+    }
+    try {
+      entry.instance.auth?.cancelQrLogin?.('');
+    } catch {
+      // ignore
     }
     this.entries.delete(pluginId);
     this.configs.delete(pluginId);
@@ -270,9 +320,10 @@ export class PluginManager {
     }
 
     try {
+      const timeoutMs = getTimeoutForAction(actionName);
       const data = await withTimeout(
         Promise.resolve().then(() => executor(entry.instance)),
-        DEFAULT_CALL_TIMEOUT_MS,
+        timeoutMs,
         `${entry.record.name}.${actionName}`
       );
       this.setPluginError(pluginId, null);
@@ -319,37 +370,74 @@ export class PluginManager {
     return { items, errors };
   }
 
+  private coalescedRead<T>(
+    key: string,
+    factory: () => Promise<SafePluginCallResult<T>>
+  ): Promise<SafePluginCallResult<T>> {
+    const existing = this.inFlightReads.get(key);
+    if (existing) return existing as Promise<SafePluginCallResult<T>>;
+    const promise = factory().finally(() => {
+      this.inFlightReads.delete(key);
+    });
+    this.inFlightReads.set(key, promise);
+    return promise;
+  }
+
   async safeGetMediaSource(
     item: MusicItem,
     quality?: string
   ): Promise<SafePluginCallResult<MediaSourceResult>> {
-    return this.runIsolated(item.pluginId, 'getMediaSource', async (plugin) => {
-      const source = await plugin.getMediaSource(item, quality);
-      if (!source || typeof source.url !== 'string' || !source.url.trim()) {
-        throw new Error('插件未返回有效的音频播放地址');
-      }
-      return source;
-    });
+    const dedupeKey = `media::${item.pluginId}::${item.id}::${quality ?? ''}`;
+    return this.coalescedRead(dedupeKey, () =>
+      this.runIsolated(item.pluginId, 'getMediaSource', async (plugin) => {
+        const source = await plugin.getMediaSource(item, quality);
+        if (!source || typeof source.url !== 'string' || !source.url.trim()) {
+          throw new Error('插件未返回有效的音频播放地址');
+        }
+        return source;
+      })
+    );
   }
 
   async safeGetLyric(item: MusicItem): Promise<SafePluginCallResult<LyricData>> {
-    return this.runIsolated(item.pluginId, 'getLyric', async (plugin) => {
-      const lyric = await plugin.getLyric(item);
-      return lyric ?? {};
+    const dedupeKey = `lyric::${item.pluginId}::${item.id}`;
+    return this.coalescedRead(dedupeKey, () =>
+      this.runIsolated(item.pluginId, 'getLyric', async (plugin) => {
+        const lyric = await plugin.getLyric(item);
+        return lyric ?? {};
+      })
+    );
+  }
+
+  async safeGetComments(item: MusicItem): Promise<SafePluginCallResult<TrackComment[]>> {
+    return this.runIsolated(item.pluginId, 'getComments', async (plugin) => {
+      if (typeof plugin.getComments !== 'function') return [];
+      const list = await plugin.getComments(item);
+      return Array.isArray(list) ? list : [];
+    });
+  }
+
+  async safeGetMvUrl(item: MusicItem): Promise<SafePluginCallResult<string | null>> {
+    return this.runIsolated(item.pluginId, 'getMvUrl', async (plugin) => {
+      if (typeof plugin.getMvUrl !== 'function') return null;
+      return plugin.getMvUrl(item);
     });
   }
 
   async safeGetUserPlaylists(
     pluginId: string
   ): Promise<SafePluginCallResult<PlaylistItem[]>> {
-    return this.runIsolated(pluginId, 'getUserPlaylists', async (plugin) => {
-      if (typeof plugin.getUserPlaylists !== 'function') {
-        return [];
-      }
-      const list = await plugin.getUserPlaylists();
-      if (!Array.isArray(list)) return [];
-      return list.map((pl) => ({ ...pl, pluginId: pl.pluginId || plugin.id }));
-    });
+    const dedupeKey = `playlists::${pluginId}`;
+    return this.coalescedRead(dedupeKey, () =>
+      this.runIsolated(pluginId, 'getUserPlaylists', async (plugin) => {
+        if (typeof plugin.getUserPlaylists !== 'function') {
+          return [];
+        }
+        const list = await plugin.getUserPlaylists();
+        if (!Array.isArray(list)) return [];
+        return list.map((pl) => ({ ...pl, pluginId: pl.pluginId || plugin.id }));
+      })
+    );
   }
 
   async getAllEnabledPlaylists(): Promise<{
@@ -410,6 +498,15 @@ export class PluginManager {
       }
       return plugin.auth.pollQrLogin(qrKey);
     });
+  }
+
+  safeCancelQrLogin(pluginId: string, qrKey: string): void {
+    const entry = this.entries.get(pluginId);
+    try {
+      entry?.instance.auth?.cancelQrLogin?.(qrKey);
+    } catch {
+      // 忽略取消时的清理异常
+    }
   }
 
   async safeRefreshCredential(

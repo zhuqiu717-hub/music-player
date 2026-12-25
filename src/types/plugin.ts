@@ -39,12 +39,25 @@ export interface MediaSourceResult {
   headers?: Record<string, string>;
 }
 
+export interface TrackComment {
+  id: string;
+  author: string;
+  avatarUrl?: string;
+  content: string;
+  likedCount: number;
+  timeText?: string;
+  isHot?: boolean;
+}
+
 export interface PluginHttpRequestOptions {
   url: string;
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  /** 仅限幂等读取在短暂网络/502/503/504 错误时允许重试 1 次 */
+  retry?: boolean;
 }
 
 export interface PluginHttpResponse {
@@ -53,6 +66,8 @@ export interface PluginHttpResponse {
   body: string;
   headers: Record<string, string>;
   setCookie: string;
+  /** 原生分开的多条 Set-Cookie 数组（若运行时支持 getSetCookie），彻底避免逗号拼接歧义 */
+  setCookies?: string[];
   error?: string;
 }
 
@@ -95,6 +110,8 @@ export interface PluginAuthProvider {
   startQrLogin?: () => Promise<PluginQrLoginSession>;
   /** 轮询扫码状态 */
   pollQrLogin?: (qrKey: string) => Promise<PluginQrPollResult>;
+  /** 取消扫码会话，及时释放长连接/轮询资源 */
+  cancelQrLogin?: (qrKey: string) => void;
   /** 凭证临期或失效时自动续签 */
   refreshCredential?: (
     credential: Record<string, string>
@@ -122,6 +139,10 @@ export interface MusicPlugin {
   // 歌单直读能力（可选实现，接入外部音源后直接读取账号歌单）
   getUserPlaylists?(): Promise<PlaylistItem[]>;
   getPlaylistTracks?(playlistId: string, page?: number): Promise<MusicItem[]>;
+
+  // 评论区与 MV 链接（可选实现）
+  getComments?(item: MusicItem): Promise<TrackComment[]>;
+  getMvUrl?(item: MusicItem): Promise<string | null>;
 }
 
 export type PluginConfigValues = Record<string, string>;

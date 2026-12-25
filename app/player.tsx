@@ -16,7 +16,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { AnimatedAlbumDeck } from '@/components/player/AnimatedAlbumDeck';
+import { CommentsModal } from '@/components/player/CommentsModal';
 import { LyricView } from '@/components/player/LyricView';
+import { MvPlayerModal } from '@/components/player/MvPlayerModal';
 import { ProgressSlider } from '@/components/player/ProgressSlider';
 import { QueueModal } from '@/components/player/QueueModal';
 import { useResponsive } from '@/hooks/useResponsive';
@@ -25,6 +27,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
+import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { PlayMode } from '@/types/player';
 import { useArtworkPalette } from '@/utils/artworkColor';
 
@@ -52,14 +55,16 @@ export default function FullScreenPlayer() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height, isPlayerSplitLayout } = useResponsive();
+  const fontScale = useFontScale();
   const [queueVisible, setQueueVisible] = useState(false);
+  const [commentsVisible, setCommentsVisible] = useState(false);
+  const [mvVisible, setMvVisible] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
   const chromeOpacity = useRef(new Animated.Value(1)).current;
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
-  const positionMs = usePlayerStore((s) => s.positionMs);
-  const durationMs = usePlayerStore((s) => s.durationMs);
+  // 移除 positionMs/durationMs 订阅，交由 ProgressSlider 与 LyricView 内部零重绘管理
   const playMode = usePlayerStore((s) => s.playMode);
   const parsedLyric = usePlayerStore((s) => s.parsedLyric);
   const lyricLoading = usePlayerStore((s) => s.lyricLoading);
@@ -75,6 +80,28 @@ export default function FullScreenPlayer() {
   const showRomanization = useSettingsStore((s) => s.showRomanization);
   const toggleTranslation = useSettingsStore((s) => s.toggleTranslation);
   const toggleRomanization = useSettingsStore((s) => s.toggleRomanization);
+
+  const handleSeek = useCallback((ms: number) => {
+    void seekTo(ms);
+  }, [seekTo]);
+  const handleToggleTranslation = useCallback(() => {
+    void toggleTranslation();
+  }, [toggleTranslation]);
+  const handleToggleRomanization = useCallback(() => {
+    void toggleRomanization();
+  }, [toggleRomanization]);
+  const handleCloseQueue = useCallback(() => setQueueVisible(false), []);
+  const handleCloseComments = useCallback(() => setCommentsVisible(false), []);
+  const handleCloseMv = useCallback(() => setMvVisible(false), []);
+
+  const handleOpenMv = useCallback(() => {
+    if (!currentTrack) return;
+    // 打开应用内 MV 时自动暂停当前音乐，避免双音轨重叠
+    if (status === 'playing') {
+      void togglePlayPause();
+    }
+    setMvVisible(true);
+  }, [currentTrack, status, togglePlayPause]);
 
   // 与主界面共享同一条物理进度值（0 = 收起回到主界面，1 = 全屏展开）
   const isDismissingRef = useRef(false);
@@ -193,22 +220,27 @@ export default function FullScreenPlayer() {
     Math.min(340, Math.max(220, Math.min(width * 0.72, height * 0.42)))
   );
 
-  const sheetTranslateY = playerOverlayProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [Math.min(130, Math.round(height * 0.16)), 0],
-  });
-  const sheetScale = playerOverlayProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.97, 1],
-  });
-  const sheetOpacity = playerOverlayProgress.interpolate({
-    inputRange: [0, 0.35, 1],
-    outputRange: [0, 0.84, 1],
-  });
-  const metaTranslateY = metaAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [12, 0],
-  });
+  const overlayAnims = useMemo(
+    () => ({
+      sheetTranslateY: playerOverlayProgress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [Math.min(130, Math.round(height * 0.16)), 0],
+      }),
+      sheetScale: playerOverlayProgress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.97, 1],
+      }),
+      sheetOpacity: playerOverlayProgress.interpolate({
+        inputRange: [0, 0.35, 1],
+        outputRange: [0, 0.84, 1],
+      }),
+      metaTranslateY: metaAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [12, 0],
+      }),
+    }),
+    [height, metaAnim]
+  );
 
   const controlsBlock = (
     <Animated.View
@@ -216,10 +248,8 @@ export default function FullScreenPlayer() {
       style={[styles.controlsSection, { opacity: chromeOpacity }]}
     >
       <ProgressSlider
-        positionMs={positionMs}
-        durationMs={durationMs}
         accentColor={artworkPalette.glowColor}
-        onSeek={(ms) => void seekTo(ms)}
+        onSeek={handleSeek}
         disabled={!currentTrack}
       />
 
@@ -250,18 +280,18 @@ export default function FullScreenPlayer() {
         </Pressable>
 
         <Pressable
-          style={styles.primaryPlayBtn}
+          style={styles.applePlayBtn}
           disabled={!currentTrack}
           onPress={() => void togglePlayPause()}
           accessibilityLabel={isPlaying ? '暂停' : '播放'}
         >
           {isBusy ? (
-            <ActivityIndicator color="#0C1724" />
+            <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Ionicons
               name={isPlaying ? 'pause' : 'play'}
-              size={27}
-              color="#0C1724"
+              size={40}
+              color="#FFFFFF"
             />
           )}
         </Pressable>
@@ -295,20 +325,23 @@ export default function FullScreenPlayer() {
       <StatusBar style="light" />
 
       <Animated.View
-        renderToHardwareTextureAndroid
         style={[
           styles.sheetRoot,
           {
-            opacity: sheetOpacity,
-            transform: [{ translateY: sheetTranslateY }, { scale: sheetScale }],
+            opacity: overlayAnims.sheetOpacity,
+            transform: [
+              { translateY: overlayAnims.sheetTranslateY },
+              { scale: overlayAnims.sheetScale },
+            ],
           },
         ]}
       >
-        {/* 整屏统一无边界氛围画布（切歌 880ms 交叉淡变 + 自动封面主色光晕） */}
+        {/* 整屏统一无边界高饱和流体氛围画布（切歌 880ms 交叉淡变 + 极端专辑主色/撞色光晕） */}
         <AmbientBackdrop
           artworkUri={currentTrack?.coverUrl}
           tintColor={artworkPalette.backdropTint}
           auraColor={artworkPalette.auraRgba}
+          secondaryColor={artworkPalette.secondaryRgba}
           intensity="player"
         />
 
@@ -370,7 +403,7 @@ export default function FullScreenPlayer() {
                   track={currentTrack}
                   size={splitCoverSize}
                   isPlaying={isPlaying}
-                  borderRadius={16}
+                  borderRadius={22}
                 />
                 {controlsBlock}
               </View>
@@ -381,15 +414,27 @@ export default function FullScreenPlayer() {
                     styles.rightHeaderRow,
                     {
                       opacity: metaAnim,
-                      transform: [{ translateY: metaTranslateY }],
+                      transform: [{ translateY: overlayAnims.metaTranslateY }],
                     },
                   ]}
                 >
                   <View style={styles.rightTitleGroup}>
-                    <Text style={styles.rightTitle} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.rightTitle,
+                        { fontSize: scaledFont(26, fontScale) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {currentTrack.title}
                     </Text>
-                    <Text style={styles.rightArtist} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.rightArtist,
+                        { fontSize: scaledFont(14, fontScale) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {currentTrack.artist}
                       {currentTrack.album ? ` · ${currentTrack.album}` : ''}
                     </Text>
@@ -399,6 +444,28 @@ export default function FullScreenPlayer() {
                     pointerEvents={cleanMode ? 'none' : 'auto'}
                     style={[styles.rightActions, { opacity: chromeOpacity }]}
                   >
+                    <Pressable
+                      style={styles.ghostIconBtn}
+                      onPress={() => setCommentsVisible(true)}
+                      accessibilityLabel="打开评论区"
+                    >
+                      <Ionicons
+                        name="chatbubble-ellipses-outline"
+                        size={19}
+                        color="rgba(255,255,255,0.86)"
+                      />
+                    </Pressable>
+                    <Pressable
+                      style={styles.ghostIconBtn}
+                      onPress={() => void handleOpenMv()}
+                      accessibilityLabel="观看 MV"
+                    >
+                      <Ionicons
+                        name="videocam-outline"
+                        size={20}
+                        color="rgba(255,255,255,0.86)"
+                      />
+                    </Pressable>
                     <Pressable
                       style={styles.ghostIconBtn}
                       onPress={() => setQueueVisible(true)}
@@ -426,21 +493,20 @@ export default function FullScreenPlayer() {
                 ) : (
                   <LyricView
                     parsedLyric={parsedLyric}
-                    positionMs={positionMs}
                     isPlaying={isPlaying}
                     accentColor={artworkPalette.glowColor}
                     loading={lyricLoading}
                     showTranslation={showTranslation}
                     showRomanization={showRomanization}
-                    onToggleTranslation={() => void toggleTranslation()}
-                    onToggleRomanization={() => void toggleRomanization()}
-                    onSeekTo={(ms) => void seekTo(ms)}
+                    onToggleTranslation={handleToggleTranslation}
+                    onToggleRomanization={handleToggleRomanization}
+                    onSeekTo={handleSeek}
                   />
                 )}
               </View>
             </View>
           ) : (
-            /* 竖屏/小窗统一布局：纯音乐同样只隐藏歌词区 */
+            /* 竖屏/小窗统一布局：补全评论/MV/返回按钮，纯音乐同样保留关闭入口 */
             <View style={styles.portraitBody}>
               <View style={styles.portraitHeader}>
                 <AnimatedAlbumDeck
@@ -455,20 +521,54 @@ export default function FullScreenPlayer() {
                       styles.portraitMeta,
                       {
                         opacity: metaAnim,
-                        transform: [{ translateY: metaTranslateY }],
+                        transform: [{ translateY: overlayAnims.metaTranslateY }],
                       },
                     ]}
                   >
-                    <Text style={styles.portraitTitle} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.portraitTitle,
+                        { fontSize: scaledFont(18, fontScale) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {currentTrack.title}
                     </Text>
-                    <Text style={styles.rightArtist} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.rightArtist,
+                        { fontSize: scaledFont(13, fontScale) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {currentTrack.artist}
                       {currentTrack.album ? ` · ${currentTrack.album}` : ''}
                     </Text>
                   </Animated.View>
                 ) : null}
-                {!isInstrumental ? (
+                <View style={styles.rightActions}>
+                  <Pressable
+                    style={styles.ghostIconBtn}
+                    onPress={() => setCommentsVisible(true)}
+                    accessibilityLabel="打开评论区"
+                  >
+                    <Ionicons
+                      name="chatbubble-ellipses-outline"
+                      size={18}
+                      color="rgba(255,255,255,0.86)"
+                    />
+                  </Pressable>
+                  <Pressable
+                    style={styles.ghostIconBtn}
+                    onPress={() => void handleOpenMv()}
+                    accessibilityLabel="观看 MV"
+                  >
+                    <Ionicons
+                      name="videocam-outline"
+                      size={19}
+                      color="rgba(255,255,255,0.86)"
+                    />
+                  </Pressable>
                   <Pressable
                     style={styles.ghostIconBtn}
                     onPress={dismissPlayer}
@@ -476,7 +576,7 @@ export default function FullScreenPlayer() {
                   >
                     <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
                   </Pressable>
-                ) : null}
+                </View>
               </View>
 
               {isInstrumental ? (
@@ -485,14 +585,26 @@ export default function FullScreenPlayer() {
                     styles.portraitInstrumentalMeta,
                     {
                       opacity: metaAnim,
-                      transform: [{ translateY: metaTranslateY }],
+                      transform: [{ translateY: overlayAnims.metaTranslateY }],
                     },
                   ]}
                 >
-                  <Text style={styles.rightTitle} numberOfLines={2}>
+                  <Text
+                    style={[
+                      styles.rightTitle,
+                      { fontSize: scaledFont(24, fontScale) },
+                    ]}
+                    numberOfLines={2}
+                  >
                     {currentTrack.title}
                   </Text>
-                  <Text style={styles.rightArtist} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.rightArtist,
+                      { fontSize: scaledFont(14, fontScale) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {currentTrack.artist}
                     {currentTrack.album ? ` · ${currentTrack.album}` : ''}
                   </Text>
@@ -501,16 +613,15 @@ export default function FullScreenPlayer() {
                 <View style={styles.portraitLyricArea}>
                   <LyricView
                     parsedLyric={parsedLyric}
-                    positionMs={positionMs}
                     isPlaying={isPlaying}
                     accentColor={artworkPalette.glowColor}
                     loading={lyricLoading}
                     compact
                     showTranslation={showTranslation}
                     showRomanization={showRomanization}
-                    onToggleTranslation={() => void toggleTranslation()}
-                    onToggleRomanization={() => void toggleRomanization()}
-                    onSeekTo={(ms) => void seekTo(ms)}
+                    onToggleTranslation={handleToggleTranslation}
+                    onToggleRomanization={handleToggleRomanization}
+                    onSeekTo={handleSeek}
                   />
                 </View>
               )}
@@ -521,7 +632,17 @@ export default function FullScreenPlayer() {
         </Pressable>
       </Animated.View>
 
-      <QueueModal visible={queueVisible} onClose={() => setQueueVisible(false)} />
+      <QueueModal visible={queueVisible} onClose={handleCloseQueue} />
+      <CommentsModal
+        visible={commentsVisible}
+        track={currentTrack}
+        onClose={handleCloseComments}
+      />
+      <MvPlayerModal
+        visible={mvVisible}
+        track={currentTrack}
+        onClose={handleCloseMv}
+      />
     </View>
   );
 }
@@ -529,7 +650,7 @@ export default function FullScreenPlayer() {
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(8, 12, 18, 0.36)',
+    backgroundColor: 'transparent',
   },
   sheetRoot: {
     flex: 1,
@@ -716,5 +837,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     ...theme.shadows.float,
+  },
+  applePlayBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

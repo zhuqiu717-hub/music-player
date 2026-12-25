@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -11,18 +12,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AmbientEdgeGlow } from '@/components/common/AmbientEdgeGlow';
 import {
   OriginMotionView,
   type MotionPreset,
 } from '@/components/common/OriginMotionView';
 import { MiniPlayerBar } from '@/components/layout/MiniPlayerBar';
 import { useResponsive } from '@/hooks/useResponsive';
+import { usePlayerStore } from '@/store/playerStore';
 import { THEME_PALETTES } from '@/theme/palettes';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 const RAIL_ITEM_SIZE = 58;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfield.jpg');
 
 interface NavItem {
   key: 'library' | 'search' | 'settings';
@@ -83,7 +88,69 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const router = useRouter();
-  const { paletteId, colors, setThemePalette } = useAppTheme();
+  const {
+    paletteId,
+    customBackgroundUri,
+    useAlbumBackground,
+    backgroundBlur,
+    backgroundOpacity,
+    colors,
+    setThemePalette,
+  } = useAppTheme();
+  const currentTrackCover = usePlayerStore((s) => s.currentTrack?.coverUrl);
+
+  const albumBackdropUri =
+    useAlbumBackground && currentTrackCover ? currentTrackCover : null;
+
+  const backgroundSource = albumBackdropUri
+    ? null
+    : customBackgroundUri
+      ? { uri: customBackgroundUri }
+      : paletteId === 'obsidian'
+        ? OBSIDIAN_STARFIELD
+        : null;
+
+  const hasAnyBackdrop = Boolean(albumBackdropUri || backgroundSource);
+
+  const renderBackdropLayers = () => {
+    if (albumBackdropUri) {
+      return (
+        <>
+          {/* 底层：用当前专辑封面高强度柔焦延伸，自然填满屏幕两侧空白 */}
+          <Image
+            source={{ uri: albumBackdropUri }}
+            blurRadius={Math.max(26, backgroundBlur + 20)}
+            resizeMode="cover"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: Math.min(1, backgroundOpacity * 0.86),
+                transform: [{ scale: 1.12 }],
+              },
+            ]}
+          />
+          {/* 中层：完整居中呈现当前专辑封面，零裁剪、零拉伸、保持原始正方形比例 */}
+          <Image
+            source={{ uri: albumBackdropUri }}
+            blurRadius={backgroundBlur}
+            resizeMode="contain"
+            style={[StyleSheet.absoluteFill, { opacity: backgroundOpacity }]}
+          />
+        </>
+      );
+    }
+    if (backgroundSource) {
+      return (
+        <Image
+          source={backgroundSource}
+          blurRadius={backgroundBlur}
+          resizeMode="cover"
+          style={[StyleSheet.absoluteFill, { opacity: backgroundOpacity }]}
+        />
+      );
+    }
+    return null;
+  };
 
   // 全屏播放页 (/player) 与主界面共享 playerOverlayProgress 物理动画值：
   // 打开/关闭/跟手下拉播放页时，主界面不再触发独立的二次转场，而是与播放页逐帧同步浮现与聚焦。
@@ -100,23 +167,22 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   );
   const isPlaylistImmersion = effectiveMainPath.startsWith('/playlist/');
 
-  // 与播放页严格同步的主界面纵深位移、微缩放、明暗与模糊雾面
+  // 仅保留轻微纵深微缩放，不再把主界面压暗或叠加暗遮罩，彻底消除退出播放页时的短暂暗淡闪烁
   const coupledMainTranslateY = playerOverlayProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 26],
+    outputRange: [0, 14],
   });
   const coupledMainScale = playerOverlayProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 0.945],
+    outputRange: [1, 0.975],
   });
-  const coupledMainOpacity = playerOverlayProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0.42],
-  });
-  const coupledBlurVeilOpacity = playerOverlayProgress.interpolate({
-    inputRange: [0, 0.15, 1],
-    outputRange: [0, 0.25, 1],
-  });
+
+  useEffect(() => {
+    if (pathname !== '/player') {
+      playerOverlayProgress.stopAnimation();
+      playerOverlayProgress.setValue(0);
+    }
+  }, [pathname]);
 
   // 动态记录每个图标槽位的真实 Y 坐标，驱动液滴流水状滑落动效
   const [slotYs, setSlotYs] = useState<Record<number, number>>({});
@@ -140,6 +206,12 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     }
 
     const prevIndex = prevIndexRef.current;
+    // 屏幕旋转导致槽位坐标变化（但选中项未变）时直接对齐，不触发弹跳拉伸
+    if (prevIndex === activeNavIndex) {
+      mainY.stopAnimation();
+      mainY.setValue(targetY);
+      return;
+    }
     prevIndexRef.current = activeNavIndex;
     const stepSpan = Math.max(1, Math.abs(activeNavIndex - prevIndex));
     const stretchY = stepSpan > 1 ? 1.44 : 1.28;
@@ -208,11 +280,13 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   const prevPathRef = useRef<string>(effectiveMainPath);
   const motionPreset: MotionPreset = useMemo(() => {
     const prevPath = prevPathRef.current;
-    prevPathRef.current = effectiveMainPath;
-
     if (prevPath === effectiveMainPath) return 'none';
     if (effectiveMainPath.startsWith('/playlist/')) return 'zoomRise';
     return 'blurFocus';
+  }, [effectiveMainPath]);
+
+  useEffect(() => {
+    prevPathRef.current = effectiveMainPath;
   }, [effectiveMainPath]);
 
   const navigate = (href: NavItem['href']) => {
@@ -233,11 +307,18 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         end={{ x: 1, y: 1 }}
         style={styles.tabletRoot}
       >
+        {renderBackdropLayers()}
         <View
           style={[
             styles.sidebar,
             {
-              backgroundColor: colors.isDark ? colors.sidebarBg : 'transparent',
+              backgroundColor: hasAnyBackdrop
+                ? colors.isDark
+                  ? 'rgba(9, 10, 15, 0.52)'
+                  : 'rgba(255, 255, 255, 0.42)'
+                : colors.isDark
+                  ? colors.sidebarBg
+                  : 'transparent',
               paddingTop: insets.top + theme.spacing.xl,
               paddingBottom: insets.bottom + theme.spacing.lg,
               paddingLeft: insets.left,
@@ -325,13 +406,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         </View>
 
         <Animated.View
-          renderToHardwareTextureAndroid
           style={[
             styles.tabletMainColumn,
             {
               paddingTop: isPlaylistImmersion ? 0 : insets.top,
               paddingRight: isPlaylistImmersion ? 0 : insets.right,
-              opacity: coupledMainOpacity,
               transform: [
                 { translateY: coupledMainTranslateY },
                 { scale: coupledMainScale },
@@ -345,21 +424,8 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
             </OriginMotionView>
           </View>
           <MiniPlayerBar />
-
-          {/* 与播放页同频联动的景深柔雾层：播放页下拉时同步由朦胧散为清晰 */}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                opacity: coupledBlurVeilOpacity,
-                backgroundColor: colors.isDark
-                  ? 'rgba(8, 10, 16, 0.34)'
-                  : 'rgba(238, 242, 248, 0.36)',
-              },
-            ]}
-          />
         </Animated.View>
+        {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
       </LinearGradient>
     );
   }
@@ -371,12 +437,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
       end={{ x: 1, y: 1 }}
       style={[styles.compactRoot, { paddingTop: isPlaylistImmersion ? 0 : insets.top }]}
     >
+      {renderBackdropLayers()}
       <Animated.View
-        renderToHardwareTextureAndroid
         style={[
           styles.contentSlot,
           {
-            opacity: coupledMainOpacity,
             transform: [
               { translateY: coupledMainTranslateY },
               { scale: coupledMainScale },
@@ -432,6 +497,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
           );
         })}
       </View>
+      {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
     </LinearGradient>
   );
 }
@@ -440,6 +506,7 @@ const styles = StyleSheet.create({
   tabletRoot: {
     flex: 1,
     flexDirection: 'row',
+    overflow: 'hidden',
   },
   sidebar: {
     width: theme.layout.sidebarWidth,

@@ -22,6 +22,7 @@ export default function RootLayout() {
             options={{
               presentation: 'transparentModal',
               animation: 'none',
+              contentStyle: { backgroundColor: 'transparent' },
             }}
           />
         </Stack>

@@ -1,11 +1,14 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { findActiveLyricIndex } from '@/core/lyricEngine';
+import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 
 interface SpotlightRollingLyricsProps {
   isPlaying: boolean;
+  paused?: boolean;
   accentColor: string;
   textColor: string;
   subtextColor: string;
@@ -13,26 +16,55 @@ interface SpotlightRollingLyricsProps {
 
 /**
  * 首页右侧「正在播放」卡片内的轻量实时滚动歌词窗口：
- * - 通过 Zustand 派生选择器直接订阅 activeIndex，仅在歌词真正换行时才触发重渲染（零 250ms 高频重绘）
- * - 每次切换歌词行时以非线性缓动柔滑上滚淡入，严格跟随真实音频时间戳
+ * - 通过 usePlayerStore.subscribe 仅在歌词真正换行时更新 state；
+ * - App 切后台或被全屏播放页遮挡时自动静默暂停订阅省电。
  */
-export function SpotlightRollingLyrics({
+export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics({
   isPlaying,
+  paused = false,
   accentColor,
   textColor,
   subtextColor,
 }: SpotlightRollingLyricsProps) {
+  const isAppActive = useIsAppActive();
+  const fontScale = useFontScale();
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const parsedLyric = usePlayerStore((s) => s.parsedLyric);
   const lyricLoading = usePlayerStore((s) => s.lyricLoading);
   const showTranslation = useSettingsStore((s) => s.showTranslation);
 
-  // 派生选择器：仅当真实当前歌词行索引变化时才触发组件更新
-  const activeIndex = usePlayerStore((s) =>
-    s.currentTrack && s.parsedLyric.mode === 'lyrics'
+  const [activeIndex, setActiveIndex] = useState(() => {
+    const s = usePlayerStore.getState();
+    return s.currentTrack && s.parsedLyric.mode === 'lyrics'
       ? findActiveLyricIndex(s.parsedLyric.lines, s.positionMs)
-      : -1
-  );
+      : -1;
+  });
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+
+  useEffect(() => {
+    if (paused || !isAppActive) return;
+    const check = (state = usePlayerStore.getState()) => {
+      const next =
+        state.currentTrack && state.parsedLyric.mode === 'lyrics'
+          ? findActiveLyricIndex(state.parsedLyric.lines, state.positionMs)
+          : -1;
+      if (next !== activeIndexRef.current) {
+        activeIndexRef.current = next;
+        setActiveIndex(next);
+      }
+    };
+    check();
+    return usePlayerStore.subscribe((state, prev) => {
+      if (
+        state.positionMs !== prev.positionMs ||
+        state.parsedLyric !== prev.parsedLyric ||
+        state.currentTrack !== prev.currentTrack
+      ) {
+        check(state);
+      }
+    });
+  }, [paused, isAppActive, parsedLyric, currentTrack]);
 
   // 过滤掉空白间奏行，确保 3 行窗口始终饱满清晰
   const visibleLines = useMemo(() => {
@@ -149,6 +181,8 @@ export function SpotlightRollingLyrics({
             style={[
               styles.activeLine,
               {
+                fontSize: scaledFont(15, fontScale),
+                lineHeight: scaledFont(21, fontScale),
                 color: hasReachedFirst ? textColor : subtextColor,
                 opacity: hasReachedFirst ? (isPlaying ? 1 : 0.82) : 0.72,
               },
@@ -161,7 +195,10 @@ export function SpotlightRollingLyrics({
             <Text
               style={[
                 styles.translationLine,
-                { color: isPlaying ? accentColor : subtextColor },
+                {
+                  fontSize: scaledFont(11.5, fontScale),
+                  color: isPlaying ? accentColor : subtextColor,
+                },
               ]}
               numberOfLines={1}
             >
@@ -179,7 +216,7 @@ export function SpotlightRollingLyrics({
       </Animated.View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   viewport: {

@@ -12,6 +12,7 @@ interface LibraryStoreState {
   tracksByKey: Record<string, MusicItem[]>;
   loadingPlaylists: boolean;
   loadingTracksKey: string | null;
+  loadingTracksMap: Record<string, boolean>;
   errors: Array<{ pluginId: string; error: string }>;
 
   fetchPlaylists: () => Promise<void>;
@@ -20,7 +21,27 @@ interface LibraryStoreState {
     playlistId: string,
     forceRefresh?: boolean
   ) => Promise<MusicItem[]>;
+  prunePluginCaches: (pluginId: string) => void;
   clearErrors: () => void;
+}
+
+const MAX_LIBRARY_ERRORS = 12;
+let playlistsFetchSeq = 0;
+
+function mergeLibraryErrors(
+  prev: Array<{ pluginId: string; error: string }>,
+  incoming: Array<{ pluginId: string; error: string }>
+): Array<{ pluginId: string; error: string }> {
+  const seen = new Set<string>();
+  const merged: Array<{ pluginId: string; error: string }> = [];
+  for (const item of [...incoming, ...prev]) {
+    const k = `${item.pluginId}::${item.error}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(item);
+    if (merged.length >= MAX_LIBRARY_ERRORS) break;
+  }
+  return merged;
 }
 
 export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
@@ -28,15 +49,19 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   tracksByKey: {},
   loadingPlaylists: false,
   loadingTracksKey: null,
+  loadingTracksMap: {},
   errors: [],
 
   fetchPlaylists: async () => {
+    const seq = ++playlistsFetchSeq;
     set({ loadingPlaylists: true });
     const { playlists, errors } = await pluginManager.getAllEnabledPlaylists();
     usePluginStore.getState().syncFromManager();
+    // 忽略过期并发拉取，避免登录前旧请求覆盖登录后最新歌单
+    if (seq !== playlistsFetchSeq) return;
     set({
       playlists,
-      errors,
+      errors: mergeLibraryErrors([], errors),
       loadingPlaylists: false,
     });
   },
@@ -48,28 +73,56 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       return cached;
     }
 
-    set({ loadingTracksKey: key });
+    set((state) => ({
+      loadingTracksKey: key,
+      loadingTracksMap: { ...state.loadingTracksMap, [key]: true },
+    }));
     const result = await pluginManager.safeGetPlaylistTracks(pluginId, playlistId);
     usePluginStore.getState().syncFromManager();
 
     if (result.ok && result.data) {
-      set((state) => ({
-        tracksByKey: {
-          ...state.tracksByKey,
-          [key]: result.data!,
-        },
-        loadingTracksKey: state.loadingTracksKey === key ? null : state.loadingTracksKey,
-      }));
+      set((state) => {
+        const nextMap = { ...state.loadingTracksMap };
+        delete nextMap[key];
+        return {
+          tracksByKey: {
+            ...state.tracksByKey,
+            [key]: result.data!,
+          },
+          loadingTracksKey: state.loadingTracksKey === key ? null : state.loadingTracksKey,
+          loadingTracksMap: nextMap,
+        };
+      });
       return result.data;
     }
 
-    set((state) => ({
-      errors: result.error
-        ? [...state.errors, { pluginId, error: result.error }]
-        : state.errors,
-      loadingTracksKey: state.loadingTracksKey === key ? null : state.loadingTracksKey,
-    }));
+    set((state) => {
+      const nextMap = { ...state.loadingTracksMap };
+      delete nextMap[key];
+      return {
+        errors: result.error
+          ? mergeLibraryErrors(state.errors, [{ pluginId, error: result.error }])
+          : state.errors,
+        loadingTracksKey: state.loadingTracksKey === key ? null : state.loadingTracksKey,
+        loadingTracksMap: nextMap,
+      };
+    });
     return cached ?? [];
+  },
+
+  prunePluginCaches: (pluginId) => {
+    const prefix = `${pluginId}::`;
+    set((state) => {
+      const nextTracks: Record<string, MusicItem[]> = {};
+      for (const [k, v] of Object.entries(state.tracksByKey)) {
+        if (!k.startsWith(prefix)) nextTracks[k] = v;
+      }
+      return {
+        playlists: state.playlists.filter((p) => p.pluginId !== pluginId),
+        tracksByKey: nextTracks,
+        errors: state.errors.filter((e) => e.pluginId !== pluginId),
+      };
+    });
   },
 
   clearErrors: () => set({ errors: [] }),

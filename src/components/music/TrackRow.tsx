@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
 import { formatTimeMs } from '@/utils/time';
 
@@ -22,7 +22,7 @@ interface TrackRowProps {
  * 无边框纯净单曲行：
  * 静息全透明无框，仅在悬停或当前播放时浮现柔和主题底色与强调色文字；去掉标签药丸与按钮圆框。
  */
-export function TrackRow({
+export const TrackRow = React.memo(function TrackRow({
   track,
   index,
   isActive = false,
@@ -32,7 +32,8 @@ export function TrackRow({
   onPress,
   onAddToQueue,
 }: TrackRowProps) {
-  const { colors } = useAppTheme();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
   const [hovered, setHovered] = useState(false);
   const tagText = typeof track.extra?.tag === 'string' ? track.extra.tag : undefined;
 
@@ -80,7 +81,12 @@ export function TrackRow({
               color={dark ? '#FFFFFF' : colors.accent}
             />
           ) : (
-            <Text style={[styles.indexText, { color: mutedColor }]}>
+            <Text
+              style={[
+                styles.indexText,
+                { color: mutedColor, fontSize: scaledFont(12, fontScale) },
+              ]}
+            >
               {String(index + 1).padStart(2, '0')}
             </Text>
           )}
@@ -96,18 +102,33 @@ export function TrackRow({
 
       <View style={styles.info}>
         <Text
-          style={[styles.title, { color: titleColor }, isActive && styles.titleActive]}
+          style={[
+            styles.title,
+            { color: titleColor, fontSize: Math.round(15 * fontScale) },
+            isActive && styles.titleActive,
+          ]}
           numberOfLines={1}
         >
           {track.title}
         </Text>
-        <Text style={[styles.subtitle, { color: subColor }]} numberOfLines={1}>
+        <Text
+          style={[
+            styles.subtitle,
+            { color: subColor, fontSize: Math.round(12 * fontScale) },
+          ]}
+          numberOfLines={1}
+        >
           {subtitleParts.join(' · ')}
         </Text>
       </View>
 
       {track.duration ? (
-        <Text style={[styles.duration, { color: mutedColor }]}>
+        <Text
+          style={[
+            styles.duration,
+            { color: mutedColor, fontSize: scaledFont(12, fontScale) },
+          ]}
+        >
           {formatTimeMs(track.duration)}
         </Text>
       ) : null}
@@ -136,7 +157,7 @@ export function TrackRow({
       ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 
 interface FramelessButtonProps {
   label: string;
@@ -28,7 +28,7 @@ interface FramelessButtonProps {
  * - 默认状态：零边框、完全透明底，只保留克制排版的文字与图标
  * - 悬停 / 按压 / 选中状态：平滑浮现主题柔彩浅底 + 强调色文字
  */
-export function FramelessButton({
+export const FramelessButton = React.memo(function FramelessButton({
   label,
   active = false,
   icon,
@@ -39,7 +39,8 @@ export function FramelessButton({
   onPress,
   style,
 }: FramelessButtonProps) {
-  const { colors } = useAppTheme();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
   const [hovered, setHovered] = useState(false);
 
   return (
@@ -89,7 +90,10 @@ export function FramelessButton({
             <Text
               style={[
                 size === 'sm' ? styles.textSm : styles.textMd,
-                { color: inkColor },
+                {
+                  color: inkColor,
+                  fontSize: scaledFont(size === 'sm' ? 12 : 13, fontScale),
+                },
                 active && styles.textActive,
               ]}
               numberOfLines={1}
@@ -108,7 +112,7 @@ export function FramelessButton({
       }}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   base: {

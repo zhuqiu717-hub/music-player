@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { PlaylistItem } from '@/types/plugin';
 
 interface PlaylistCardProps {
@@ -17,13 +17,14 @@ interface PlaylistCardProps {
  * 透明无卡片歌单行：
  * 彻底移除不透明底色、阴影与外框，直接融入画布背景；仅在悬停/按压时泛出轻柔底彩。
  */
-export function PlaylistCard({
+export const PlaylistCard = React.memo(function PlaylistCard({
   playlist,
   pluginName,
   compact = false,
   onPress,
 }: PlaylistCardProps) {
-  const { colors } = useAppTheme();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
   const [hovered, setHovered] = useState(false);
   const artSize = compact ? 74 : 96;
 
@@ -87,7 +88,10 @@ export function PlaylistCard({
         <Text
           style={[
             styles.name,
-            { color: hovered ? colors.accent : colors.textPrimary },
+            {
+              color: hovered ? colors.accent : colors.textPrimary,
+              fontSize: Math.round(17 * fontScale),
+            },
           ]}
           numberOfLines={1}
         >
@@ -95,7 +99,10 @@ export function PlaylistCard({
         </Text>
         {playlist.description ? (
           <Text
-            style={[styles.description, { color: colors.textSecondary }]}
+            style={[
+              styles.description,
+              { color: colors.textSecondary, fontSize: Math.round(13 * fontScale) },
+            ]}
             numberOfLines={2}
           >
             {playlist.description}
@@ -103,7 +110,13 @@ export function PlaylistCard({
         ) : null}
 
         {metaParts.length > 0 ? (
-          <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
+          <Text
+            style={[
+              styles.metaText,
+              { color: colors.textMuted, fontSize: Math.round(12 * fontScale) },
+            ]}
+            numberOfLines={1}
+          >
             {metaParts.join(' · ')}
           </Text>
         ) : null}
@@ -116,7 +129,7 @@ export function PlaylistCard({
       />
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

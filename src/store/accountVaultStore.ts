@@ -16,6 +16,8 @@ export interface PluginAccountSlot {
   updatedAt: number;
 }
 
+export type AccountValidationOutcome = 'valid' | 'expired' | 'network_error';
+
 interface AccountVaultState {
   slots: Record<string, PluginAccountSlot>;
   hydrated: boolean;
@@ -31,10 +33,12 @@ interface AccountVaultState {
   ) => Promise<void>;
   ensureFreshCredential: (pluginId: string, force?: boolean) => Promise<boolean>;
   validateSlot: (pluginId: string) => Promise<boolean>;
+  validateSlotDetailed: (pluginId: string) => Promise<AccountValidationOutcome>;
   logoutSlot: (pluginId: string) => Promise<void>;
 }
 
 const refreshPromises = new Map<string, Promise<boolean>>();
+let vaultHydratePromise: Promise<void> | null = null;
 
 async function persistSlots(slots: Record<string, PluginAccountSlot>): Promise<void> {
   try {
@@ -56,28 +60,53 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
 
   hydrate: async () => {
     if (get().hydrated) return;
-    try {
-      const raw = await AsyncStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, PluginAccountSlot>;
-        if (parsed && typeof parsed === 'object') {
-          set({ slots: parsed, hydrated: true });
-          // 将已登录槽位的凭证同步回插件配置
-          Object.values(parsed).forEach((slot) => {
-            if (slot.loggedIn && slot.credential) {
-              pluginManager.setConfig(slot.pluginId, {
-                ...pluginManager.getConfig(slot.pluginId),
-                ...slot.credential,
-              });
+    if (vaultHydratePromise) return vaultHydratePromise;
+
+    vaultHydratePromise = (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const cleanSlots: Record<string, PluginAccountSlot> = {};
+            for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+              if (
+                value &&
+                typeof value === 'object' &&
+                !Array.isArray(value) &&
+                typeof (value as PluginAccountSlot).pluginId === 'string' &&
+                typeof (value as PluginAccountSlot).loggedIn === 'boolean'
+              ) {
+                cleanSlots[key] = value as PluginAccountSlot;
+              }
             }
-          });
-          return;
+            set({ slots: cleanSlots, hydrated: true });
+            // 将已登录槽位的凭证同步回插件配置与 pluginStore
+            let injectedAny = false;
+            Object.values(cleanSlots).forEach((slot) => {
+              if (slot.loggedIn && slot.credential) {
+                injectedAny = true;
+                pluginManager.setConfig(slot.pluginId, {
+                  ...pluginManager.getConfig(slot.pluginId),
+                  ...slot.credential,
+                });
+              }
+            });
+            if (injectedAny) {
+              usePluginStore.getState().syncConfigsFromManager();
+            }
+            return;
+          }
         }
+      } catch {
+        // 忽略损坏缓存
       }
-    } catch {
-      // 忽略损坏缓存
-    }
-    set({ hydrated: true });
+      set({ hydrated: true });
+    })().finally(() => {
+      vaultHydratePromise = null;
+    });
+
+    return vaultHydratePromise;
   },
 
   saveLoginResult: async (pluginId, payload) => {
@@ -118,11 +147,14 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
 
     const task = (async () => {
       const res = await pluginManager.safeRefreshCredential(pluginId, slot.credential);
+      // 防止续签请求期间用户已退出登录导致死灰复燃
+      const latestSlot = get().slots[pluginId];
+      if (!latestSlot || !latestSlot.loggedIn) return false;
       if (res.ok && res.data && res.data.credential) {
         await get().saveLoginResult(pluginId, {
-          credential: { ...slot.credential, ...res.data.credential },
-          profile: slot.profile,
-          expiresAt: res.data.expiresAt ?? slot.expiresAt,
+          credential: { ...latestSlot.credential, ...res.data.credential },
+          profile: latestSlot.profile,
+          expiresAt: res.data.expiresAt ?? latestSlot.expiresAt,
         });
         return true;
       }
@@ -135,19 +167,25 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
     return task;
   },
 
-  validateSlot: async (pluginId) => {
+  validateSlotDetailed: async (pluginId) => {
     const slot = get().slots[pluginId];
-    if (!slot || !slot.loggedIn) return false;
+    if (!slot || !slot.loggedIn) return 'expired';
 
     const res = await pluginManager.safeValidateCredential(pluginId, slot.credential);
-    if (!res.ok || !res.data) return false;
+    // 校验返回后再次确认槽位未被退出，防止把已登出账号重新写回
+    const latestSlot = get().slots[pluginId];
+    if (!latestSlot || !latestSlot.loggedIn) return 'expired';
+
+    if (!res.ok || !res.data) {
+      return 'network_error';
+    }
 
     if (res.data.valid) {
       if (res.data.profile) {
         const nextSlots = {
           ...get().slots,
           [pluginId]: {
-            ...slot,
+            ...latestSlot,
             profile: res.data.profile,
             updatedAt: Date.now(),
           },
@@ -155,11 +193,17 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
         set({ slots: nextSlots });
         await persistSlots(nextSlots);
       }
-      return true;
+      return 'valid';
     }
 
     // 校验失效时尝试自动续签一次
-    return get().ensureFreshCredential(pluginId, true);
+    const refreshed = await get().ensureFreshCredential(pluginId, true);
+    return refreshed ? 'valid' : 'expired';
+  },
+
+  validateSlot: async (pluginId) => {
+    const outcome = await get().validateSlotDetailed(pluginId);
+    return outcome === 'valid';
   },
 
   logoutSlot: async (pluginId) => {

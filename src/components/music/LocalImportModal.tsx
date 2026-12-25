@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -171,12 +171,15 @@ export function LocalImportModal({ visible, onClose }: LocalImportModalProps) {
             </Text>
           ) : null}
 
-          <ScrollView
+          <FlatList
+            data={entries}
+            keyExtractor={(entry) => entry.item.id}
             style={styles.listScroll}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
-          >
-            {entries.length === 0 ? (
+            initialNumToRender={10}
+            windowSize={5}
+            ListEmptyComponent={
               <View style={styles.emptyBox}>
                 <Ionicons
                   name="musical-notes-outline"
@@ -193,71 +196,69 @@ export function LocalImportModal({ visible, onClose }: LocalImportModalProps) {
                     : ''}
                 </Text>
               </View>
-            ) : (
-              entries.map((entry, idx) => {
-                const hasOrig = Boolean(entry.lyric?.original?.trim());
-                const hasTrans = Boolean(entry.lyric?.translation?.trim());
-                const lyricStatus = hasOrig
-                  ? hasTrans
-                    ? '已配双语 LRC'
-                    : '已配 LRC'
-                  : '暂无歌词';
+            }
+            renderItem={({ item: entry, index: idx }) => {
+              const hasOrig = Boolean(entry.lyric?.original?.trim());
+              const hasTrans = Boolean(entry.lyric?.translation?.trim());
+              const lyricStatus = hasOrig
+                ? hasTrans
+                  ? '已配双语 LRC'
+                  : '已配 LRC'
+                : '暂无歌词';
 
-                return (
-                  <Pressable
-                    key={entry.item.id}
-                    style={({ pressed }) => [
-                      styles.trackRow,
-                      pressed && { backgroundColor: colors.accentSoft },
-                    ]}
-                    onPress={() => handlePlayIndex(idx)}
-                  >
-                    <CoverArtwork
-                      uri={entry.item.coverUrl}
-                      size={42}
-                      borderRadius={theme.radius.sm}
-                      dark={colors.isDark}
-                    />
-                    <View style={styles.trackMeta}>
-                      <Text
-                        style={[styles.trackTitle, { color: colors.textPrimary }]}
-                        numberOfLines={1}
-                      >
-                        {entry.item.title}
-                      </Text>
-                      <Text
-                        style={[styles.trackSub, { color: colors.textMuted }]}
-                        numberOfLines={1}
-                      >
-                        {entry.item.artist} · {lyricStatus}
-                      </Text>
-                    </View>
-
-                    <FramelessButton
-                      label={hasOrig ? '换歌词' : '配歌词'}
-                      size="sm"
-                      onPress={() => void handleAttachLyric(entry.item.id)}
-                    />
-
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        void handleRemove(entry.item.id);
-                      }}
-                      hitSlop={8}
-                      style={styles.removeBtn}
+              return (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.trackRow,
+                    pressed && { backgroundColor: colors.accentSoft },
+                  ]}
+                  onPress={() => handlePlayIndex(idx)}
+                >
+                  <CoverArtwork
+                    uri={entry.item.coverUrl}
+                    size={42}
+                    borderRadius={theme.radius.sm}
+                    dark={colors.isDark}
+                  />
+                  <View style={styles.trackMeta}>
+                    <Text
+                      style={[styles.trackTitle, { color: colors.textPrimary }]}
+                      numberOfLines={1}
                     >
-                      <Ionicons
-                        name="close"
-                        size={17}
-                        color={colors.textMuted}
-                      />
-                    </Pressable>
+                      {entry.item.title}
+                    </Text>
+                    <Text
+                      style={[styles.trackSub, { color: colors.textMuted }]}
+                      numberOfLines={1}
+                    >
+                      {entry.item.artist} · {lyricStatus}
+                    </Text>
+                  </View>
+
+                  <FramelessButton
+                    label={hasOrig ? '换歌词' : '配歌词'}
+                    size="sm"
+                    onPress={() => void handleAttachLyric(entry.item.id)}
+                  />
+
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      void handleRemove(entry.item.id);
+                    }}
+                    hitSlop={8}
+                    style={styles.removeBtn}
+                  >
+                    <Ionicons
+                      name="close"
+                      size={17}
+                      color={colors.textMuted}
+                    />
                   </Pressable>
-                );
-              })
-            )}
-          </ScrollView>
+                </Pressable>
+              );
+            }}
+          />
         </Pressable>
       </Pressable>
     </Modal>

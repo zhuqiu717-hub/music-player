@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -8,28 +8,84 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { usePlayerStore } from '@/store/playerStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 
-export function MiniPlayerBar() {
+/** 独立进度细线组件：直接订阅 store 并用原生 scaleX 驱动，彻底隔绝 MiniPlayerBar 的 12.5fps 重渲染 */
+const MiniPlayerProgressBar = React.memo(function MiniPlayerProgressBar({
+  color,
+  paused,
+}: {
+  color: string;
+  paused: boolean;
+}) {
+  const barProgress = useRef(new Animated.Value(0)).current;
+  const widthRef = useRef(1);
+
+  useEffect(() => {
+    if (paused) return;
+    const apply = (pos: number, dur: number) => {
+      const ratio = dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0;
+      barProgress.setValue(ratio);
+    };
+    const init = usePlayerStore.getState();
+    apply(init.positionMs, init.durationMs);
+    return usePlayerStore.subscribe((state, prev) => {
+      if (state.positionMs !== prev.positionMs || state.durationMs !== prev.durationMs) {
+        apply(state.positionMs, state.durationMs);
+      }
+    });
+  }, [barProgress, paused]);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={styles.progressTrackTop}
+      onLayout={(e) => {
+        widthRef.current = Math.max(1, e.nativeEvent.layout.width);
+      }}
+    >
+      <Animated.View
+        style={[
+          styles.progressFill,
+          {
+            backgroundColor: color,
+            transform: [
+              {
+                translateX: barProgress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-1, 0],
+                }),
+              },
+              { scaleX: barProgress },
+            ],
+          },
+        ]}
+      />
+    </View>
+  );
+});
+
+export const MiniPlayerBar = React.memo(function MiniPlayerBar() {
   const router = useRouter();
-  const { colors } = useAppTheme();
+  const pathname = usePathname();
+  const isAppActive = useIsAppActive();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
-  const positionMs = usePlayerStore((s) => s.positionMs);
-  const durationMs = usePlayerStore((s) => s.durationMs);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
   const previous = usePlayerStore((s) => s.previous);
   const next = usePlayerStore((s) => s.next);
 
-  const progressRatio =
-    durationMs > 0 ? Math.max(0, Math.min(1, positionMs / durationMs)) : 0;
   const isLoading = status === 'loading' || status === 'buffering';
   const isPlaying = status === 'playing';
+  const progressPaused = pathname === '/player' || !isAppActive;
   const pressScale = useRef(new Animated.Value(1)).current;
 
   const animatePress = (toValue: number) => {
@@ -57,18 +113,11 @@ export function MiniPlayerBar() {
           accessibilityRole="button"
           accessibilityLabel="打开全屏播放页"
         >
-          {/* 顶部 1.5px 极细播放进度微光丝 */}
-          <View pointerEvents="none" style={styles.progressTrackTop}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${progressRatio * 100}%`,
-                  backgroundColor: colors.miniPlayerProgress,
-                },
-              ]}
-            />
-          </View>
+          {/* 顶部 1.5px 极细播放进度微光丝（独立订阅零重绘） */}
+          <MiniPlayerProgressBar
+            color={colors.miniPlayerProgress}
+            paused={progressPaused}
+          />
 
           <CoverArtwork
             uri={currentTrack?.coverUrl}
@@ -78,11 +127,26 @@ export function MiniPlayerBar() {
           />
 
           <View style={styles.meta}>
-            <Text style={[styles.title, { color: colors.miniPlayerText }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.title,
+                {
+                  color: colors.miniPlayerText,
+                  fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale),
+                },
+              ]}
+              numberOfLines={1}
+            >
               {currentTrack ? currentTrack.title : '尚未播放曲目'}
             </Text>
             <Text
-              style={[styles.subtitle, { color: colors.miniPlayerSubtext }]}
+              style={[
+                styles.subtitle,
+                {
+                  color: colors.miniPlayerSubtext,
+                  fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                },
+              ]}
               numberOfLines={1}
             >
               {currentTrack
@@ -147,7 +211,7 @@ export function MiniPlayerBar() {
       </Animated.View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outerWrap: {
@@ -211,6 +275,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   progressFill: {
+    width: '100%',
     height: '100%',
   },
 });

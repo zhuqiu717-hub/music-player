@@ -34,10 +34,23 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
     throw new Error('插件缺少必需的方法: getLyric(item)');
   }
 
+  const optionalMethods: Array<keyof MusicPlugin> = [
+    'getUserPlaylists',
+    'getPlaylistTracks',
+    'getComments',
+    'getMvUrl',
+  ];
+  for (const name of optionalMethods) {
+    if (plugin[name] !== undefined && typeof plugin[name] !== 'function') {
+      throw new Error(`插件可选方法 ${String(name)} 必须是函数`);
+    }
+  }
+
   if (plugin.configSchema !== undefined) {
     if (!Array.isArray(plugin.configSchema)) {
       throw new Error('插件 configSchema 必须是数组');
     }
+    const seenKeys = new Set<string>();
     for (const field of plugin.configSchema as PluginConfigField[]) {
       if (
         !field ||
@@ -47,6 +60,10 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
       ) {
         throw new Error('插件 configSchema 中存在非法字段定义');
       }
+      if (seenKeys.has(field.key)) {
+        throw new Error(`插件 configSchema 中存在重复字段 key: ${field.key}`);
+      }
+      seenKeys.add(field.key);
     }
   }
 
@@ -61,8 +78,9 @@ function normalizePluginScript(rawCode: string): string {
   if (!trimmed) {
     throw new Error('插件脚本内容为空');
   }
-  if (/\bexport\s+default\b/.test(trimmed)) {
-    return trimmed.replace(/\bexport\s+default\b/, 'module.exports =');
+  // 仅替换行首独立的 export default 语句，避免误伤注释或字符串里的字面量
+  if (/^\s*export\s+default\b/m.test(trimmed)) {
+    return trimmed.replace(/^\s*export\s+default\b/m, 'module.exports =');
   }
   return trimmed;
 }
@@ -75,7 +93,8 @@ export function evaluatePluginScript(
   context: PluginRuntimeContext
 ): MusicPlugin {
   const normalizedCode = normalizePluginScript(rawCode);
-  const moduleObj: { exports: unknown } = { exports: undefined };
+  const exportsObj: Record<string, unknown> = {};
+  const moduleObj: { exports: unknown } = { exports: exportsObj };
 
   // 将插件包装在隔离的 IIFE 沙箱参数中，显式传入 context / module / exports / fetch
   const wrappedSource = `"use strict";\n${normalizedCode}\n;return module.exports;`;
@@ -101,13 +120,14 @@ export function evaluatePluginScript(
 
     const returned = runner(
       moduleObj,
-      moduleObj.exports,
+      exportsObj,
       context,
       context.fetch,
       sandboxConsole
     );
-    factoryOrPlugin =
-      moduleObj.exports !== undefined ? moduleObj.exports : returned;
+    const hasCustomExports =
+      moduleObj.exports !== exportsObj || Object.keys(exportsObj).length > 0;
+    factoryOrPlugin = hasCustomExports ? moduleObj.exports : returned;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`插件脚本解析/执行失败: ${message}`);

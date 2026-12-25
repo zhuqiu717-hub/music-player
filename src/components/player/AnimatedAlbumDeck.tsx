@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet } from 'react-native';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
@@ -12,13 +12,13 @@ interface AnimatedAlbumDeckProps {
   borderRadius?: number;
 }
 
+const PAUSED_COVER_SCALE = 0.86;
+
 /**
  * 切歌专辑封面物理动效栈（慢节奏非线性编排 + 播放/暂停呼吸缩放）：
- * - 当前歌曲专辑封面（顶层）：720ms 非线性惯性左移、柔和微倾与渐进消散
- * - 下一首歌曲专辑封面（底层）：错峰 115ms 后从下方带着重量感物理弹簧缓缓浮升放大至前景
- * - 暂停时封面柔缓微缩至 0.925，播放时非线性弹簧舒展回弹至 1.0
+ * - 统一播放/暂停阻尼手感：暂停时柔缓微缩至 0.86，播放时非线性弹簧舒展至 1.0
  */
-export function AnimatedAlbumDeck({
+export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
   track,
   size,
   isPlaying = true,
@@ -30,14 +30,17 @@ export function AnimatedAlbumDeck({
 
   const incomingProgress = useRef(new Animated.Value(1)).current;
   const outgoingProgress = useRef(new Animated.Value(0)).current;
-  const breathScale = useRef(new Animated.Value(isPlaying ? 1 : 0.925)).current;
+  const breathScale = useRef(new Animated.Value(isPlaying ? 1 : PAUSED_COVER_SCALE)).current;
   const prevKeyRef = useRef(trackKey);
 
   useEffect(() => {
     breathScale.stopAnimation();
     Animated.spring(breathScale, {
-      toValue: isPlaying ? 1 : 0.925,
-      ...originMotion.playBreathSpring,
+      toValue: isPlaying ? 1 : PAUSED_COVER_SCALE,
+      stiffness: 240,
+      damping: 20,
+      mass: 0.9,
+      useNativeDriver: true,
     }).start();
   }, [isPlaying, breathScale]);
 
@@ -75,42 +78,44 @@ export function AnimatedAlbumDeck({
     });
   }, [trackKey, track, displayedTrack, incomingProgress, outgoingProgress]);
 
-  // 多段非线性插值：起始柔和蓄力，中段舒展浮升，末段丝滑落位
-  const incomingTranslateY = incomingProgress.interpolate({
-    inputRange: [0, 0.35, 0.75, 1],
-    outputRange: [82, 36, 8, 0],
-  });
-  const incomingScale = incomingProgress.interpolate({
-    inputRange: [0, 0.45, 1],
-    outputRange: [0.83, 0.94, 1],
-  });
-  const incomingOpacity = incomingProgress.interpolate({
-    inputRange: [0, 0.25, 0.65, 1],
-    outputRange: [0, 0.48, 0.92, 1],
-  });
-
-  // 旧封面多段非线性位移与淡出：先轻离位，再顺滑左移消散
-  const outgoingTranslateX = outgoingProgress.interpolate({
-    inputRange: [0, 0.22, 0.62, 1],
-    outputRange: [
-      0,
-      -Math.round(size * 0.06),
-      -Math.round(size * 0.30),
-      -Math.round(size * 0.46),
-    ],
-  });
-  const outgoingScale = outgoingProgress.interpolate({
-    inputRange: [0, 0.4, 1],
-    outputRange: [1, 0.96, 0.89],
-  });
-  const outgoingRotate = outgoingProgress.interpolate({
-    inputRange: [0, 0.45, 1],
-    outputRange: ['0deg', '-1.2deg', '-3.4deg'],
-  });
-  const outgoingOpacity = outgoingProgress.interpolate({
-    inputRange: [0, 0.2, 0.62, 1],
-    outputRange: [1, 0.94, 0.40, 0],
-  });
+  const anims = useMemo(
+    () => ({
+      incomingTranslateY: incomingProgress.interpolate({
+        inputRange: [0, 0.35, 0.75, 1],
+        outputRange: [82, 36, 8, 0],
+      }),
+      incomingScale: incomingProgress.interpolate({
+        inputRange: [0, 0.45, 1],
+        outputRange: [0.83, 0.94, 1],
+      }),
+      incomingOpacity: incomingProgress.interpolate({
+        inputRange: [0, 0.25, 0.65, 1],
+        outputRange: [0, 0.48, 0.92, 1],
+      }),
+      outgoingTranslateX: outgoingProgress.interpolate({
+        inputRange: [0, 0.22, 0.62, 1],
+        outputRange: [
+          0,
+          -Math.round(size * 0.06),
+          -Math.round(size * 0.30),
+          -Math.round(size * 0.46),
+        ],
+      }),
+      outgoingScale: outgoingProgress.interpolate({
+        inputRange: [0, 0.4, 1],
+        outputRange: [1, 0.96, 0.89],
+      }),
+      outgoingRotate: outgoingProgress.interpolate({
+        inputRange: [0, 0.45, 1],
+        outputRange: ['0deg', '-1.2deg', '-3.4deg'],
+      }),
+      outgoingOpacity: outgoingProgress.interpolate({
+        inputRange: [0, 0.2, 0.62, 1],
+        outputRange: [1, 0.94, 0.40, 0],
+      }),
+    }),
+    [incomingProgress, outgoingProgress, size]
+  );
 
   return (
     <Animated.View
@@ -129,10 +134,10 @@ export function AnimatedAlbumDeck({
           styles.layer,
           {
             zIndex: 1,
-            opacity: incomingOpacity,
+            opacity: anims.incomingOpacity,
             transform: [
-              { translateY: incomingTranslateY },
-              { scale: incomingScale },
+              { translateY: anims.incomingTranslateY },
+              { scale: anims.incomingScale },
             ],
           },
         ]}
@@ -154,11 +159,11 @@ export function AnimatedAlbumDeck({
             styles.layer,
             {
               zIndex: 2,
-              opacity: outgoingOpacity,
+              opacity: anims.outgoingOpacity,
               transform: [
-                { translateX: outgoingTranslateX },
-                { scale: outgoingScale },
-                { rotate: outgoingRotate },
+                { translateX: anims.outgoingTranslateX },
+                { scale: anims.outgoingScale },
+                { rotate: anims.outgoingRotate },
               ],
             },
           ]}
@@ -174,7 +179,7 @@ export function AnimatedAlbumDeck({
       ) : null}
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   stage: {

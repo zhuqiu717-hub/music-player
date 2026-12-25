@@ -37,14 +37,14 @@ export const THEME_PALETTES: PaletteMeta[] = [
   },
   {
     id: 'warm',
-    name: '暖炭玄岩',
-    enName: 'Warm Basalt',
-    description: '暖炭褐低蓝光夜间护眼质感',
+    name: '星蓝柔粉',
+    enName: 'Azure Blush',
+    description: '深邃星蓝底色碰撞柔亮樱花粉，浪漫通透层次',
     isDark: true,
-    previewSidebar: '#10100F',
-    previewCanvas: '#141413',
-    previewCard: '#1E1C19',
-    previewAccent: '#D97757',
+    previewSidebar: '#0B132B',
+    previewCanvas: '#132043',
+    previewCard: '#1C2951',
+    previewAccent: '#F472B6',
   },
   {
     id: 'crystal',
@@ -59,14 +59,14 @@ export const THEME_PALETTES: PaletteMeta[] = [
   },
   {
     id: 'alabaster',
-    name: '暖白画册',
-    enName: 'Alabaster',
-    description: '柔和暖白纸色画布，编辑画册般温润层次',
-    isDark: false,
-    previewSidebar: '#EBE6DC',
-    previewCanvas: '#F6F4EE',
-    previewCard: '#FFFFFF',
-    previewAccent: '#C25934',
+    name: '静谧雾灰',
+    enName: 'Slate Sage',
+    description: '低饱和雾炭灰画布搭配柔和冷白与鼠尾草抹茶绿高亮',
+    isDark: true,
+    previewSidebar: '#1F2227',
+    previewCanvas: '#26292F',
+    previewCard: '#2F333B',
+    previewAccent: '#A7C080',
   },
 ];
 
@@ -89,10 +89,10 @@ export const ACCENT_TONES: AccentToneMeta[] = [
   },
   {
     id: 'iris',
-    name: '鸢尾紫',
-    darkHex: '#A58AF8',
-    lightHex: '#7C3AED',
-    darkForeground: '#120D24',
+    name: '薰衣草紫',
+    darkHex: '#C4B5FD',
+    lightHex: '#9B7EDE',
+    darkForeground: '#150E28',
     lightForeground: '#FFFFFF',
   },
   {
@@ -228,30 +228,30 @@ const BASE_PALETTES: Record<ThemePaletteId, BasePaletteSpec> = {
   },
   warm: {
     isDark: true,
-    canvasGradient: ['#0E0D0C', '#141312', '#191715'],
-    sidebarBg: '#10100F',
-    background: '#141413',
-    surface: 'rgba(27, 25, 23, 0.90)',
-    surfaceElevated: '#23201D',
-    surfaceMuted: 'rgba(245, 240, 230, 0.068)',
-    surfaceSubtle: 'rgba(245, 240, 230, 0.038)',
-    specularEdge: 'rgba(245, 240, 230, 0.095)',
-    backplateOne: 'rgba(245, 240, 230, 0.14)',
-    backplateTwo: 'rgba(245, 240, 230, 0.07)',
-    spotlightBg: '#221E1A',
-    spotlightBackplate: 'rgba(245, 240, 230, 0.10)',
-    spotlightText: '#F2EFE9',
-    spotlightSubtext: 'rgba(242, 239, 233, 0.62)',
-    spotlightChipBg: 'rgba(245, 240, 230, 0.09)',
-    textPrimary: '#F2EFE9',
-    textSecondary: '#CEC8BC',
-    textMuted: '#A39E93',
-    defaultAccent: '#D97757',
-    defaultAccentForeground: '#FFFFFF',
-    miniPlayerBg: 'rgba(26, 24, 21, 0.94)',
-    miniPlayerBorder: 'rgba(245, 240, 230, 0.11)',
-    bottomTabBg: 'rgba(17, 16, 14, 0.95)',
-    modalBg: '#1B1917',
+    canvasGradient: ['#0B132B', '#132043', '#231942'],
+    sidebarBg: '#0B132B',
+    background: '#132043',
+    surface: 'rgba(24, 34, 68, 0.88)',
+    surfaceElevated: '#1D2951',
+    surfaceMuted: 'rgba(244, 180, 224, 0.085)',
+    surfaceSubtle: 'rgba(244, 180, 224, 0.045)',
+    specularEdge: 'rgba(244, 180, 224, 0.13)',
+    backplateOne: 'rgba(244, 114, 182, 0.16)',
+    backplateTwo: 'rgba(147, 197, 253, 0.10)',
+    spotlightBg: '#162040',
+    spotlightBackplate: 'rgba(244, 114, 182, 0.12)',
+    spotlightText: '#F8F4FF',
+    spotlightSubtext: 'rgba(240, 228, 255, 0.68)',
+    spotlightChipBg: 'rgba(244, 114, 182, 0.12)',
+    textPrimary: '#F8F4FF',
+    textSecondary: '#D8CBEB',
+    textMuted: '#9F97BE',
+    defaultAccent: '#F472B6',
+    defaultAccentForeground: '#1B0C1C',
+    miniPlayerBg: 'rgba(18, 28, 56, 0.94)',
+    miniPlayerBorder: 'rgba(244, 114, 182, 0.16)',
+    bottomTabBg: 'rgba(11, 19, 43, 0.95)',
+    modalBg: '#152042',
   },
   crystal: {
     isDark: false,
@@ -281,54 +281,82 @@ const BASE_PALETTES: Record<ThemePaletteId, BasePaletteSpec> = {
     modalBg: '#FFFFFF',
   },
   alabaster: {
-    isDark: false,
-    canvasGradient: ['#EBE6DC', '#F2EEE6', '#F6F4EE'],
-    sidebarBg: '#EBE6DC',
-    background: '#F6F4EE',
-    surface: 'rgba(255, 255, 255, 0.80)',
-    surfaceElevated: '#FFFFFF',
-    surfaceMuted: 'rgba(42, 32, 20, 0.058)',
-    surfaceSubtle: 'rgba(42, 32, 20, 0.034)',
-    specularEdge: 'rgba(42, 32, 20, 0.065)',
-    backplateOne: 'rgba(42, 32, 20, 0.13)',
-    backplateTwo: 'rgba(42, 32, 20, 0.065)',
-    spotlightBg: '#1C1814',
-    spotlightBackplate: 'rgba(255, 255, 255, 0.09)',
-    spotlightText: '#FAF8F5',
-    spotlightSubtext: 'rgba(250, 248, 245, 0.62)',
-    spotlightChipBg: 'rgba(255, 255, 255, 0.10)',
-    textPrimary: '#1C1814',
-    textSecondary: '#3F3830',
-    textMuted: '#645B50',
-    defaultAccent: '#C25934',
-    defaultAccentForeground: '#FFFFFF',
-    miniPlayerBg: 'rgba(28, 24, 20, 0.91)',
-    miniPlayerBorder: 'rgba(255, 255, 255, 0.08)',
-    bottomTabBg: 'rgba(246, 244, 238, 0.95)',
-    modalBg: '#FAF8F4',
+    isDark: true,
+    canvasGradient: ['#22252A', '#26292F', '#2B2E35'],
+    sidebarBg: '#1F2227',
+    background: '#26292F',
+    surface: 'rgba(47, 51, 59, 0.88)',
+    surfaceElevated: '#333842',
+    surfaceMuted: 'rgba(230, 234, 242, 0.075)',
+    surfaceSubtle: 'rgba(230, 234, 242, 0.04)',
+    specularEdge: 'rgba(230, 234, 242, 0.09)',
+    backplateOne: 'rgba(230, 234, 242, 0.12)',
+    backplateTwo: 'rgba(230, 234, 242, 0.06)',
+    spotlightBg: '#2B2F37',
+    spotlightBackplate: 'rgba(230, 234, 242, 0.09)',
+    spotlightText: '#E6E8EC',
+    spotlightSubtext: 'rgba(230, 232, 236, 0.62)',
+    spotlightChipBg: 'rgba(230, 234, 242, 0.08)',
+    textPrimary: '#E6E8EC',
+    textSecondary: '#B5BAC4',
+    textMuted: '#848B98',
+    defaultAccent: '#A7C080',
+    defaultAccentForeground: '#181E14',
+    miniPlayerBg: 'rgba(34, 37, 43, 0.95)',
+    miniPlayerBorder: 'rgba(230, 234, 242, 0.10)',
+    bottomTabBg: 'rgba(31, 34, 39, 0.96)',
+    modalBg: '#2B2F37',
   },
 };
 
+function isValidHexColor(hex?: string): hex is string {
+  return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex.trim());
+}
+
+export function contrastForegroundForHex(hex: string): string {
+  const clean = hex.replace('#', '');
+  const num = parseInt(clean, 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? '#0E1117' : '#FFFFFF';
+}
+
 export function resolveThemeColors(
   paletteId: ThemePaletteId,
-  accentTone: AccentToneId
+  accentTone: AccentToneId,
+  customAccentHex?: string,
+  customTextHex?: string
 ): ResolvedThemeColors {
   const base = BASE_PALETTES[paletteId] ?? BASE_PALETTES.obsidian;
   const toneMeta = ACCENT_TONES.find((t) => t.id === accentTone);
 
-  const accent =
-    accentTone === 'default' || !toneMeta
+  const hasCustom = isValidHexColor(customAccentHex);
+  const accent = hasCustom
+    ? customAccentHex.trim().toUpperCase()
+    : accentTone === 'default' || !toneMeta
       ? base.defaultAccent
       : base.isDark
         ? toneMeta.darkHex
         : toneMeta.lightHex;
 
-  const accentForeground =
-    accentTone === 'default' || !toneMeta
+  const accentForeground = hasCustom
+    ? contrastForegroundForHex(accent)
+    : accentTone === 'default' || !toneMeta
       ? base.defaultAccentForeground
       : base.isDark
         ? toneMeta.darkForeground
         : toneMeta.lightForeground;
+
+  const hasCustomText = isValidHexColor(customTextHex);
+  const resolvedTextPrimary = hasCustomText ? customTextHex.trim().toUpperCase() : base.textPrimary;
+  const resolvedTextSecondary = hasCustomText
+    ? hexToRgba(resolvedTextPrimary, 0.80)
+    : base.textSecondary;
+  const resolvedTextMuted = hasCustomText
+    ? hexToRgba(resolvedTextPrimary, 0.58)
+    : base.textMuted;
 
   return {
     isDark: base.isDark,
@@ -348,9 +376,9 @@ export function resolveThemeColors(
     spotlightText: base.spotlightText,
     spotlightSubtext: base.spotlightSubtext,
     spotlightChipBg: base.spotlightChipBg,
-    textPrimary: base.textPrimary,
-    textSecondary: base.textSecondary,
-    textMuted: base.textMuted,
+    textPrimary: resolvedTextPrimary,
+    textSecondary: resolvedTextSecondary,
+    textMuted: resolvedTextMuted,
     accent,
     accentSoft: hexToRgba(accent, base.isDark ? 0.18 : 0.12),
     accentForeground,

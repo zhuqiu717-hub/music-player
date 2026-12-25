@@ -55,14 +55,14 @@ export const originMotion = {
   },
   /** 新专辑切歌延迟错峰，让旧封面先启动左移再由下方缓缓浮出 */
   albumLiftDelayMs: 115,
-  /** 歌词行高亮缓冲曲线（柔缓过渡，消除生硬跳变） */
+  /** 歌词行高亮缓冲曲线（紧凑跟手，精准踩拍不拖滞） */
   lyricBufferTiming: {
-    duration: 500,
+    duration: 200,
     easing: Easing.bezier(0.22, 1, 0.36, 1),
     useNativeDriver: true,
   },
   /** 歌词列表自定义 RAF 惯性缓动时长（毫秒） */
-  lyricScrollDurationMs: 680,
+  lyricScrollDurationMs: 300,
   /** 氛围背景切换交叉淡变时长（配合慢节奏切歌水彩般交融） */
   backdropFadeMs: 880,
   /** 递进微差延迟（毫秒） */

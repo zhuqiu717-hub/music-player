@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  FlatList,
   Modal,
   Pressable,
   RefreshControl,
@@ -13,10 +14,14 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { LayeredHeroDeck } from '@/components/music/LayeredHeroDeck';
 import { LocalImportModal } from '@/components/music/LocalImportModal';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
+import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
+import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
@@ -39,12 +44,69 @@ const CATEGORY_SECTIONS: Array<{
 export default function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width, isTablet } = useResponsive();
+  const { width, height, isTablet } = useResponsive();
   const { paletteId, colors, setThemePalette } = useAppTheme();
   const [localImportVisible, setLocalImportVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuHovered, setMenuHovered] = useState(false);
+  const [drawerCategory, setDrawerCategory] = useState<PlaylistItem['category'] | null>(null);
+  const [activeMusicPlatform, setActiveMusicPlatform] = useState<
+    typeof QQ_DIRECT_PLUGIN_ID | typeof NETEASE_DIRECT_PLUGIN_ID
+  >(QQ_DIRECT_PLUGIN_ID);
   const menuAnim = useRef(new Animated.Value(0)).current;
+  const drawerBackdropAnim = useRef(new Animated.Value(0)).current;
+  const drawerTranslateY = useRef(new Animated.Value(480)).current;
+
+  const openDrawer = (category: PlaylistItem['category']) => {
+    setDrawerCategory(category);
+    drawerBackdropAnim.stopAnimation();
+    drawerTranslateY.stopAnimation();
+    drawerBackdropAnim.setValue(0);
+    drawerTranslateY.setValue(460);
+    // 非线性加速上弹 + 低阻尼轻微越过目标位后弹性回弹落定（纯原生 UI 线程驱动）
+    Animated.parallel([
+      Animated.timing(drawerBackdropAnim, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.spring(drawerTranslateY, {
+        toValue: 0,
+        stiffness: 175,
+        damping: 14.5,
+        mass: 0.92,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  const isClosingDrawerRef = useRef(false);
+
+  const closeDrawer = (afterClose?: () => void) => {
+    if (isClosingDrawerRef.current) return;
+    isClosingDrawerRef.current = true;
+    drawerBackdropAnim.stopAnimation();
+    drawerTranslateY.stopAnimation();
+    Animated.parallel([
+      Animated.timing(drawerBackdropAnim, {
+        toValue: 0,
+        duration: 200,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(drawerTranslateY, {
+        toValue: Math.max(480, Math.round(height * 0.85)),
+        duration: 220,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      isClosingDrawerRef.current = false;
+      setDrawerCategory(null);
+      afterClose?.();
+    });
+  };
 
   const playlists = useLibraryStore((s) => s.playlists);
   const tracksByKey = useLibraryStore((s) => s.tracksByKey);
@@ -54,11 +116,32 @@ export default function LibraryScreen() {
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
 
   const plugins = usePluginStore((s) => s.plugins);
+  const accountSlots = useAccountVaultStore((s) => s.slots);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
   const playTrack = usePlayerStore((s) => s.playTrack);
 
-  const primaryPlaylist = playlists[0];
+  // 同时登录 QQ 音乐与网易云音乐时，在左上角展示双平台切换入口
+  const isQqConnected = Boolean(
+    accountSlots[QQ_DIRECT_PLUGIN_ID]?.loggedIn ||
+      playlists.some((pl) => pl.pluginId === QQ_DIRECT_PLUGIN_ID)
+  );
+  const isNeteaseConnected = Boolean(
+    accountSlots[NETEASE_DIRECT_PLUGIN_ID]?.loggedIn ||
+      playlists.some((pl) => pl.pluginId === NETEASE_DIRECT_PLUGIN_ID)
+  );
+  const showPlatformSwitcher = isQqConnected && isNeteaseConnected;
+
+  const visiblePlaylists = useMemo(() => {
+    if (!showPlatformSwitcher) return playlists;
+    const hiddenPlatform =
+      activeMusicPlatform === QQ_DIRECT_PLUGIN_ID
+        ? NETEASE_DIRECT_PLUGIN_ID
+        : QQ_DIRECT_PLUGIN_ID;
+    return playlists.filter((pl) => pl.pluginId !== hiddenPlatform);
+  }, [playlists, showPlatformSwitcher, activeMusicPlatform]);
+
+  const primaryPlaylist = visiblePlaylists[0];
   useEffect(() => {
     if (primaryPlaylist) {
       void fetchPlaylistTracks(primaryPlaylist.pluginId, primaryPlaylist.id);
@@ -84,13 +167,13 @@ export default function LibraryScreen() {
       created: [],
       collected: [],
     };
-    playlists.forEach((pl) => {
+    visiblePlaylists.forEach((pl) => {
       if (map[pl.category]) {
         map[pl.category].push(pl);
       }
     });
     return map;
-  }, [playlists]);
+  }, [visiblePlaylists]);
 
   const useTwoColumns = isTablet && width >= 840;
   const activePaletteMeta = THEME_PALETTES.find((p) => p.id === paletteId);
@@ -190,6 +273,49 @@ export default function LibraryScreen() {
     >
       <View style={styles.pageHeader}>
         <View style={styles.titleBlock}>
+          {showPlatformSwitcher ? (
+            <View
+              style={[
+                styles.platformSwitcher,
+                { backgroundColor: colors.surfaceMuted },
+              ]}
+            >
+              {(
+                [
+                  { id: QQ_DIRECT_PLUGIN_ID, label: 'QQ 音乐' },
+                  { id: NETEASE_DIRECT_PLUGIN_ID, label: '网易云音乐' },
+                ] as const
+              ).map((item) => {
+                const active = activeMusicPlatform === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => setActiveMusicPlatform(item.id)}
+                    style={[
+                      styles.platformTab,
+                      active && { backgroundColor: colors.accent },
+                    ]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text
+                      style={[
+                        styles.platformTabText,
+                        {
+                          color: active
+                            ? colors.accentForeground
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
           <View style={styles.pageTitleRow}>
             <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
               我的音乐
@@ -251,7 +377,7 @@ export default function LibraryScreen() {
         />
       ) : null}
 
-      {playlists.length === 0 && !loadingPlaylists ? (
+      {visiblePlaylists.length === 0 && !loadingPlaylists ? (
         <View style={[commonStyles.emptyState, styles.emptyStateFlat]}>
           <Ionicons name="albums-outline" size={34} color={colors.textMuted} />
           <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
@@ -262,57 +388,249 @@ export default function LibraryScreen() {
           </Text>
         </View>
       ) : (
-        CATEGORY_SECTIONS.map((section) => {
-          const items = grouped[section.key];
-          if (items.length === 0 && section.key !== 'collected') return null;
-
-          // 「我喜欢」或仅 1 项时始终整行连贯铺满右侧全宽，避免只占半屏
-          const forceFullRow = section.key === 'favorite' || items.length <= 1;
-          const useGridTwoCol = useTwoColumns && !forceFullRow;
-
-          return (
-            <View key={section.key} style={styles.sectionBlock}>
+        <>
+          {/* 「我喜欢」直接平铺在首页，横屏/竖屏均独占整行 */}
+          {grouped.favorite.length > 0 ? (
+            <View style={styles.sectionBlock}>
               <View style={commonStyles.sectionHeader}>
                 <View style={styles.sectionTitleGroup}>
                   <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
-                    {section.title}
+                    我喜欢
                   </Text>
                   <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
-                    {section.subtitle}
+                    直读账号收藏与喜欢曲库
                   </Text>
                 </View>
                 <Text style={[styles.countText, { color: colors.textMuted }]}>
-                  {items.length}
+                  {grouped.favorite.length}
                 </Text>
               </View>
 
-              {items.length === 0 ? (
-                <View style={styles.emptySectionFlat}>
-                  <Text style={[styles.emptySectionText, { color: colors.textMuted }]}>
-                    当前启用插件暂未返回「{section.title}」，接入 QQ 音乐等外部插件后将自动呈现
+              <View style={styles.grid}>
+                {grouped.favorite.map((playlist) => (
+                  <View
+                    key={`${playlist.pluginId}-${playlist.id}`}
+                    style={styles.gridItemFull}
+                  >
+                    <PlaylistCard
+                      playlist={playlist}
+                      pluginName={pluginNameMap[playlist.pluginId]}
+                      compact={!isTablet}
+                      onPress={() => openPlaylist(playlist)}
+                    />
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* 自建歌单区：默认展示前 4 个，超过 4 个可点按弹性收纳页查看全部 */}
+          {grouped.created.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <View style={commonStyles.sectionHeader}>
+                <View style={styles.sectionTitleGroup}>
+                  <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+                    自建歌单
+                  </Text>
+                  <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
+                    按情境整理的个人精选
                   </Text>
                 </View>
-              ) : (
-                <View style={[styles.grid, useGridTwoCol && styles.gridTwoCol]}>
-                  {items.map((playlist) => (
-                    <View
-                      key={`${playlist.pluginId}-${playlist.id}`}
-                      style={useGridTwoCol ? styles.gridItemHalf : styles.gridItemFull}
-                    >
-                      <PlaylistCard
-                        playlist={playlist}
-                        pluginName={pluginNameMap[playlist.pluginId]}
-                        compact={!isTablet}
-                        onPress={() => openPlaylist(playlist)}
-                      />
-                    </View>
-                  ))}
-                </View>
-              )}
+                {grouped.created.length > 4 ? (
+                  <Pressable
+                    onPress={() => openDrawer('created')}
+                    style={styles.expandAllBtn}
+                  >
+                    <Text style={[styles.expandAllText, { color: colors.accent }]}>
+                      查看全部 {grouped.created.length} 个
+                    </Text>
+                    <Ionicons name="chevron-forward" size={14} color={colors.accent} />
+                  </Pressable>
+                ) : (
+                  <Text style={[styles.countText, { color: colors.textMuted }]}>
+                    {grouped.created.length}
+                  </Text>
+                )}
+              </View>
+
+              <View style={[styles.grid, useTwoColumns && styles.gridTwoCol]}>
+                {grouped.created.slice(0, 4).map((playlist) => (
+                  <View
+                    key={`${playlist.pluginId}-${playlist.id}`}
+                    style={useTwoColumns ? styles.gridItemHalf : styles.gridItemFull}
+                  >
+                    <PlaylistCard
+                      playlist={playlist}
+                      pluginName={pluginNameMap[playlist.pluginId]}
+                      compact={!isTablet}
+                      onPress={() => openPlaylist(playlist)}
+                    />
+                  </View>
+                ))}
+              </View>
             </View>
-          );
-        })
+          ) : null}
+
+          {/* 「收藏歌单」无边框直浮收纳夹：零边框零背景零卡片，直接浮于背景上，横屏独占整行 */}
+          <View style={styles.sectionBlock}>
+            <View style={commonStyles.sectionHeader}>
+              <View style={styles.sectionTitleGroup}>
+                <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+                  收藏歌单
+                </Text>
+                <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
+                  来自已登录平台的全部收藏
+                </Text>
+              </View>
+              <Text style={[styles.countText, { color: colors.textMuted }]}>
+                {grouped.collected.length}
+              </Text>
+            </View>
+
+            {(() => {
+              const items = grouped.collected;
+              const previewCovers = items
+                .map((p) => p.coverUrl)
+                .filter(Boolean)
+                .slice(0, 4) as string[];
+              const previewNames = items
+                .slice(0, 4)
+                .map((p) => p.name)
+                .join(' · ');
+
+              return (
+                <Pressable
+                  onPress={() => openDrawer('collected')}
+                  style={({ pressed }) => [
+                    styles.framelessFolderRow,
+                    pressed && { opacity: 0.78, transform: [{ scale: 0.99 }] },
+                  ]}
+                >
+                  <View style={styles.folderMosaic}>
+                    {previewCovers.length > 0 ? (
+                      <View style={styles.mosaicGrid}>
+                        {[0, 1, 2, 3].map((slotIdx) => (
+                          <CoverArtwork
+                            key={slotIdx}
+                            uri={previewCovers[slotIdx] || previewCovers[0]}
+                            size={36}
+                            borderRadius={6}
+                            dark={colors.isDark}
+                          />
+                        ))}
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.folderIconFallback,
+                          { backgroundColor: colors.accentSoft },
+                        ]}
+                      >
+                        <Ionicons name="albums-outline" size={28} color={colors.accent} />
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.folderMeta}>
+                    <View style={styles.folderTitleRow}>
+                      <Text style={[styles.folderTitle, { color: colors.textPrimary }]}>
+                        收藏歌单收纳夹
+                      </Text>
+                      <Text style={[styles.folderCountInline, { color: colors.accent }]}>
+                        {items.length} 个歌单
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.folderPreview, { color: colors.textMuted }]}
+                      numberOfLines={1}
+                    >
+                      {previewNames || '登录 QQ 音乐或网易云音乐后将自动同步收藏歌单'}
+                    </Text>
+                  </View>
+
+                  <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+                </Pressable>
+              );
+            })()}
+          </View>
+        </>
       )}
+
+      {/* 歌单分类收纳页：纯原生驱动弹簧过冲回弹动画 + 虚拟化 FlatList */}
+      <Modal
+        visible={drawerCategory !== null}
+        transparent
+        animationType="none"
+        onRequestClose={() => closeDrawer()}
+      >
+        <Animated.View
+          style={[styles.drawerBackdrop, { opacity: drawerBackdropAnim }]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => closeDrawer()}
+          />
+          <Animated.View
+            style={[
+              styles.drawerSheet,
+              {
+                backgroundColor: colors.modalBg,
+                borderColor: colors.specularEdge,
+                paddingBottom: insets.bottom + theme.spacing.lg,
+                transform: [{ translateY: drawerTranslateY }],
+              },
+            ]}
+          >
+            <View style={styles.drawerHandle} />
+            <View style={styles.drawerHeader}>
+              <View>
+                <Text style={[styles.drawerTitle, { color: colors.textPrimary }]}>
+                  {CATEGORY_SECTIONS.find((s) => s.key === drawerCategory)?.title ?? '歌单收纳'}
+                </Text>
+                <Text style={[styles.drawerSub, { color: colors.textMuted }]}>
+                  共 {drawerCategory ? grouped[drawerCategory].length : 0} 个歌单
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => closeDrawer()}
+                hitSlop={10}
+                style={[styles.drawerCloseBtn, { backgroundColor: colors.surfaceMuted }]}
+              >
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            {drawerCategory && grouped[drawerCategory].length > 0 ? (
+              <FlatList
+                data={grouped[drawerCategory]}
+                keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.drawerListContent}
+                initialNumToRender={10}
+                maxToRenderPerBatch={10}
+                windowSize={7}
+                removeClippedSubviews
+                renderItem={({ item }) => (
+                  <PlaylistCard
+                    playlist={item}
+                    pluginName={pluginNameMap[item.pluginId]}
+                    compact={!isTablet}
+                    onPress={() => {
+                      closeDrawer(() => openPlaylist(item));
+                    }}
+                  />
+                )}
+              />
+            ) : (
+              <View style={styles.emptySectionFlat}>
+                <Text style={[styles.emptySectionText, { color: colors.textMuted }]}>
+                  该收纳夹暂无歌单，登录 QQ 音乐或网易云音乐后将自动同步
+                </Text>
+              </View>
+            )}
+          </Animated.View>
+        </Animated.View>
+      </Modal>
 
       {/* 右上角收纳弹出框 */}
       <Modal
@@ -529,5 +847,140 @@ const styles = StyleSheet.create({
   },
   emptySectionText: {
     ...theme.typography.caption,
+  },
+  framelessFolderRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs,
+  },
+  folderCountInline: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  folderMosaic: {
+    width: 76,
+    height: 76,
+    borderRadius: theme.radius.md,
+    overflow: 'hidden',
+  },
+  mosaicGrid: {
+    width: 76,
+    height: 76,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  folderIconFallback: {
+    width: 76,
+    height: 76,
+    borderRadius: theme.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  folderMeta: {
+    flex: 1,
+    gap: 6,
+  },
+  folderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  folderTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  folderBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: theme.radius.pill,
+  },
+  folderBadgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  folderPreview: {
+    ...theme.typography.caption,
+  },
+  expandAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  expandAllText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  drawerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 8, 14, 0.56)',
+    justifyContent: 'flex-end',
+  },
+  drawerSheet: {
+    maxHeight: '82%',
+    borderTopLeftRadius: theme.radius.xl,
+    borderTopRightRadius: theme.radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: theme.spacing.xl,
+    paddingTop: theme.spacing.sm,
+    gap: theme.spacing.md,
+  },
+  drawerHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(148, 163, 184, 0.36)',
+    alignSelf: 'center',
+    marginBottom: 4,
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  drawerTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  drawerSub: {
+    ...theme.typography.caption,
+    marginTop: 2,
+  },
+  drawerCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerListContent: {
+    gap: theme.spacing.xs,
+    paddingBottom: theme.spacing.lg,
+  },
+  platformSwitcher: {
+    flexDirection: 'row',
+    alignSelf: 'flex-start',
+    alignItems: 'center',
+    padding: 3,
+    borderRadius: theme.radius.pill,
+    marginBottom: 8,
+    gap: 2,
+  },
+  platformTab: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+  },
+  platformTabText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
 });

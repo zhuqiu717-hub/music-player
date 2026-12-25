@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,7 +22,10 @@ import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
+import type { PluginConfigValues } from '@/types/plugin';
+
+const EMPTY_CONFIG: PluginConfigValues = {};
 
 const QUALITY_OPTIONS: Array<{ key: 'standard' | 'high' | 'lossless'; label: string }> = [
   { key: 'standard', label: '标准' },
@@ -30,7 +34,8 @@ const QUALITY_OPTIONS: Array<{ key: 'standard' | 'high' | 'lossless'; label: str
 ];
 
 export default function SettingsScreen() {
-  const { colors } = useAppTheme();
+  const { colors } = useThemeColors();
+  const fontScale = useFontScale();
 
   const plugins = usePluginStore((s) => s.plugins);
   const configs = usePluginStore((s) => s.configs);
@@ -56,14 +61,21 @@ export default function SettingsScreen() {
   const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
 
   const handleUninstall = (pluginId: string, name: string) => {
+    const runUninstall = () => {
+      void uninstallPlugin(pluginId).then(() => fetchPlaylists());
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (window.confirm(`确认卸载「${name}」及其本地配置？`)) {
+        runUninstall();
+      }
+      return;
+    }
     Alert.alert('卸载音源插件', `确认卸载「${name}」及其本地配置？`, [
       { text: '取消', style: 'cancel' },
       {
         text: '卸载',
         style: 'destructive',
-        onPress: () => {
-          void uninstallPlugin(pluginId).then(() => fetchPlaylists());
-        },
+        onPress: runUninstall,
       },
     ]);
   };
@@ -76,10 +88,26 @@ export default function SettingsScreen() {
     >
       <View style={styles.pageHeader}>
         <View>
-          <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
+          <Text
+            style={[
+              styles.pageTitle,
+              {
+                color: colors.textPrimary,
+                fontSize: scaledFont(theme.typography.display.fontSize, fontScale),
+              },
+            ]}
+          >
             插件与设置
           </Text>
-          <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.pageSubtitle,
+              {
+                color: colors.textMuted,
+                fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+              },
+            ]}
+          >
             黑曜棱镜多主题外观、外部音源脚本管理与歌词默认偏好
           </Text>
         </View>
@@ -199,7 +227,7 @@ export default function SettingsScreen() {
               {isExpanded && hasConfig ? (
                 <PluginConfigForm
                   schema={plugin.configSchema}
-                  values={configs[plugin.id] ?? {}}
+                  values={configs[plugin.id] ?? EMPTY_CONFIG}
                   onSave={async (nextValues) => {
                     await updatePluginConfig(plugin.id, nextValues);
                     void fetchPlaylists();

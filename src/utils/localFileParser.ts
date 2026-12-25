@@ -83,7 +83,8 @@ export function parseAudioMetadataFromFilename(filename: string): {
   const stem = stripExtension(filename).trim();
   const withoutTrackNum = stem.replace(/^\d{1,3}[\s._-]+/, '').trim() || stem;
 
-  const sepMatch = withoutTrackNum.match(/^(.+?)\s*[-–—]\s*(.+)$/);
+  // 仅当分隔符两侧存在空白时才拆分歌手与歌名，避免误切 "Anti-Hero.mp3"
+  const sepMatch = withoutTrackNum.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (sepMatch) {
     const artist = sepMatch[1].trim();
     const title = sepMatch[2].trim();
@@ -115,6 +116,22 @@ export function normalizeMatchKey(text: string): string {
  * 自动解码本地 LRC 字节流：优先严格 UTF-8，若为旧版中文 GBK/GB18030 编码自动回退防乱码。
  */
 export function decodeLrcBytes(bytes: Uint8Array): string {
+  // 支持 Windows 记事本常见的 UTF-16 LE / BE BOM
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      try {
+        return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+      } catch {
+        // fallback below
+      }
+    } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      try {
+        return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+      } catch {
+        // fallback below
+      }
+    }
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {

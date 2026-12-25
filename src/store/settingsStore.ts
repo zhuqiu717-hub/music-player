@@ -14,6 +14,19 @@ interface SettingsStoreState extends PersistedSettingsState {
   setPreferredQuality: (quality: 'standard' | 'high' | 'lossless') => Promise<void>;
   setThemePalette: (palette: ThemePaletteId) => Promise<void>;
   setAccentTone: (tone: AccentToneId) => Promise<void>;
+  setCustomAccentHex: (hex: string | undefined) => Promise<void>;
+  setCustomBackgroundUri: (uri: string | undefined) => Promise<void>;
+  setUseAlbumBackground: (enabled: boolean) => Promise<void>;
+  previewBackgroundBlur: (blur: number) => void;
+  setBackgroundBlur: (blur: number) => Promise<void>;
+  previewBackgroundOpacity: (opacity: number) => void;
+  setBackgroundOpacity: (opacity: number) => Promise<void>;
+  setFontScale: (scale: number) => Promise<void>;
+  setCustomTextColor: (hex: string | undefined) => Promise<void>;
+  setAmbientEdgeGlow: (enabled: boolean) => Promise<void>;
+  previewAmbientEdgeIntensity: (intensity: number) => void;
+  setAmbientEdgeIntensity: (intensity: number) => Promise<void>;
+  resetBackgroundToDefault: () => Promise<void>;
 }
 
 function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
@@ -24,59 +37,231 @@ function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
     preferredQuality: state.preferredQuality,
     themePalette: state.themePalette,
     accentTone: state.accentTone,
+    customAccentHex: state.customAccentHex,
+    customBackgroundUri: state.customBackgroundUri,
+    useAlbumBackground: state.useAlbumBackground,
+    backgroundBlur: state.backgroundBlur,
+    backgroundOpacity: state.backgroundOpacity,
+    fontScale: state.fontScale,
+    customTextColor: state.customTextColor,
+    ambientEdgeGlow: state.ambientEdgeGlow,
+    ambientEdgeIntensity: state.ambientEdgeIntensity,
   };
 }
 
-export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
-  showTranslation: true,
-  showRomanization: false,
-  playMode: 'sequence',
-  preferredQuality: 'high',
-  themePalette: 'obsidian',
-  accentTone: 'default',
-  hydrated: false,
+let settingsHydratePromise: Promise<void> | null = null;
+let settingsPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let settingsWriteChain: Promise<void> = Promise.resolve();
 
-  hydrate: async () => {
-    if (get().hydrated) return;
-    const saved = await appStorage.loadSettings();
-    set({ ...saved, hydrated: true });
-  },
+function enqueueSettingsPersist(snapshot: PersistedSettingsState): Promise<void> {
+  settingsWriteChain = settingsWriteChain
+    .then(() => appStorage.saveSettings(snapshot))
+    .catch(() => {
+      // ignore
+    });
+  return settingsWriteChain;
+}
 
-  setShowTranslation: async (value) => {
-    set({ showTranslation: value });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
+function clampBlur(blur: number): number {
+  return Math.max(0, Math.min(36, Math.round(blur)));
+}
 
-  setShowRomanization: async (value) => {
-    set({ showRomanization: value });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
+function clampOpacity(opacity: number): number {
+  return Math.max(0.1, Math.min(1, Math.round(opacity * 100) / 100));
+}
 
-  toggleTranslation: async () => {
-    await get().setShowTranslation(!get().showTranslation);
-  },
+function clampIntensity(intensity: number): number {
+  return Math.max(0.1, Math.min(1, Math.round(intensity * 100) / 100));
+}
 
-  toggleRomanization: async () => {
-    await get().setShowRomanization(!get().showRomanization);
-  },
+export const useSettingsStore = create<SettingsStoreState>((set, get) => {
+  const flushSave = (): Promise<void> => {
+    if (settingsPersistTimer) {
+      clearTimeout(settingsPersistTimer);
+      settingsPersistTimer = null;
+    }
+    return enqueueSettingsPersist(pickPersisted(get()));
+  };
 
-  setPlayMode: async (playMode) => {
-    set({ playMode });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
+  const scheduleSave = (): void => {
+    if (settingsPersistTimer) {
+      clearTimeout(settingsPersistTimer);
+    }
+    settingsPersistTimer = setTimeout(() => {
+      settingsPersistTimer = null;
+      void enqueueSettingsPersist(pickPersisted(get()));
+    }, 260);
+  };
 
-  setPreferredQuality: async (preferredQuality) => {
-    set({ preferredQuality });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
+  return {
+    showTranslation: true,
+    showRomanization: false,
+    playMode: 'sequence',
+    preferredQuality: 'high',
+    themePalette: 'obsidian',
+    accentTone: 'default',
+    customAccentHex: undefined,
+    customBackgroundUri: undefined,
+    useAlbumBackground: false,
+    backgroundBlur: 8,
+    backgroundOpacity: 0.78,
+    fontScale: 1,
+    customTextColor: undefined,
+    ambientEdgeGlow: true,
+    ambientEdgeIntensity: 0.65,
+    hydrated: false,
 
-  setThemePalette: async (themePalette) => {
-    set({ themePalette });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
+    hydrate: async () => {
+      if (get().hydrated) return;
+      if (settingsHydratePromise) return settingsHydratePromise;
+      settingsHydratePromise = (async () => {
+        const saved = await appStorage.loadSettings();
+        set({ ...saved, hydrated: true });
+      })().finally(() => {
+        settingsHydratePromise = null;
+      });
+      return settingsHydratePromise;
+    },
 
-  setAccentTone: async (accentTone) => {
-    set({ accentTone });
-    await appStorage.saveSettings(pickPersisted(get()));
-  },
-}));
+    setShowTranslation: async (value) => {
+      if (get().showTranslation === value) return;
+      set({ showTranslation: value });
+      await flushSave();
+    },
+
+    setShowRomanization: async (value) => {
+      if (get().showRomanization === value) return;
+      set({ showRomanization: value });
+      await flushSave();
+    },
+
+    toggleTranslation: async () => {
+      await get().setShowTranslation(!get().showTranslation);
+    },
+
+    toggleRomanization: async () => {
+      await get().setShowRomanization(!get().showRomanization);
+    },
+
+    setPlayMode: async (playMode) => {
+      if (get().playMode === playMode) return;
+      set({ playMode });
+      await flushSave();
+    },
+
+    setPreferredQuality: async (preferredQuality) => {
+      if (get().preferredQuality === preferredQuality) return;
+      set({ preferredQuality });
+      await flushSave();
+    },
+
+    setThemePalette: async (themePalette) => {
+      if (get().themePalette === themePalette) return;
+      set({ themePalette });
+      await flushSave();
+    },
+
+    setAccentTone: async (accentTone) => {
+      if (get().accentTone === accentTone && get().customAccentHex === undefined) return;
+      set({ accentTone, customAccentHex: undefined });
+      await flushSave();
+    },
+
+    setCustomAccentHex: async (customAccentHex) => {
+      if (get().customAccentHex === customAccentHex) return;
+      set({ customAccentHex });
+      await flushSave();
+    },
+
+    setCustomBackgroundUri: async (customBackgroundUri) => {
+      const nextUseAlbum = customBackgroundUri ? false : get().useAlbumBackground;
+      if (
+        get().customBackgroundUri === customBackgroundUri &&
+        get().useAlbumBackground === nextUseAlbum
+      ) {
+        return;
+      }
+      set({
+        customBackgroundUri,
+        useAlbumBackground: nextUseAlbum,
+      });
+      await flushSave();
+    },
+
+    setUseAlbumBackground: async (useAlbumBackground) => {
+      if (get().useAlbumBackground === useAlbumBackground) return;
+      set({ useAlbumBackground });
+      await flushSave();
+    },
+
+    resetBackgroundToDefault: async () => {
+      if (!get().customBackgroundUri && !get().useAlbumBackground) return;
+      set({ customBackgroundUri: undefined, useAlbumBackground: false });
+      await flushSave();
+    },
+
+    previewBackgroundBlur: (blur) => {
+      const clamped = clampBlur(blur);
+      if (get().backgroundBlur === clamped) return;
+      set({ backgroundBlur: clamped });
+      scheduleSave();
+    },
+
+    setBackgroundBlur: async (blur) => {
+      const clamped = clampBlur(blur);
+      if (get().backgroundBlur !== clamped) {
+        set({ backgroundBlur: clamped });
+      }
+      await flushSave();
+    },
+
+    previewBackgroundOpacity: (opacity) => {
+      const clamped = clampOpacity(opacity);
+      if (get().backgroundOpacity === clamped) return;
+      set({ backgroundOpacity: clamped });
+      scheduleSave();
+    },
+
+    setBackgroundOpacity: async (opacity) => {
+      const clamped = clampOpacity(opacity);
+      if (get().backgroundOpacity !== clamped) {
+        set({ backgroundOpacity: clamped });
+      }
+      await flushSave();
+    },
+
+    setFontScale: async (scale) => {
+      const clamped = Math.max(0.85, Math.min(1.25, Math.round(scale * 100) / 100));
+      if (get().fontScale === clamped) return;
+      set({ fontScale: clamped });
+      await flushSave();
+    },
+
+    setCustomTextColor: async (customTextColor) => {
+      if (get().customTextColor === customTextColor) return;
+      set({ customTextColor });
+      await flushSave();
+    },
+
+    setAmbientEdgeGlow: async (ambientEdgeGlow) => {
+      if (get().ambientEdgeGlow === ambientEdgeGlow) return;
+      set({ ambientEdgeGlow });
+      await flushSave();
+    },
+
+    previewAmbientEdgeIntensity: (intensity) => {
+      const clamped = clampIntensity(intensity);
+      if (get().ambientEdgeIntensity === clamped) return;
+      set({ ambientEdgeIntensity: clamped });
+      scheduleSave();
+    },
+
+    setAmbientEdgeIntensity: async (intensity) => {
+      const clamped = clampIntensity(intensity);
+      if (get().ambientEdgeIntensity !== clamped) {
+        set({ ambientEdgeIntensity: clamped });
+      }
+      await flushSave();
+    },
+  };
+});

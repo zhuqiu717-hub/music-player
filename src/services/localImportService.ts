@@ -1,6 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { Platform } from 'react-native';
 import { parseLyricData } from '@/core/lyricEngine';
+import { trackPrefetchCache } from '@/core/prefetchCache';
 import { useLibraryStore } from '@/store/libraryStore';
 import {
   LOCAL_PLAYLIST_ID,
@@ -66,12 +67,20 @@ function pickWebFiles(accept: string, multiple: boolean): Promise<PickedFileItem
         return;
       }
       resolve(
-        files.map((file) => ({
-          name: file.name,
-          uri: URL.createObjectURL(file),
-          mimeType: file.type || undefined,
-          readBytes: async () => new Uint8Array(await file.arrayBuffer()),
-        }))
+        files.map((file) => {
+          const isLyric = /\.(lrc|txt)$/i.test(file.name);
+          return {
+            name: file.name,
+            // .lrc 文本不需要创建 blob URL，避免内存泄漏
+            uri: isLyric ? '' : URL.createObjectURL(file),
+            mimeType: file.type || undefined,
+            readBytes: async () => {
+              // 读取 MP3 ID3v2 标签仅需前 2MB，防止批量导入大文件 OOM
+              const slice = isLyric ? file : file.slice(0, 2 * 1024 * 1024);
+              return new Uint8Array(await slice.arrayBuffer());
+            },
+          };
+        })
       );
     };
 
@@ -218,71 +227,84 @@ export async function pickAndImportLocalFiles(): Promise<LocalImportSummary> {
 
   const store = useLocalLibraryStore.getState();
 
-  const preparedAudioInputs = await Promise.all(
-    audioFiles.map(async (file) => {
-      const meta = parseAudioMetadataFromFilename(file.name);
-      let matchedLyric =
-        batchLyricsByKey.get(meta.baseKey) ?? batchLyricsByKey.get(meta.titleKey);
-      let matchedCover =
-        batchCoverByKey.get(meta.baseKey) ?? batchCoverByKey.get(meta.titleKey);
-      let embeddedTitle: string | undefined;
-      let embeddedArtist: string | undefined;
-      let embeddedAlbum: string | undefined;
+  const preparedAudioInputs: Array<{
+    filename: string;
+    mediaUri: string;
+    title?: string;
+    artist?: string;
+    album?: string;
+    coverUri?: string;
+    lyric?: LyricData;
+  }> = [];
 
-      if (file.readBytes && /\.mp3$/i.test(file.name)) {
-        try {
-          const bytes = await file.readBytes();
-          const embedded = extractEmbeddedAudioMetadata(bytes);
-          embeddedTitle = embedded.title;
-          embeddedArtist = embedded.artist;
-          embeddedAlbum = embedded.album;
-          if (!matchedCover && embedded.coverDataUri) {
-            matchedCover = embedded.coverDataUri;
-            matchedCoverCount += 1;
-          }
-          if (!matchedLyric && embedded.lyric) {
-            matchedLyric = { original: embedded.lyric };
-            matchedLyricCount += 1;
-          }
-        } catch {
-          // 忽略内嵌标签读取异常，回退文件名解析
+  // 串行/限流读取内嵌 MP3 标签，避免一次性并发加载几十个大文件导致平板 OOM
+  for (const file of audioFiles) {
+    const meta = parseAudioMetadataFromFilename(file.name);
+    let matchedLyric: LyricData | undefined;
+    const byBase = batchLyricsByKey.get(meta.baseKey);
+    const byTitle = batchLyricsByKey.get(meta.titleKey);
+    if (byBase || byTitle) {
+      matchedLyric = { ...(byTitle ?? {}), ...(byBase ?? {}) };
+    }
+    let matchedCover =
+      batchCoverByKey.get(meta.baseKey) ?? batchCoverByKey.get(meta.titleKey);
+    let embeddedTitle: string | undefined;
+    let embeddedArtist: string | undefined;
+    let embeddedAlbum: string | undefined;
+
+    if (file.readBytes && /\.mp3$/i.test(file.name)) {
+      try {
+        const bytes = await file.readBytes();
+        const embedded = extractEmbeddedAudioMetadata(bytes);
+        embeddedTitle = embedded.title;
+        embeddedArtist = embedded.artist;
+        embeddedAlbum = embedded.album;
+        if (!matchedCover && embedded.coverDataUri) {
+          matchedCover = embedded.coverDataUri;
+          matchedCoverCount += 1;
         }
+        if (!matchedLyric && embedded.lyric) {
+          matchedLyric = { original: embedded.lyric };
+          matchedLyricCount += 1;
+        }
+      } catch {
+        // 忽略内嵌标签读取异常，回退文件名解析
       }
+    }
 
-      return {
-        filename: file.name,
-        mediaUri: file.uri,
-        title: embeddedTitle,
-        artist: embeddedArtist,
-        album: embeddedAlbum,
-        coverUri: matchedCover,
-        lyric: matchedLyric,
-      };
-    })
-  );
+    preparedAudioInputs.push({
+      filename: file.name,
+      mediaUri: file.uri,
+      title: embeddedTitle,
+      artist: embeddedArtist,
+      album: embeddedAlbum,
+      coverUri: matchedCover,
+      lyric: matchedLyric,
+    });
+  }
 
   const addedAudioCount = await store.upsertTracks(preparedAudioInputs);
 
-  // 未在本批次找到音频的歌词与封面，尝试补配到已有本地曲库
-  for (const lrc of remainingLyrics) {
-    const attached = await useLocalLibraryStore
+  // 批量补配剩余歌词与封面，并失效旧歌词缓存确保重播立即可见
+  if (remainingLyrics.length > 0) {
+    const attachedKeys = await useLocalLibraryStore
       .getState()
-      .attachLyricByKey(lrc.baseKey, lrc.role, lrc.text);
-    if (attached) matchedLyricCount += 1;
+      .attachLyricsBatch(remainingLyrics);
+    matchedLyricCount += attachedKeys.length;
+    attachedKeys.forEach((track) => trackPrefetchCache.invalidateLyric(track));
   }
 
-  for (const img of remainingCovers) {
-    const attached = await useLocalLibraryStore
+  if (remainingCovers.length > 0) {
+    matchedCoverCount += await useLocalLibraryStore
       .getState()
-      .attachCoverByKey(img.baseKey, img.uri);
-    if (attached) matchedCoverCount += 1;
+      .attachCoversBatch(remainingCovers);
   }
 
   await syncLocalLibraryViews();
 
   return {
     cancelled: false,
-    addedAudioCount: addedAudioCount || audioFiles.length,
+    addedAudioCount,
     matchedLyricCount,
     matchedCoverCount,
     skippedCount,
@@ -315,15 +337,24 @@ export async function pickLyricForLocalTrack(
   await useLocalLibraryStore.getState().attachLyricToTrack(trackId, role, text);
   await syncLocalLibraryViews();
 
-  // 若正在播放该曲目，立即热更新当前播放页歌词
+  // 失效旧缓存（避免之前无歌词时被缓存成空/纯音乐）
+  const updated = useLocalLibraryStore
+    .getState()
+    .entries.find((e) => e.item.id === trackId);
+  if (updated) {
+    trackPrefetchCache.invalidateLyric(updated.item);
+  }
+
+  // 若正在播放该本地曲目，立即热更新当前播放页歌词
   const player = usePlayerStore.getState();
-  if (player.currentTrack?.id === trackId) {
-    const updated = useLocalLibraryStore
-      .getState()
-      .entries.find((e) => e.item.id === trackId);
-    if (updated?.lyric) {
-      usePlayerStore.setState({ parsedLyric: parseLyricData(updated.lyric) });
-    }
+  if (
+    player.currentTrack?.pluginId === LOCAL_PLUGIN_ID &&
+    player.currentTrack?.id === trackId &&
+    updated?.lyric
+  ) {
+    const parsed = parseLyricData(updated.lyric);
+    trackPrefetchCache.setCachedLyric(updated.item, updated.lyric, parsed);
+    usePlayerStore.setState({ parsedLyric: parsed });
   }
 
   const roleLabel =

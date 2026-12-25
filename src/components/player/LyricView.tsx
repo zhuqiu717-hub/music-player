@@ -18,14 +18,18 @@ import {
   findActiveLyricIndex,
   resolveLyricDisplayState,
 } from '@/core/lyricEngine';
+import { useIsAppActive } from '@/hooks/useIsAppActive';
+import { usePlayerStore } from '@/store/playerStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
+import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { LyricLine, LyricWordToken, ParsedLyric } from '@/types/lyric';
 import { formatTimeMs } from '@/utils/time';
 
 interface LyricViewProps {
   parsedLyric: ParsedLyric;
-  positionMs: number;
+  /** 可选受控播放进度；省略时自动通过 store subscribe 零重绘驱动 */
+  positionMs?: number;
   isPlaying?: boolean;
   accentColor?: string;
   loading?: boolean;
@@ -38,16 +42,19 @@ interface LyricViewProps {
 }
 
 interface AnimatedLyricLineProps {
+  index: number;
   line: LyricLine;
   isCurrent: boolean;
   isCrosshairTarget: boolean;
-  distance: number;
-  positionMs: number;
+  clampedDistance: number;
+  fontScale: number;
+  userOffsetMs: number;
+  isPlaying: boolean;
   compact: boolean;
   renderTranslation: boolean;
   renderRomanization: boolean;
-  onLayoutRect: (y: number, height: number) => void;
-  onPress: () => void;
+  onLayoutRect: (index: number, y: number, height: number) => void;
+  onPress: (timeMs: number) => void;
 }
 
 function getTargetOpacity(
@@ -63,22 +70,38 @@ function getTargetOpacity(
 }
 
 /**
- * 仅当 LRC 包含真实逐字时间戳（<mm:ss.xx>）时才逐词高亮；
- * 普通逐行 LRC 绝不做伪线性匀速扫字，避免与真实歌声脱节且大幅减轻移动端渲染开销。
+ * 仅在当前激活且包含真实逐字时间戳（<mm:ss.xx> / YRC）的那 1 行内独立轮询，
+ * 其余 79+ 行歌词完全不随 60ms 进度刷新重渲染！
  */
-function RealWordTimedText({
+function WordTimedActiveLine({
   words,
-  positionMs,
   style,
+  isPlaying,
+  userOffsetMs,
 }: {
   words: LyricWordToken[];
-  positionMs: number;
   style: TextStyle;
+  isPlaying: boolean;
+  userOffsetMs: number;
 }) {
+  const isAppActive = useIsAppActive();
+  const [wordPosMs, setWordPosMs] = useState(() => usePlayerStore.getState().positionMs);
+
+  useEffect(() => {
+    const sync = () => {
+      const raw = usePlayerStore.getState().positionMs;
+      setWordPosMs(Math.max(0, raw + (raw > 0 ? 160 : 0) + userOffsetMs));
+    };
+    sync();
+    if (!isPlaying || !isAppActive) return;
+    const timer = setInterval(sync, 60);
+    return () => clearInterval(timer);
+  }, [isPlaying, isAppActive, userOffsetMs]);
+
   return (
     <Text style={style}>
       {words.map((token, idx) => {
-        const lit = positionMs >= token.startMs;
+        const lit = wordPosMs >= token.startMs;
         return (
           <Text
             key={idx}
@@ -96,15 +119,18 @@ function RealWordTimedText({
 
 /**
  * 单行弹性缓冲歌词：
- * 严格按真实音频时间戳切换高亮行，用 500ms 非线性缩放 + 明度过渡消除生硬跳变，
- * 零高频 60fps React 重绘，保证安卓平板真机丝滑不卡顿。
+ * 严格按真实音频时间戳切换高亮行，稳定回调 + 外部传入 fontScale + clampedDistance，
+ * 确保 80+ 行歌词在播放中仅当前行与相邻行发生动画，零无效重绘。
  */
 const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
+  index,
   line,
   isCurrent,
   isCrosshairTarget,
-  distance,
-  positionMs,
+  clampedDistance,
+  fontScale,
+  userOffsetMs,
+  isPlaying,
   compact,
   renderTranslation,
   renderRomanization,
@@ -114,40 +140,41 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
   const emphasized = isCurrent || isCrosshairTarget;
   const focusAnim = useRef(new Animated.Value(emphasized ? 1 : 0)).current;
   const opacityAnim = useRef(
-    new Animated.Value(getTargetOpacity(isCurrent, isCrosshairTarget, distance))
+    new Animated.Value(getTargetOpacity(isCurrent, isCrosshairTarget, clampedDistance))
   ).current;
 
   useEffect(() => {
-    const targetOpacity = getTargetOpacity(isCurrent, isCrosshairTarget, distance);
+    const targetOpacity = getTargetOpacity(isCurrent, isCrosshairTarget, clampedDistance);
     focusAnim.stopAnimation();
     opacityAnim.stopAnimation();
+
+    // 上一句退场更快（120ms 干脆收回），当前句入场利落（180ms），彻底告别拖尾感
+    const duration = emphasized ? 180 : 120;
 
     Animated.parallel([
       Animated.timing(focusAnim, {
         toValue: emphasized ? 1 : 0,
-        ...originMotion.lyricBufferTiming,
+        duration,
+        easing: originMotion.lyricBufferTiming.easing,
+        useNativeDriver: true,
       }),
       Animated.timing(opacityAnim, {
         toValue: targetOpacity,
-        ...originMotion.lyricBufferTiming,
+        duration,
+        easing: originMotion.lyricBufferTiming.easing,
+        useNativeDriver: true,
       }),
     ]).start();
-  }, [isCurrent, isCrosshairTarget, emphasized, distance, focusAnim, opacityAnim]);
+  }, [isCurrent, isCrosshairTarget, emphasized, clampedDistance, focusAnim, opacityAnim]);
 
-  const scale = focusAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.92, 1],
-  });
-
-  const translateY = focusAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [6, 0],
-  });
-
-  const translateX = focusAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 4],
-  });
+  const animTransforms = useMemo(
+    () => ({
+      scale: focusAnim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }),
+      translateY: focusAnim.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }),
+      translateX: focusAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }),
+    }),
+    [focusAnim]
+  );
 
   const webDepthStyle = (
     Platform.OS === 'web'
@@ -155,7 +182,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
           transformOrigin: 'left center',
           filter: emphasized
             ? 'blur(0px)'
-            : distance === 1
+            : clampedDistance === 1
               ? 'blur(1.0px)'
               : 'blur(2.0px)',
           transition: 'filter 480ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -163,15 +190,29 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
       : undefined
   ) as ViewStyle | undefined;
 
-  const baseTextStyle = compact ? styles.originalCompact : styles.originalText;
+  const baseTextStyle: TextStyle = useMemo(
+    () =>
+      compact
+        ? {
+            ...styles.originalCompact,
+            fontSize: scaledFont(23, fontScale),
+            lineHeight: scaledFont(33, fontScale),
+          }
+        : {
+            ...styles.originalText,
+            fontSize: scaledFont(32, fontScale),
+            lineHeight: scaledFont(42, fontScale),
+          },
+    [compact, fontScale]
+  );
   const hasGenuineWordTimings = Boolean(line.words && line.words.length > 0);
 
   return (
     <Pressable
       onLayout={(e) =>
-        onLayoutRect(e.nativeEvent.layout.y, e.nativeEvent.layout.height)
+        onLayoutRect(index, e.nativeEvent.layout.y, e.nativeEvent.layout.height)
       }
-      onPress={onPress}
+      onPress={() => onPress(line.timeMs)}
       style={({ pressed }) => [styles.linePress, pressed && { opacity: 0.9 }]}
     >
       <Animated.View
@@ -179,7 +220,11 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
           styles.lineItem,
           {
             opacity: opacityAnim,
-            transform: [{ translateY }, { translateX }, { scale }],
+            transform: [
+              { translateY: animTransforms.translateY },
+              { translateX: animTransforms.translateX },
+              { scale: animTransforms.scale },
+            ],
           },
           webDepthStyle,
         ]}
@@ -188,6 +233,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
           <Text
             style={[
               styles.romanizationText,
+              { fontSize: scaledFont(13, fontScale) },
               emphasized && styles.romanizationTextActive,
             ]}
           >
@@ -196,10 +242,11 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
         ) : null}
 
         {isCurrent && hasGenuineWordTimings ? (
-          <RealWordTimedText
+          <WordTimedActiveLine
             words={line.words!}
-            positionMs={positionMs}
             style={baseTextStyle}
+            isPlaying={isPlaying}
+            userOffsetMs={userOffsetMs}
           />
         ) : (
           <Text style={baseTextStyle}>{line.text}</Text>
@@ -209,6 +256,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
           <Text
             style={[
               compact ? styles.translationCompact : styles.translationText,
+              { fontSize: scaledFont(compact ? 14 : 16, fontScale) },
               emphasized && styles.translationTextActive,
             ]}
           >
@@ -226,9 +274,10 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
  * - 安卓/iOS 端使用原生 UI 线程平滑滚屏（0 JS 线程卡顿）；Web 端使用 680ms 四次缓出缓冲滚屏
  * - 手动滑动歌词时出现居中时间准星线 + 一键起播按钮
  */
-export function LyricView({
+export const LyricView = React.memo(function LyricView({
   parsedLyric,
-  positionMs,
+  positionMs: propPositionMs,
+  isPlaying = false,
   accentColor = '#FFFFFF',
   loading = false,
   compact = false,
@@ -238,22 +287,90 @@ export function LyricView({
   onToggleRomanization,
   onSeekTo,
 }: LyricViewProps) {
+  const isAppActive = useIsAppActive();
+  const fontScale = useFontScale();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const lineRectsRef = useRef<Record<number, { y: number; height: number }>>({});
   const currentScrollYRef = useRef(0);
   const scrollRafIdRef = useRef<number | null>(null);
+  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProgrammaticScrollRef = useRef(false);
+  // 仅在用户手指真正拖动歌词时才允许触发校准线，彻底杜绝自动滚动误触发
+  const isUserDraggingRef = useRef(false);
+  const dragClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const browseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didInitialScrollRef = useRef(false);
+
+  // 官方客户端同款「播放锚点 + 60ms 本地时钟」：通过 store subscribe 零重绘更新，仅 activeIndex 变化时才 setState
+  const initialPos = propPositionMs ?? usePlayerStore.getState().positionMs;
+  const anchorRef = useRef<{ posMs: number; wallMs: number }>({
+    posMs: initialPos,
+    wallMs: Date.now(),
+  });
+  const [userOffsetMs, setUserOffsetMs] = useState(0);
+  const userOffsetRef = useRef(0);
+  userOffsetRef.current = userOffsetMs;
+
+  const linesRef = useRef(parsedLyric.lines);
+  linesRef.current = parsedLyric.lines;
+
+  const computeEffectivePos = useCallback((rawPos: number, elapsedMs: number) => {
+    const base = rawPos + elapsedMs;
+    const lead = base > 0 ? 160 : 0;
+    return Math.max(0, base + lead + userOffsetRef.current);
+  }, []);
+
+  const [activeIndex, setActiveIndex] = useState(() =>
+    findActiveLyricIndex(parsedLyric.lines, computeEffectivePos(initialPos, 0))
+  );
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+
+  const syncAnchor = useCallback(
+    (posMs: number) => {
+      anchorRef.current = { posMs, wallMs: Date.now() };
+      const effective = computeEffectivePos(posMs, 0);
+      const nextIdx = findActiveLyricIndex(linesRef.current, effective);
+      if (nextIdx !== activeIndexRef.current) {
+        activeIndexRef.current = nextIdx;
+        setActiveIndex(nextIdx);
+      }
+    },
+    [computeEffectivePos]
+  );
+
+  useEffect(() => {
+    if (propPositionMs !== undefined) {
+      syncAnchor(propPositionMs);
+      return;
+    }
+    syncAnchor(usePlayerStore.getState().positionMs);
+    return usePlayerStore.subscribe((state, prev) => {
+      if (state.positionMs !== prev.positionMs) {
+        syncAnchor(state.positionMs);
+      }
+    });
+  }, [propPositionMs, parsedLyric.lines, userOffsetMs, syncAnchor]);
+
+  useEffect(() => {
+    if (!isPlaying || !isAppActive) return;
+    const timer = setInterval(() => {
+      const { posMs, wallMs } = anchorRef.current;
+      const elapsed = Math.max(0, Math.min(800, Date.now() - wallMs));
+      const effective = computeEffectivePos(posMs, elapsed);
+      const nextIdx = findActiveLyricIndex(linesRef.current, effective);
+      if (nextIdx !== activeIndexRef.current) {
+        activeIndexRef.current = nextIdx;
+        setActiveIndex(nextIdx);
+      }
+    }, 60);
+    return () => clearInterval(timer);
+  }, [isPlaying, isAppActive, computeEffectivePos]);
 
   const [viewportHeight, setViewportHeight] = useState(0);
   const [browsingIndex, setBrowsingIndex] = useState<number | null>(null);
   const crosshairOpacity = useRef(new Animated.Value(0)).current;
   const deckEntrance = useRef(new Animated.Value(1)).current;
-
-  const activeIndex = useMemo(
-    () => findActiveLyricIndex(parsedLyric.lines, positionMs),
-    [parsedLyric.lines, positionMs]
-  );
 
   // 未到第一句歌词时，若开场有前奏则先让第一句柔缓待命而不提前抢跑
   const focusIndex = activeIndex >= 0 ? activeIndex : -1;
@@ -271,6 +388,10 @@ export function LyricView({
     if (scrollRafIdRef.current !== null) {
       cancelAnimationFrame(scrollRafIdRef.current);
       scrollRafIdRef.current = null;
+    }
+    if (programmaticScrollTimerRef.current !== null) {
+      clearTimeout(programmaticScrollTimerRef.current);
+      programmaticScrollTimerRef.current = null;
     }
     isProgrammaticScrollRef.current = false;
   }, []);
@@ -291,7 +412,7 @@ export function LyricView({
     });
   }, [crosshairOpacity]);
 
-  const crosshairAnchorRatio = 0.34;
+  const crosshairAnchorRatio = 0.28;
 
   const findLineClosestToCrosshair = useCallback(
     (scrollY: number): number | null => {
@@ -347,9 +468,10 @@ export function LyricView({
       if (Platform.OS !== 'web') {
         isProgrammaticScrollRef.current = true;
         scrollRef.current?.scrollTo({ y: clampedTarget, animated: true });
-        setTimeout(() => {
+        programmaticScrollTimerRef.current = setTimeout(() => {
+          programmaticScrollTimerRef.current = null;
           isProgrammaticScrollRef.current = false;
-        }, 420);
+        }, 240);
         return;
       }
 
@@ -374,7 +496,8 @@ export function LyricView({
           scrollRafIdRef.current = requestAnimationFrame(step);
         } else {
           scrollRafIdRef.current = null;
-          setTimeout(() => {
+          programmaticScrollTimerRef.current = setTimeout(() => {
+            programmaticScrollTimerRef.current = null;
             isProgrammaticScrollRef.current = false;
           }, 80);
         }
@@ -389,6 +512,7 @@ export function LyricView({
     return () => {
       cancelSmoothScroll();
       if (browseTimeoutRef.current) clearTimeout(browseTimeoutRef.current);
+      if (dragClearTimerRef.current) clearTimeout(dragClearTimerRef.current);
     };
   }, [cancelSmoothScroll]);
 
@@ -399,8 +523,10 @@ export function LyricView({
       browseTimeoutRef.current = null;
     }
     setBrowsingIndex(null);
+    setUserOffsetMs(0);
     crosshairOpacity.setValue(0);
     lineRectsRef.current = {};
+    didInitialScrollRef.current = false;
     currentScrollYRef.current = 0;
     scrollRef.current?.scrollTo({ y: 0, animated: false });
 
@@ -426,6 +552,7 @@ export function LyricView({
       0,
       rect.y + rect.height / 2 - viewportHeight * crosshairAnchorRatio
     );
+    didInitialScrollRef.current = true;
     smoothScrollTo(targetY);
   }, [
     activeIndex,
@@ -436,13 +563,51 @@ export function LyricView({
     smoothScrollTo,
   ]);
 
+  const handleLineLayoutRect = useCallback(
+    (index: number, y: number, height: number) => {
+      lineRectsRef.current[index] = { y, height };
+      // 歌曲播放中途打开播放页时，等当前激活行完成首次测量立刻无闪烁对齐到位
+      if (
+        !didInitialScrollRef.current &&
+        index === activeIndexRef.current &&
+        viewportHeight > 0 &&
+        browsingIndex === null
+      ) {
+        didInitialScrollRef.current = true;
+        const targetY = Math.max(
+          0,
+          y + height / 2 - viewportHeight * crosshairAnchorRatio
+        );
+        currentScrollYRef.current = targetY;
+        scrollRef.current?.scrollTo({ y: targetY, animated: false });
+      }
+    },
+    [viewportHeight, browsingIndex]
+  );
+
+  const handleLinePress = useCallback(
+    (timeMs: number) => {
+      hideCrosshair();
+      onSeekTo(timeMs);
+    },
+    [hideCrosshair, onSeekTo]
+  );
+
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
     const prevY = currentScrollYRef.current;
     currentScrollYRef.current = y;
 
-    if (!isProgrammaticScrollRef.current && Math.abs(y - prevY) > 1.5) {
+    if (
+      isUserDraggingRef.current &&
+      !isProgrammaticScrollRef.current &&
+      Math.abs(y - prevY) > 1.5
+    ) {
       triggerManualBrowse(y);
+      if (dragClearTimerRef.current) clearTimeout(dragClearTimerRef.current);
+      dragClearTimerRef.current = setTimeout(() => {
+        isUserDraggingRef.current = false;
+      }, 650);
     }
   };
 
@@ -495,14 +660,24 @@ export function LyricView({
           },
         ]}
         onScrollBeginDrag={() => {
+          isUserDraggingRef.current = true;
           cancelSmoothScroll();
           triggerManualBrowse(currentScrollYRef.current);
+        }}
+        onScrollEndDrag={(e) => {
+          const vy = Math.abs(e.nativeEvent.velocity?.y ?? 0);
+          if (vy < 0.05) {
+            isUserDraggingRef.current = false;
+          }
+        }}
+        onMomentumScrollEnd={() => {
+          isUserDraggingRef.current = false;
         }}
       >
         {parsedLyric.lines.map((line, index) => {
           const isCurrent = focusIndex >= 0 && index === focusIndex;
           const isCrosshairTarget = browsingIndex === index;
-          const distance = Math.abs(index - referenceIndex);
+          const clampedDistance = Math.min(3, Math.abs(index - referenceIndex));
 
           if (line.isInterlude) {
             return (
@@ -510,10 +685,11 @@ export function LyricView({
                 key={`${line.timeMs}-${index}`}
                 style={styles.interludeRow}
                 onLayout={(e) => {
-                  lineRectsRef.current[index] = {
-                    y: e.nativeEvent.layout.y,
-                    height: e.nativeEvent.layout.height,
-                  };
+                  handleLineLayoutRect(
+                    index,
+                    e.nativeEvent.layout.y,
+                    e.nativeEvent.layout.height
+                  );
                 }}
               >
                 <Text
@@ -531,21 +707,19 @@ export function LyricView({
           return (
             <AnimatedLyricLine
               key={`${line.timeMs}-${index}`}
+              index={index}
               line={line}
               isCurrent={isCurrent}
               isCrosshairTarget={isCrosshairTarget}
-              distance={distance}
-              positionMs={isCurrent && line.words ? positionMs : 0}
+              clampedDistance={clampedDistance}
+              fontScale={fontScale}
+              userOffsetMs={userOffsetMs}
+              isPlaying={isPlaying}
               compact={compact}
               renderTranslation={displayState.renderTranslation}
               renderRomanization={displayState.renderRomanization}
-              onLayoutRect={(y, height) => {
-                lineRectsRef.current[index] = { y, height };
-              }}
-              onPress={() => {
-                hideCrosshair();
-                onSeekTo(line.timeMs);
-              }}
+              onLayoutRect={handleLineLayoutRect}
+              onPress={handleLinePress}
             />
           );
         })}
@@ -580,56 +754,80 @@ export function LyricView({
         </Animated.View>
       ) : null}
 
-      {displayState.canToggleTranslation || displayState.canToggleRomanization ? (
-        <View style={styles.toggleBar}>
-          {displayState.canToggleRomanization ? (
-            <Pressable
-              style={[
-                styles.toggleChip,
-                showRomanization && styles.toggleChipActive,
-              ]}
-              onPress={onToggleRomanization}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: showRomanization }}
-              accessibilityLabel="切换罗马音显示"
-            >
-              <Text
-                style={[
-                  styles.toggleChipText,
-                  showRomanization && styles.toggleChipTextActive,
-                ]}
-              >
-                音
-              </Text>
-            </Pressable>
-          ) : null}
+      <View style={styles.toggleBar}>
+        <Pressable
+          style={styles.toggleChip}
+          onPress={() => setUserOffsetMs((v) => v - 200)}
+          accessibilityLabel="歌词延后 0.2 秒"
+        >
+          <Text style={styles.toggleChipText}>-0.2s</Text>
+        </Pressable>
+        {userOffsetMs !== 0 ? (
+          <Pressable
+            style={[styles.toggleChip, styles.toggleChipActive]}
+            onPress={() => setUserOffsetMs(0)}
+            accessibilityLabel="重置歌词时间偏移"
+          >
+            <Text style={[styles.toggleChipText, styles.toggleChipTextActive]}>
+              {userOffsetMs > 0 ? `+${(userOffsetMs / 1000).toFixed(1)}s` : `${(userOffsetMs / 1000).toFixed(1)}s`}
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          style={styles.toggleChip}
+          onPress={() => setUserOffsetMs((v) => v + 200)}
+          accessibilityLabel="歌词提前 0.2 秒"
+        >
+          <Text style={styles.toggleChipText}>+0.2s</Text>
+        </Pressable>
 
-          {displayState.canToggleTranslation ? (
-            <Pressable
+        {displayState.canToggleRomanization ? (
+          <Pressable
+            style={[
+              styles.toggleChip,
+              showRomanization && styles.toggleChipActive,
+            ]}
+            onPress={onToggleRomanization}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: showRomanization }}
+            accessibilityLabel="切换罗马音显示"
+          >
+            <Text
               style={[
-                styles.toggleChip,
-                showTranslation && styles.toggleChipActive,
+                styles.toggleChipText,
+                showRomanization && styles.toggleChipTextActive,
               ]}
-              onPress={onToggleTranslation}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: showTranslation }}
-              accessibilityLabel="切换中文翻译显示"
             >
-              <Text
-                style={[
-                  styles.toggleChipText,
-                  showTranslation && styles.toggleChipTextActive,
-                ]}
-              >
-                译
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
+              音
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {displayState.canToggleTranslation ? (
+          <Pressable
+            style={[
+              styles.toggleChip,
+              showTranslation && styles.toggleChipActive,
+            ]}
+            onPress={onToggleTranslation}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: showTranslation }}
+            accessibilityLabel="切换中文翻译显示"
+          >
+            <Text
+              style={[
+                styles.toggleChipText,
+                showTranslation && styles.toggleChipTextActive,
+              ]}
+            >
+              译
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -657,16 +855,17 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   originalText: {
-    fontSize: 30,
-    lineHeight: 40,
-    fontWeight: '700',
-    letterSpacing: -0.4,
+    fontSize: 32,
+    lineHeight: 42,
+    fontWeight: '800',
+    letterSpacing: -0.6,
     color: '#FFFFFF',
   },
   originalCompact: {
-    fontSize: 22,
-    lineHeight: 32,
-    fontWeight: '700',
+    fontSize: 23,
+    lineHeight: 33,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     color: '#FFFFFF',
   },
   translationText: {
@@ -746,20 +945,22 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   toggleChip: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    minWidth: 38,
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   toggleChipActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
   },
   toggleChipText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '700',
-    color: 'rgba(255, 255, 255, 0.72)',
+    color: 'rgba(255, 255, 255, 0.80)',
+    fontVariant: ['tabular-nums'],
   },
   toggleChipTextActive: {
     color: '#0E1724',

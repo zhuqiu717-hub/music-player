@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   FlatList,
   Modal,
@@ -8,19 +8,79 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayerStore } from '@/store/playerStore';
 import { theme } from '@/theme/tokens';
+import { scaledFont, useFontScale } from '@/theme/useAppTheme';
+import type { MusicItem } from '@/types/plugin';
 
 interface QueueModalProps {
   visible: boolean;
   onClose: () => void;
 }
 
-export function QueueModal({ visible, onClose }: QueueModalProps) {
+export const QueueModal = React.memo(function QueueModal({
+  visible,
+  onClose,
+}: QueueModalProps) {
+  const insets = useSafeAreaInsets();
+  const fontScale = useFontScale();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const playQueue = usePlayerStore((s) => s.playQueue);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: MusicItem; index: number }) => {
+      const active = index === currentIndex;
+      return (
+        <Pressable
+          style={[styles.row, active && styles.rowActive]}
+          onPress={() => {
+            void playQueue(queue, index);
+            onClose();
+          }}
+        >
+          <View style={styles.rowMeta}>
+            <Text
+              style={[
+                styles.trackTitle,
+                { fontSize: scaledFont(theme.typography.body.fontSize, fontScale) },
+                active && styles.trackTitleActive,
+              ]}
+              numberOfLines={1}
+            >
+              {item.title}
+            </Text>
+            <Text
+              style={[
+                styles.trackArtist,
+                { fontSize: scaledFont(theme.typography.caption.fontSize, fontScale) },
+              ]}
+              numberOfLines={1}
+            >
+              {item.artist}
+            </Text>
+          </View>
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              void removeFromQueue(index);
+            }}
+            hitSlop={8}
+            style={styles.removeBtn}
+          >
+            <Ionicons
+              name="trash-outline"
+              size={18}
+              color={theme.colors.playerTextMuted}
+            />
+          </Pressable>
+        </Pressable>
+      );
+    },
+    [currentIndex, fontScale, onClose, playQueue, queue, removeFromQueue]
+  );
 
   return (
     <Modal
@@ -29,10 +89,23 @@ export function QueueModal({ visible, onClose }: QueueModalProps) {
       animationType="fade"
       onRequestClose={onClose}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[
+          styles.backdrop,
+          { paddingBottom: Math.max(insets.bottom, theme.spacing.xl) },
+        ]}
+        onPress={onClose}
+      >
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
           <View style={styles.header}>
-            <Text style={styles.headerTitle}>当前播放队列 ({queue.length})</Text>
+            <Text
+              style={[
+                styles.headerTitle,
+                { fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale) },
+              ]}
+            >
+              当前播放队列 ({queue.length})
+            </Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Ionicons
                 name="close"
@@ -45,54 +118,19 @@ export function QueueModal({ visible, onClose }: QueueModalProps) {
           <FlatList
             data={queue}
             keyExtractor={(item, index) => `${item.pluginId}-${item.id}-${index}`}
+            initialNumToRender={14}
+            windowSize={5}
             contentContainerStyle={styles.listContent}
             ListEmptyComponent={
               <Text style={styles.emptyText}>播放队列为空</Text>
             }
-            renderItem={({ item, index }) => {
-              const active = index === currentIndex;
-              return (
-                <Pressable
-                  style={[styles.row, active && styles.rowActive]}
-                  onPress={() => {
-                    void playQueue(queue, index);
-                    onClose();
-                  }}
-                >
-                  <View style={styles.rowMeta}>
-                    <Text
-                      style={[styles.trackTitle, active && styles.trackTitleActive]}
-                      numberOfLines={1}
-                    >
-                      {item.title}
-                    </Text>
-                    <Text style={styles.trackArtist} numberOfLines={1}>
-                      {item.artist}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      void removeFromQueue(index);
-                    }}
-                    hitSlop={8}
-                    style={styles.removeBtn}
-                  >
-                    <Ionicons
-                      name="trash-outline"
-                      size={18}
-                      color={theme.colors.playerTextMuted}
-                    />
-                  </Pressable>
-                </Pressable>
-              );
-            }}
+            renderItem={renderItem}
           />
         </Pressable>
       </Pressable>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   backdrop: {
@@ -107,9 +145,9 @@ const styles = StyleSheet.create({
     maxWidth: 520,
     maxHeight: '75%',
     borderRadius: theme.radius.xl,
-    backgroundColor: theme.colors.playerSurface,
-    borderWidth: 1,
-    borderColor: theme.colors.playerBorder,
+    backgroundColor: 'rgba(15, 19, 30, 0.95)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     overflow: 'hidden',
   },
   header: {

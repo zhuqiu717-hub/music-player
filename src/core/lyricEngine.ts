@@ -50,7 +50,8 @@ interface RawTimedLine {
 }
 
 const YRC_LINE_REGEX = /^\[(\d+),\s*(\d+)\](.*)$/;
-const YRC_WORD_REGEX = /\((\d+),\s*(\d+),\s*\d+\)([^(\r\n]*)/g;
+// 允许词内包含普通括号如 (Yeah)，直到下一个 (start,dur,0) 标记或行尾
+const YRC_WORD_REGEX = /\((\d+),\s*(\d+),\s*\d+\)([\s\S]*?)(?=\(\d+,\s*\d+,\s*\d+\)|$)/g;
 
 /**
  * 解析逐字 YRC 歌词格式：
@@ -165,10 +166,10 @@ function parseEnhancedWords(
   const tokens: LyricWordToken[] = [];
   let plain = '';
 
-  // 若第一个标签之前有前置文字，以行起点作为其开始时间
+  // 若第一个标签之前有非空前置文字，以行起点作为其开始时间（避免纯空格 token 破坏索引对齐）
   if (matches[0].index > 0) {
     const prefix = rawContent.slice(0, matches[0].index);
-    if (prefix) {
+    if (prefix.trim().length > 0) {
       plain += prefix;
       tokens.push({
         startMs: lineStartMs,
@@ -281,6 +282,8 @@ export function parseLrcTrack(lrc?: string): RawTimedLine[] {
         deduped[deduped.length - 1] = entry;
       } else if (!prev.isInterlude && !entry.isInterlude && prev.text !== entry.text) {
         prev.text = `${prev.text} ${entry.text}`;
+        // 合并文本后清除旧逐字时间戳，防止词组与合并后文本错位
+        prev.words = undefined;
       }
       continue;
     }
@@ -311,8 +314,9 @@ function alignSecondaryTrack(
   const used = new Set<number>();
   let matchedAny = false;
   const adaptive = Boolean(options?.adaptiveTolerance);
+  let candCursor = 0;
 
-  // Pass 1：时间轴对齐
+  // Pass 1：单调双指针时间轴对齐（O(N+M)，自适应窗口上限 0.49 倍行距防止误抢邻行）
   for (let idx = 0; idx < mainLines.length; idx += 1) {
     const line = mainLines[idx];
     if (line.isInterlude || !line.text) continue;
@@ -322,65 +326,97 @@ function alignSecondaryTrack(
       const prevLine = mainLines[idx - 1];
       const nextLine = mainLines[idx + 1];
       const prevHalf = prevLine
-        ? Math.max(250, (line.timeMs - prevLine.timeMs) * 0.52)
+        ? Math.max(250, (line.timeMs - prevLine.timeMs) * 0.49)
         : 1650;
       const nextHalf = nextLine
-        ? Math.max(250, (nextLine.timeMs - line.timeMs) * 0.52)
+        ? Math.max(250, (nextLine.timeMs - line.timeMs) * 0.49)
         : 1650;
       effectiveTol = Math.min(1650, Math.max(toleranceMs, Math.min(prevHalf, nextHalf)));
+    }
+
+    while (candCursor < candidates.length && candidates[candCursor].timeMs < line.timeMs - effectiveTol) {
+      candCursor += 1;
     }
 
     let bestIndex = -1;
     let bestDelta = effectiveTol + 1;
 
-    for (let i = 0; i < candidates.length; i += 1) {
+    for (let i = candCursor; i < candidates.length; i += 1) {
       if (used.has(i)) continue;
-      const delta = Math.abs(candidates[i].timeMs - line.timeMs);
+      const diff = candidates[i].timeMs - line.timeMs;
+      if (diff > effectiveTol) break;
+      const delta = Math.abs(diff);
       if (delta <= effectiveTol && delta < bestDelta) {
         bestDelta = delta;
         bestIndex = i;
       }
-      if (candidates[i].timeMs - line.timeMs > effectiveTol) {
-        break;
-      }
     }
 
-    if (bestIndex !== -1 && candidates[bestIndex].text !== '//') {
+    if (bestIndex !== -1) {
       used.add(bestIndex);
-      line[field] = candidates[bestIndex].text;
-      matchedAny = true;
+      if (candidates[bestIndex].text !== '//') {
+        line[field] = candidates[bestIndex].text;
+        matchedAny = true;
+      }
     }
   }
 
-  // Pass 2：YRC 与传统 LRC 存在时间漂移时，通过参考 LRC 文本归一化桥接补齐缺失行
+  // Pass 2：YRC 与传统 LRC 存在时间漂移时，用归一化文本 Map 桥接（O(N+M)）
   const refLrc = options?.referenceLrcRaw?.filter((r) => !r.isInterlude && r.text.length > 0);
   if (refLrc && refLrc.length > 0) {
-    let refCursor = 0;
+    const refIndexMap = new Map<string, number[]>();
+    for (let j = 0; j < refLrc.length; j += 1) {
+      const norm = normalizeLyricMatchText(refLrc[j].text);
+      if (!norm) continue;
+      const list = refIndexMap.get(norm);
+      if (list) list.push(j);
+      else refIndexMap.set(norm, [j]);
+    }
+
     for (const line of mainLines) {
       if (line.isInterlude || !line.text || line[field]) continue;
       const targetNorm = normalizeLyricMatchText(line.text);
       if (!targetNorm) continue;
+      const matches = refIndexMap.get(targetNorm);
+      if (!matches) continue;
 
-      for (let j = Math.max(0, refCursor - 2); j < refLrc.length; j += 1) {
-        if (Math.abs(refLrc[j].timeMs - line.timeMs) > 8000) continue;
-        if (normalizeLyricMatchText(refLrc[j].text) === targetNorm) {
-          refCursor = j + 1;
-          let bestIdx = -1;
-          let bestDiff = 650;
-          for (let k = 0; k < candidates.length; k += 1) {
-            if (used.has(k)) continue;
-            const diff = Math.abs(candidates[k].timeMs - refLrc[j].timeMs);
-            if (diff <= bestDiff) {
-              bestDiff = diff;
-              bestIdx = k;
-            }
-          }
-          if (bestIdx !== -1 && candidates[bestIdx].text !== '//') {
-            used.add(bestIdx);
-            line[field] = candidates[bestIdx].text;
-            matchedAny = true;
-          }
-          break;
+      let matchedRef: RawTimedLine | null = null;
+      let minRefDiff = 8001;
+      for (const j of matches) {
+        const diff = Math.abs(refLrc[j].timeMs - line.timeMs);
+        if (diff <= 8000 && diff < minRefDiff) {
+          minRefDiff = diff;
+          matchedRef = refLrc[j];
+        }
+      }
+      if (!matchedRef) continue;
+
+      // 在 candidates 上二分定位起始扫描点
+      let lo = 0;
+      let hi = candidates.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (candidates[mid].timeMs < matchedRef.timeMs - 650) lo = mid + 1;
+        else hi = mid;
+      }
+
+      let bestIdx = -1;
+      let bestDiff = 651;
+      for (let k = lo; k < candidates.length; k += 1) {
+        const diff = candidates[k].timeMs - matchedRef.timeMs;
+        if (diff > 650) break;
+        if (used.has(k)) continue;
+        const absDiff = Math.abs(diff);
+        if (absDiff < bestDiff) {
+          bestDiff = absDiff;
+          bestIdx = k;
+        }
+      }
+      if (bestIdx !== -1) {
+        used.add(bestIdx);
+        if (candidates[bestIdx].text !== '//') {
+          line[field] = candidates[bestIdx].text;
+          matchedAny = true;
         }
       }
     }
@@ -525,7 +561,7 @@ export function parseLyricData(
  * 二分查找当前播放进度对应的歌词行索引；尚未到达第一句返回 -1。
  */
 export function findActiveLyricIndex(lines: LyricLine[], positionMs: number): number {
-  if (lines.length === 0 || positionMs < lines[0].timeMs) {
+  if (lines.length === 0 || !Number.isFinite(positionMs) || positionMs < lines[0].timeMs) {
     return -1;
   }
 

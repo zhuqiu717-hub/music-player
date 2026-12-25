@@ -1,0 +1,383 @@
+import { PluginManager } from '../PluginManager';
+import type { MinimalWebSocket, WebSocketFactory } from '../qqMqttQrClient';
+import {
+  createQQMusicDirectPlugin,
+  QQ_DIRECT_PLUGIN_ID,
+} from '../qqMusicDirectPlugin';
+
+function createMockFetchResponse(payload: unknown, status = 200): Response {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers,
+    text: async () => (typeof payload === 'string' ? payload : JSON.stringify(payload)),
+    json: async () => payload,
+  } as Response;
+}
+
+function encodeUtf8(str: string): Uint8Array {
+  return new TextEncoder().encode(str);
+}
+
+function encodeUtf8Field(str: string): Uint8Array {
+  const raw = encodeUtf8(str);
+  const out = new Uint8Array(2 + raw.length);
+  out[0] = (raw.length >> 8) & 0xff;
+  out[1] = raw.length & 0xff;
+  out.set(raw, 2);
+  return out;
+}
+
+function encodeVarInt(value: number): Uint8Array {
+  const bytes: number[] = [];
+  let x = value;
+  do {
+    let b = x % 128;
+    x = Math.floor(x / 128);
+    if (x > 0) b |= 0x80;
+    bytes.push(b);
+  } while (x > 0);
+  return new Uint8Array(bytes);
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, p) => sum + p.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.length;
+  }
+  return out;
+}
+
+function buildConnackPacket(reasonCode: number, serverReference?: string): Uint8Array {
+  const propsBody = serverReference
+    ? concat(new Uint8Array([0x1c]), encodeUtf8Field(serverReference))
+    : new Uint8Array(0);
+  const body = concat(
+    new Uint8Array([0x00, reasonCode]),
+    encodeVarInt(propsBody.length),
+    propsBody
+  );
+  return concat(new Uint8Array([0x20]), encodeVarInt(body.length), body);
+}
+
+function buildSubackPacket(packetId = 1, reasonCode = 0): Uint8Array {
+  const body = new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff, 0x00, reasonCode]);
+  return concat(new Uint8Array([0x90]), encodeVarInt(body.length), body);
+}
+
+function buildPublishPacket(topic: string, msgType: string, payloadJson: string): Uint8Array {
+  const propsBody = concat(
+    new Uint8Array([0x26]),
+    encodeUtf8Field('type'),
+    encodeUtf8Field(msgType)
+  );
+  const body = concat(
+    encodeUtf8Field(topic),
+    encodeVarInt(propsBody.length),
+    propsBody,
+    encodeUtf8(payloadJson)
+  );
+  return concat(new Uint8Array([0x30]), encodeVarInt(body.length), body);
+}
+
+describe('QQ Music Direct Plugin', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('完整走通 MQTT v5 扫码登录（含 156 重定向重试）、scanned 与 cookies 换取凭据', async () => {
+    const wsUrls: string[] = [];
+    let activeSocket: MinimalWebSocket | null = null;
+    let attempt = 0;
+
+    const mockWsFactory: WebSocketFactory = (url) => {
+      wsUrls.push(url);
+      const currentAttempt = attempt++;
+      const sock: MinimalWebSocket = {
+        binaryType: 'arraybuffer',
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send: (data) => {
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          const packetType = (bytes[0] >> 4) & 0x0f;
+          if (packetType === 1) {
+            // CONNECT: 第 1 次返回 156 重定向，第 2 次返回成功
+            if (currentAttempt === 0) {
+              sock.onmessage?.({
+                data: buildConnackPacket(156, 'node-2.qq.com:443'),
+              });
+            } else {
+              sock.onmessage?.({ data: buildConnackPacket(0) });
+            }
+          } else if (packetType === 8) {
+            // SUBSCRIBE -> SUBACK
+            sock.onmessage?.({ data: buildSubackPacket(1, 0) });
+          }
+        },
+        close: () => {},
+      };
+      activeSocket = sock;
+      queueMicrotask(() => sock.onopen?.());
+      return sock;
+    };
+
+    globalThis.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const method = body?.req?.method;
+
+      if (method === 'CreateQRCode') {
+        return createMockFetchResponse({
+          code: 0,
+          req: {
+            code: 0,
+            data: {
+              qrcodeID: 'qr_test_123',
+              qrcode: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+            },
+          },
+        });
+      }
+
+      if (method === 'Login') {
+        return createMockFetchResponse({
+          code: 0,
+          req: {
+            code: 0,
+            data: {
+              str_musicid: '12345678',
+              musickey: 'Q_H_L_token_xyz',
+              loginType: 6,
+            },
+          },
+        });
+      }
+
+      if (method === 'GetLoginUserInfo') {
+        return createMockFetchResponse({
+          code: 0,
+          req: {
+            code: 0,
+            data: {
+              info: { nick: '测试乐迷' },
+            },
+          },
+        });
+      }
+
+      return createMockFetchResponse({ code: 0, req: { code: 0, data: {} } });
+    }) as typeof fetch;
+
+    const manager = new PluginManager();
+    const record = manager.registerBuiltin((ctx) =>
+      createQQMusicDirectPlugin(ctx, { wsFactory: mockWsFactory })
+    );
+    expect(record.id).toBe(QQ_DIRECT_PLUGIN_ID);
+    expect(record.supportsQrLogin).toBe(true);
+
+    const startRes = await manager.safeStartQrLogin(QQ_DIRECT_PLUGIN_ID);
+    expect(startRes.ok).toBe(true);
+    expect(startRes.data?.qrKey).toBe('qr_test_123');
+    expect(startRes.data?.qrImageBase64).toContain('data:image/png;base64,');
+    expect(startRes.data?.qrUrl).toContain('qqmusic://qq.com/ui/openUrl');
+    expect(wsUrls).toEqual([
+      'wss://mu.y.qq.com/ws/handshake',
+      'wss://mu.y.qq.com/ws/handshake/node-2.qq.com:443',
+    ]);
+
+    // 1. 初始等待
+    const p1 = await manager.safePollQrLogin(QQ_DIRECT_PLUGIN_ID, 'qr_test_123');
+    expect(p1.data?.status).toBe('waiting');
+
+    // 2. 收到已扫码消息
+    activeSocket!.onmessage?.({
+      data: buildPublishPacket('management.qrcode_login/qr_test_123', 'scanned', '{}'),
+    });
+    const p2 = await manager.safePollQrLogin(QQ_DIRECT_PLUGIN_ID, 'qr_test_123');
+    expect(p2.data?.status).toBe('scanned');
+
+    // 3. 收到 cookies 推送 -> 换取正式凭据与昵称
+    activeSocket!.onmessage?.({
+      data: buildPublishPacket(
+        'management.qrcode_login/qr_test_123',
+        'cookies',
+        JSON.stringify({
+          cookies: {
+            qqmusic_uin: { value: '12345678' },
+            qqmusic_key: { value: 'temp_qr_token' },
+          },
+        })
+      ),
+    });
+    const p3 = await manager.safePollQrLogin(QQ_DIRECT_PLUGIN_ID, 'qr_test_123');
+    expect(p3.ok).toBe(true);
+    expect(p3.data?.status).toBe('confirmed');
+    expect(p3.data?.profile?.nickname).toBe('测试乐迷');
+    expect(p3.data?.credential?.musicid).toBe('12345678');
+    expect(p3.data?.credential?.musickey).toBe('Q_H_L_token_xyz');
+  });
+
+  it('未登录时安全返回空歌单；登录后支持歌单同步、搜歌、播放直链与歌词', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin((ctx) => createQQMusicDirectPlugin(ctx));
+
+    // 未登录不报错
+    const emptyPl = await manager.safeGetUserPlaylists(QQ_DIRECT_PLUGIN_ID);
+    expect(emptyPl.ok).toBe(true);
+    expect(emptyPl.data).toEqual([]);
+
+    // 写入登录凭据
+    manager.setConfig(QQ_DIRECT_PLUGIN_ID, {
+      uin: '888888',
+      musicid: '888888',
+      musickey: 'key_abc',
+      loginType: '6',
+    });
+
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+
+      if (url.includes('fcg_user_created_diss')) {
+        return createMockFetchResponse({
+          code: 0,
+          data: {
+            total: 1,
+            disslist: [{ tid: '2001', dirid: 5, diss_name: '深夜写代码', song_cnt: 12 }],
+          },
+        });
+      }
+
+      if (url.includes('fcg_get_profile_homepage.fcg')) {
+        return createMockFetchResponse({
+          code: 0,
+          data: {
+            mymusic: [{ id: '1001', num0: 99 }],
+          },
+        });
+      }
+
+      if (url.includes('fcg_get_profile_order_asset.fcg')) {
+        return createMockFetchResponse({
+          code: 0,
+          data: {
+            totaldiss: 1,
+            cdlist: [{ dissid: '3001', dissname: '华语精选', songnum: 30 }],
+          },
+        });
+      }
+
+      if (url.includes('fcg_query_lyric_new.fcg')) {
+        return createMockFetchResponse({
+          code: 0,
+          lyric: '[00:01.00]I&apos;m alive',
+          trans: '[00:01.00]我还活着',
+        });
+      }
+
+      if (url.includes('musicu.fcg')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const method = body?.req?.method;
+
+        if (method === 'DoSearchForQQMusicDesktop') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                body: {
+                  song: {
+                    list: [
+                      {
+                        mid: '001midA',
+                        name: '七里香',
+                        singer: [{ name: '周杰伦' }],
+                        album: { mid: '002albA', name: '七里香' },
+                        interval: 299,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          });
+        }
+
+        if (method === 'UrlGetVkey') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                sip: ['https://dl.stream.qqmusic.qq.com/'],
+                midurlinfo: [{ purl: 'C400001midA.m4a?vkey=valid123' }],
+              },
+            },
+          });
+        }
+
+        if (method === 'CgiGetDiss') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                cdlist: [
+                  {
+                    total_song_num: 1,
+                    songlist: [
+                      {
+                        mid: '001midA',
+                        name: '七里香',
+                        singer: [{ name: '周杰伦' }],
+                        album: { mid: '002albA', name: '七里香' },
+                        interval: 299,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+      }
+
+      return createMockFetchResponse({}, 404);
+    }) as typeof fetch;
+
+    const playlistsRes = await manager.safeGetUserPlaylists(QQ_DIRECT_PLUGIN_ID);
+    expect(playlistsRes.ok).toBe(true);
+    expect(playlistsRes.data?.map((p) => [p.id, p.category])).toEqual([
+      ['2001', 'created'],
+      ['1001', 'favorite'],
+      ['3001', 'collected'],
+    ]);
+
+    const tracksRes = await manager.safeGetPlaylistTracks(QQ_DIRECT_PLUGIN_ID, '1001');
+    expect(tracksRes.ok).toBe(true);
+    expect(tracksRes.data?.[0].title).toBe('七里香');
+
+    const searchRes = await manager.safeSearch(QQ_DIRECT_PLUGIN_ID, '七里香');
+    expect(searchRes.ok).toBe(true);
+    const track = searchRes.data![0];
+    expect(track.artist).toBe('周杰伦');
+
+    const mediaRes = await manager.safeGetMediaSource(track);
+    expect(mediaRes.ok).toBe(true);
+    expect(mediaRes.data?.url).toBe(
+      'https://dl.stream.qqmusic.qq.com/C400001midA.m4a?vkey=valid123'
+    );
+    expect(mediaRes.data?.headers?.Referer).toBe('https://y.qq.com/');
+
+    const lyricRes = await manager.safeGetLyric(track);
+    expect(lyricRes.ok).toBe(true);
+    expect(lyricRes.data?.original).toBe("[00:01.00]I'm alive");
+    expect(lyricRes.data?.translation).toBe('[00:01.00]我还活着');
+  });
+});
