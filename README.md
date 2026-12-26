@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.1-blue)
+![Version](https://img.shields.io/badge/version-1.2.11-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.1` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.1/TabletMusicPlayer-v1.2.1.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1)
-- **历史版本**：[Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.11` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.11.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.11/TabletMusicPlayer-v1.2.11.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11)
+- **历史版本**：[Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -137,6 +137,13 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.2.11` (2026-12-26)
+- **Android 原生媒体通知栏与冷启动防白屏 Config Plugin**
+  - 新增 Expo Config Plugin `plugins/withAndroidNativeEnhancements.js` 并在 `app.json` 注册，可在每次 `expo prebuild --clean` 时自动注入完整原生代码与资源
+  - 自动生成 `MediaNotificationService.kt`、`MediaNotificationActionReceiver.kt`、`MediaNotificationModule.kt`、`MediaNotificationPackage.kt` 与通知栏矢量图标，实现一播放立刻弹出媒体卡片，支持状态栏/锁屏直接暂停、播放、上一首/下一首切歌（基于 `BroadcastReceiver` 规避 Android 12+ 后台限制）
+  - 注入纯黑 `AppTheme` / `Theme.App.SplashScreen`（含 Android 12+ `values-v31` 启动图资源），彻底消除冷启动白屏闪烁
+  - GitHub Actions 工作流 `.github/workflows/build-android-apk.yml` 补充 `plugins/**` 触发路径
 
 ### `v1.2.1` (2026-12-26)
 - **Android 媒体通知栏桥接与启动体验优化**
