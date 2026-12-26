@@ -8,6 +8,7 @@ import {
   type AudioStatus,
 } from 'expo-audio';
 import { PermissionsAndroid, Platform } from 'react-native';
+import { hasNativeAndroidMediaNotification } from '@/services/audio/androidMediaNotification';
 import type {
   AudioErrorListener,
   AudioLoadInput,
@@ -123,7 +124,7 @@ export class ExpoAudioService implements IAudioService {
       } catch {
         // ignore
       }
-      if (!isRunningInExpoGoClient()) {
+      if (!isRunningInExpoGoClient() && !hasNativeAndroidMediaNotification()) {
         try {
           toRelease.clearLockScreenControls();
         } catch {
@@ -266,7 +267,9 @@ export class ExpoAudioService implements IAudioService {
 
     const isExpoGo = isRunningInExpoGoClient();
 
-    if (!isExpoGo) {
+    // Android 独立包使用原生 MediaNotificationService（支持一播放立刻弹出 + 暂停/上下切歌/锁屏）；
+    // 仅在 iOS 或无自研通知模块时使用 expo-audio 内置锁屏控制，避免出现双通知栏卡片。
+    if (!isExpoGo && !hasNativeAndroidMediaNotification()) {
       void ensureAndroidMediaNotificationPermission();
       try {
         player.setActiveForLockScreen(

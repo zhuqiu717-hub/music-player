@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { requestAndroidNotificationPermission } from '@/services/audio/androidMediaNotification';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { useAlbumWallStore } from '@/store/albumWallStore';
 import { useCustomHeroStore } from '@/store/customHeroStore';
@@ -34,6 +35,7 @@ export function useAppBootstrap(): { ready: boolean } {
         await runStep(() => usePluginStore.getState().hydrate());
         await runStep(() => useAccountVaultStore.getState().hydrate());
         await runStep(() => usePlayerStore.getState().hydrate());
+        void runStep(() => requestAndroidNotificationPermission());
         void runStep(() => useLibraryStore.getState().fetchPlaylists());
       } finally {
         if (active) {

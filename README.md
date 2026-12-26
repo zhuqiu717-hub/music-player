@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.0-blue)
+![Version](https://img.shields.io/badge/version-1.2.1-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.0` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.0.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.0/TabletMusicPlayer-v1.2.0.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0)
-- **历史版本**：[Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.1` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.1/TabletMusicPlayer-v1.2.1.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1)
+- **历史版本**：[Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -137,6 +137,15 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.2.1` (2026-12-26)
+- **Android 媒体通知栏桥接与启动体验优化**
+  - 新增 `androidMediaNotification` 桥接模块，支持状态同步节流（稳态 2.5s / 跳变即时同步）与通知栏播放、暂停、上下切歌、拖拽进度事件订阅
+  - `playerStore.previous(forcePrevious)` 支持通知栏 / 蓝牙触发上一首时直接切曲，而播放页内播放超 5 秒优先回到曲目开头
+  - 启动引导阶段（`useAppBootstrap`）主动触发 Android 13+ 通知权限申请；`ExpoAudioService` 与原生通知模块互斥防双通知栏卡片，并在无自研原生模块时自动回退至 `expo-audio` 锁屏控制
+- **深色主题底色与转场防闪白优化**
+  - `app.json` 默认 `userInterfaceStyle` 调整为 `dark`
+  - 根布局 `Stack` 及 `(main)` 页面显式设置 `contentStyle: { backgroundColor: '#000000' }`，消除页面切换过程中的短暂亮色底闪现
 
 ### `v1.2.0` (2026-12-26)
 - **后台播放与媒体通知修复**

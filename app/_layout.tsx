@@ -58,8 +58,16 @@ export default function RootLayout() {
             curtainMounted && { transform: [{ scale: contentScale }] },
           ]}
         >
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="(main)" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: '#000000' },
+            }}
+          >
+            <Stack.Screen
+              name="(main)"
+              options={{ contentStyle: { backgroundColor: '#000000' } }}
+            />
             <Stack.Screen
               name="player"
               options={{
