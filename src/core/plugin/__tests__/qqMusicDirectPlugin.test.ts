@@ -380,4 +380,45 @@ describe('QQ Music Direct Plugin', () => {
     expect(lyricRes.data?.original).toBe("[00:01.00]I'm alive");
     expect(lyricRes.data?.translation).toBe('[00:01.00]我还活着');
   });
+
+  it('应优先通过 musicu GetPlayLyricInfo 获取并解码外语歌 Base64 翻译与罗马音', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin((ctx) => createQQMusicDirectPlugin(ctx));
+
+    const b64 = (s: string) =>
+      btoa(Array.from(encodeUtf8(s), (b) => String.fromCharCode(b)).join(''));
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('musicu.fcg')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (body?.req?.method === 'GetPlayLyricInfo') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                lyric: b64('[00:33.58]Look at the stars'),
+                trans: b64('[00:33.58]仰望天上的星星'),
+                roma: b64('[00:33.58]Look at the stars'),
+              },
+            },
+          });
+        }
+      }
+      return createMockFetchResponse({}, 404);
+    }) as typeof fetch;
+
+    const res = await manager.safeGetLyric({
+      id: '000Z74wD1h9F10',
+      pluginId: QQ_DIRECT_PLUGIN_ID,
+      title: 'Yellow',
+      artist: 'Coldplay',
+      extra: { songmid: '000Z74wD1h9F10', songid: 2156514 },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.data?.original).toBe('[00:33.58]Look at the stars');
+    expect(res.data?.translation).toBe('[00:33.58]仰望天上的星星');
+    expect(res.data?.romanization).toBe('[00:33.58]Look at the stars');
+  });
 });

@@ -394,6 +394,21 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     router.replace(href);
   };
 
+  const floatingNavBg = colors.isDark
+    ? 'rgba(18, 22, 34, 0.72)'
+    : 'rgba(255, 255, 255, 0.76)';
+  const floatingNavEdgeColors: [string, string, string] = colors.isDark
+    ? [
+        'rgba(255, 255, 255, 0.14)',
+        'rgba(255, 255, 255, 0.02)',
+        'rgba(255, 255, 255, 0.08)',
+      ]
+    : [
+        'rgba(255, 255, 255, 0.75)',
+        'rgba(255, 255, 255, 0.10)',
+        'rgba(180, 192, 214, 0.24)',
+      ];
+
   if (isTablet) {
     return (
       <LinearGradient
@@ -407,103 +422,116 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
         <View
           style={[
-            styles.sidebar,
+            styles.sidebarOuter,
             {
-              backgroundColor: hasAnyBackdrop
-                ? colors.isDark
-                  ? 'rgba(9, 10, 15, 0.52)'
-                  : 'rgba(255, 255, 255, 0.42)'
-                : colors.isDark
-                  ? colors.sidebarBg
-                  : 'transparent',
-              paddingTop: insets.top + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.xl),
-              paddingBottom: insets.bottom + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.lg),
-              paddingLeft: insets.left,
+              paddingTop:
+                insets.top + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.lg),
+              paddingBottom:
+                insets.bottom + (isShortLandscapeSidebar ? theme.spacing.sm : theme.spacing.md),
+              paddingLeft: Math.max(insets.left, 0) + 10,
             },
           ]}
         >
-          {/* 纯图标居中导轨：无顶部图标、无文字标签，单一液态圆顺滑流动 */}
+          {/* 平板左侧悬浮半透明玻璃圆角卡片导轨（与底部播放条同款质感） */}
           <View
             style={[
-              styles.railNavList,
-              isShortLandscapeSidebar && styles.railNavListCompact,
+              styles.sidebarCard,
+              {
+                backgroundColor: floatingNavBg,
+                paddingVertical: isShortLandscapeSidebar ? 12 : 18,
+              },
             ]}
           >
-            {slotYs[activeNavIndex] !== undefined ? (
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.dropletMain,
-                  {
-                    backgroundColor: colors.sidebarActiveBg,
-                    transform: [
-                      { translateY: mainY },
-                      { scaleX: mainScaleX },
-                      { scaleY: mainScaleY },
-                    ],
-                  },
-                ]}
-              />
-            ) : null}
-
-            {NAV_ITEMS.map((item, idx) => {
-              const active = activeKey === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  onLayout={(e) => {
-                    const y = e.nativeEvent.layout.y;
-                    setSlotYs((prev) =>
-                      prev[idx] === y ? prev : { ...prev, [idx]: y }
-                    );
-                  }}
-                  style={({ pressed }) => [
-                    styles.railItem,
-                    pressed && !active && { backgroundColor: colors.surfaceSubtle },
-                  ]}
-                  onPress={() => navigate(item.href)}
-                  accessibilityLabel={item.label}
-                >
-                  <Ionicons
-                    name={active ? item.activeIcon : item.icon}
-                    size={28}
-                    color={active ? colors.sidebarActiveText : colors.textSecondary}
-                  />
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* 底部 2x2 黑曜棱镜快捷色点 */}
-          <View style={styles.quickPaletteGrid}>
-            {THEME_PALETTES.map((p) => {
-              const selected = p.id === paletteId;
-              return (
-                <Pressable
-                  key={p.id}
-                  onPress={() => void setThemePalette(p.id)}
-                  accessibilityLabel={`切换主题：${p.name}`}
+            <LinearGradient
+              pointerEvents="none"
+              colors={floatingNavEdgeColors}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+            {/* 纯图标居中导轨：无顶部图标、无文字标签，单一液态圆顺滑流动 */}
+            <View
+              style={[
+                styles.railNavList,
+                isShortLandscapeSidebar && styles.railNavListCompact,
+              ]}
+            >
+              {slotYs[activeNavIndex] !== undefined ? (
+                <Animated.View
+                  pointerEvents="none"
                   style={[
-                    styles.quickDotOuter,
-                    selected && { backgroundColor: colors.accentSoft },
+                    styles.dropletMain,
+                    {
+                      backgroundColor: colors.sidebarActiveBg,
+                      transform: [
+                        { translateY: mainY },
+                        { scaleX: mainScaleX },
+                        { scaleY: mainScaleY },
+                      ],
+                    },
                   ]}
-                >
-                  <View
+                />
+              ) : null}
+
+              {NAV_ITEMS.map((item, idx) => {
+                const active = activeKey === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onLayout={(e) => {
+                      const y = e.nativeEvent.layout.y;
+                      setSlotYs((prev) =>
+                        prev[idx] === y ? prev : { ...prev, [idx]: y }
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.railItem,
+                      pressed && !active && { backgroundColor: colors.surfaceSubtle },
+                    ]}
+                    onPress={() => navigate(item.href)}
+                    accessibilityLabel={item.label}
+                  >
+                    <Ionicons
+                      name={active ? item.activeIcon : item.icon}
+                      size={26}
+                      color={active ? colors.sidebarActiveText : colors.textSecondary}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* 底部 2x2 黑曜棱镜快捷色点 */}
+            <View style={styles.quickPaletteGrid}>
+              {THEME_PALETTES.map((p) => {
+                const selected = p.id === paletteId;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => void setThemePalette(p.id)}
+                    accessibilityLabel={`切换主题：${p.name}`}
                     style={[
-                      styles.quickDotInner,
-                      { backgroundColor: p.previewCanvas },
+                      styles.quickDotOuter,
+                      selected && { backgroundColor: colors.accentSoft },
                     ]}
                   >
                     <View
                       style={[
-                        styles.quickDotAccent,
-                        { backgroundColor: p.previewAccent },
+                        styles.quickDotInner,
+                        { backgroundColor: p.previewCanvas },
                       ]}
-                    />
-                  </View>
-                </Pressable>
-              );
-            })}
+                    >
+                      <View
+                        style={[
+                          styles.quickDotAccent,
+                          { backgroundColor: p.previewAccent },
+                        ]}
+                      />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         </View>
 
@@ -557,93 +585,101 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         <MiniPlayerBar />
       </Animated.View>
 
-      {/* 手机底部极简无文字纯图标导轨：与平板侧边栏同款通透质感 + 单一液态圆水平果冻滑移 */}
+      {/* 手机底部悬浮半透明圆角卡片导轨：与底部播放条同款柔和玻璃质感 + 单一液态圆水平果冻滑移 */}
       <View
+        pointerEvents="box-none"
         style={[
-          styles.bottomRail,
+          styles.bottomRailOuter,
           {
-            backgroundColor: hasAnyBackdrop
-              ? colors.isDark
-                ? 'rgba(9, 10, 15, 0.52)'
-                : 'rgba(255, 255, 255, 0.46)'
-              : colors.isDark
-                ? colors.sidebarBg
-                : 'transparent',
-            paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
+            paddingBottom: Math.max(insets.bottom, 8) + 6,
           },
         ]}
       >
-        <View style={styles.bottomRailSpacer} />
+        <View
+          style={[
+            styles.bottomRailCard,
+            { backgroundColor: floatingNavBg },
+          ]}
+        >
+          <LinearGradient
+            pointerEvents="none"
+            colors={floatingNavEdgeColors}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.bottomRailSpacer} />
 
-        <View style={styles.bottomRailNavList}>
-          {slotXs[activeNavIndex] !== undefined ? (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.bottomDropletMain,
-                {
-                  backgroundColor: colors.sidebarActiveBg,
-                  transform: [
-                    { translateX: bottomMainX },
-                    { scaleX: bottomScaleX },
-                    { scaleY: bottomScaleY },
-                  ],
-                },
-              ]}
-            />
-          ) : null}
-
-          {NAV_ITEMS.map((item, idx) => {
-            const active = activeKey === item.key;
-            return (
-              <Pressable
-                key={item.key}
-                onLayout={(e) => {
-                  const x = e.nativeEvent.layout.x;
-                  setSlotXs((prev) =>
-                    prev[idx] === x ? prev : { ...prev, [idx]: x }
-                  );
-                }}
-                style={({ pressed }) => [
-                  styles.bottomRailItem,
-                  pressed && !active && { backgroundColor: colors.surfaceSubtle },
+          <View style={styles.bottomRailNavList}>
+            {slotXs[activeNavIndex] !== undefined ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.bottomDropletMain,
+                  {
+                    backgroundColor: colors.sidebarActiveBg,
+                    transform: [
+                      { translateX: bottomMainX },
+                      { scaleX: bottomScaleX },
+                      { scaleY: bottomScaleY },
+                    ],
+                  },
                 ]}
-                onPress={() => navigate(item.href)}
-                accessibilityLabel={item.label}
-              >
-                <Ionicons
-                  name={active ? item.activeIcon : item.icon}
-                  size={25}
-                  color={active ? colors.sidebarActiveText : colors.textSecondary}
-                />
-              </Pressable>
-            );
-          })}
-        </View>
+              />
+            ) : null}
 
-        <View style={styles.bottomRailRightSlot}>
-          <Pressable
-            onPress={cyclePalette}
-            accessibilityLabel={`切换主题：当前 ${currentPaletteMeta.name}`}
-            style={({ pressed }) => [
-              styles.bottomPaletteDotBtn,
-              pressed && { backgroundColor: colors.accentSoft },
-            ]}
-          >
-            <View
-              style={[
-                styles.quickDotInner,
-                { backgroundColor: currentPaletteMeta.previewCanvas },
+            {NAV_ITEMS.map((item, idx) => {
+              const active = activeKey === item.key;
+              return (
+                <Pressable
+                  key={item.key}
+                  onLayout={(e) => {
+                    const x = e.nativeEvent.layout.x;
+                    setSlotXs((prev) =>
+                      prev[idx] === x ? prev : { ...prev, [idx]: x }
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.bottomRailItem,
+                    pressed && !active && { backgroundColor: colors.surfaceSubtle },
+                  ]}
+                  onPress={() => navigate(item.href)}
+                  accessibilityLabel={item.label}
+                >
+                  <Ionicons
+                    name={active ? item.activeIcon : item.icon}
+                    size={24}
+                    color={active ? colors.sidebarActiveText : colors.textSecondary}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.bottomRailRightSlot}>
+            <Pressable
+              onPress={cyclePalette}
+              accessibilityLabel={`切换主题：当前 ${currentPaletteMeta.name}`}
+              style={({ pressed }) => [
+                styles.bottomPaletteDotBtn,
+                pressed && { backgroundColor: colors.accentSoft },
               ]}
             >
               <View
                 style={[
-                  styles.quickDotAccent,
-                  { backgroundColor: currentPaletteMeta.previewAccent },
+                  styles.quickDotInner,
+                  { backgroundColor: currentPaletteMeta.previewCanvas },
                 ]}
-              />
-            </View>
-          </Pressable>
+              >
+                <View
+                  style={[
+                    styles.quickDotAccent,
+                    { backgroundColor: currentPaletteMeta.previewAccent },
+                  ]}
+                />
+              </View>
+            </Pressable>
+          </View>
         </View>
       </View>
     </LinearGradient>
@@ -656,12 +692,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     overflow: 'hidden',
   },
-  sidebar: {
+  sidebarOuter: {
     width: theme.layout.sidebarWidth,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
+    justifyContent: 'center',
     zIndex: 2,
+  },
+  sidebarCard: {
+    flex: 1,
+    width: 66,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 5,
+    overflow: 'hidden',
+    position: 'relative',
+    ...theme.shadows.float,
   },
   railNavList: {
     flex: 1,
@@ -731,13 +777,24 @@ const styles = StyleSheet.create({
     position: 'relative',
     zIndex: 2,
   },
-  bottomRail: {
+  bottomRailOuter: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: 6,
+    alignItems: 'center',
+    zIndex: 2,
+  },
+  bottomRailCard: {
+    width: '100%',
+    maxWidth: 460,
+    height: 58,
+    borderRadius: 24,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 6,
-    paddingHorizontal: theme.spacing.md,
-    zIndex: 2,
+    paddingHorizontal: 14,
+    overflow: 'hidden',
+    position: 'relative',
+    ...theme.shadows.float,
   },
   bottomRailSpacer: {
     width: 38,

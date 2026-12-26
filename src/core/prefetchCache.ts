@@ -9,7 +9,7 @@ const MEDIA_TTL_MS = 10 * 60 * 1000; // 10 分钟（防止 CDN 临时链接过�
 const LYRIC_TTL_MS = 30 * 60 * 1000; // 30 分钟
 const MAX_L1_ENTRIES = 60;
 const MAX_L2_LYRIC_ENTRIES = 28;
-const L2_LYRIC_STORAGE_KEY = '@tablet_music/l2_lyric_cache_v1';
+const L2_LYRIC_STORAGE_KEY = '@tablet_music/l2_lyric_cache_v2';
 
 interface CachedMediaEntry {
   source: MediaSourceResult;
@@ -160,7 +160,7 @@ class TrackPrefetchCache {
         this.schedulePersistL2();
         return null;
       }
-      const parsed = parseLyricData(l2.raw);
+      const parsed = parseLyricData(l2.raw, { adaptiveTolerance: true });
       this.lyricL1.delete(key);
       this.lyricL1.set(key, { raw: l2.raw, parsed, cachedAt: l2.cachedAt });
       this.trimMap(this.lyricL1);
@@ -207,7 +207,11 @@ class TrackPrefetchCache {
           this.setCachedMedia(track, quality, mediaRes.data);
         }
         if (lyricRes?.ok && lyricRes.data) {
-          this.setCachedLyric(track, lyricRes.data, parseLyricData(lyricRes.data));
+          this.setCachedLyric(
+            track,
+            lyricRes.data,
+            parseLyricData(lyricRes.data, { adaptiveTolerance: true })
+          );
         }
       } catch {
         // 预取失败静默忽略，不影响当前播放

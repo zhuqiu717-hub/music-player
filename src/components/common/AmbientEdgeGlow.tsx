@@ -65,10 +65,10 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
 
   const edgeOpacities = useMemo(
     () => ({
-      top: primaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.42, 0.92] }),
-      bottom: secondaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.32, 0.78] }),
-      left: primaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.38, 0.88] }),
-      right: secondaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.38, 0.88] }),
+      top: primaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.58, 1] }),
+      bottom: secondaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.48, 0.92] }),
+      left: primaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.54, 0.98] }),
+      right: secondaryGlow.interpolate({ inputRange: [0, 1], outputRange: [0.54, 0.98] }),
     }),
     [primaryGlow, secondaryGlow]
   );
@@ -76,9 +76,9 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   useEffect(() => {
     if (shouldRenderTarget) setRendered(true);
     const level = Math.max(0.1, Math.min(1, intensity));
-    // 暂停态收敛为极微弱余晖，避免静止界面存在色带感
+    // 暂停态收敛为柔和余晖，播放态完整呈现饱满四边氛围光
     Animated.timing(masterOpacity, {
-      toValue: shouldRenderTarget ? (isPlaying ? level : level * 0.22) : 0,
+      toValue: shouldRenderTarget ? (isPlaying ? level : level * 0.34) : 0,
       duration: isPlaying ? 380 : 600,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
@@ -129,28 +129,28 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
 
   if (!rendered) return null;
 
-  // 浅色主题大幅降低外沿不透明度，保证白昼界面如玻璃折射般清透，不再像蓝色厚框
-  const peak = colors.isDark ? 0.36 : 0.2;
+  // 增强四边丝绸羽化氛围光强度：深色更饱满通透、浅色柔和鲜明，同时保持 5 阶指数衰减至完全透明无硬切边
+  const peak = colors.isDark ? 0.68 : 0.42;
   const primaryStops: [string, string, string, string, string] = [
     hexToRgba(palette.glowColor, peak),
-    hexToRgba(palette.glowColor, peak * 0.46),
-    hexToRgba(palette.glowColor, peak * 0.16),
-    hexToRgba(palette.glowColor, peak * 0.04),
+    hexToRgba(palette.glowColor, peak * 0.56),
+    hexToRgba(palette.glowColor, peak * 0.24),
+    hexToRgba(palette.glowColor, peak * 0.06),
     'rgba(0,0,0,0)',
   ];
   const secondaryStops: [string, string, string, string, string] = [
-    hexToRgba(palette.secondaryColor, peak * 0.94),
-    hexToRgba(palette.secondaryColor, peak * 0.42),
-    hexToRgba(palette.secondaryColor, peak * 0.14),
-    hexToRgba(palette.secondaryColor, peak * 0.035),
+    hexToRgba(palette.secondaryColor, peak * 0.96),
+    hexToRgba(palette.secondaryColor, peak * 0.52),
+    hexToRgba(palette.secondaryColor, peak * 0.22),
+    hexToRgba(palette.secondaryColor, peak * 0.055),
     'rgba(0,0,0,0)',
   ];
   const reverseSecondaryStops: [string, string, string, string, string] = [
     'rgba(0,0,0,0)',
-    hexToRgba(palette.secondaryColor, peak * 0.035),
-    hexToRgba(palette.secondaryColor, peak * 0.14),
-    hexToRgba(palette.secondaryColor, peak * 0.42),
-    hexToRgba(palette.secondaryColor, peak * 0.94),
+    hexToRgba(palette.secondaryColor, peak * 0.055),
+    hexToRgba(palette.secondaryColor, peak * 0.22),
+    hexToRgba(palette.secondaryColor, peak * 0.52),
+    hexToRgba(palette.secondaryColor, peak * 0.96),
   ];
 
   return (
@@ -158,44 +158,44 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, styles.container, { opacity: masterOpacity }]}
     >
-      {/* 顶部微光丝：紧贴顶边向外羽化 */}
+      {/* 顶部氛围光带：紧贴顶边自然向内丝绸羽化 */}
       <Animated.View style={[styles.edgeTop, { opacity: edgeOpacities.top }]}>
         <LinearGradient
           colors={primaryStops}
-          locations={[0, 0.18, 0.46, 0.76, 1]}
+          locations={[0, 0.22, 0.5, 0.78, 1]}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
 
-      {/* 底部极柔和余光：贴底收敛，不横切底部播放条，无方块切边 */}
+      {/* 底部氛围余光：位于所有 UI 底层，柔和向上弥散无方块切边 */}
       <Animated.View style={[styles.edgeBottom, { opacity: edgeOpacities.bottom }]}>
         <LinearGradient
           colors={reverseSecondaryStops}
-          locations={[0, 0.24, 0.54, 0.82, 1]}
+          locations={[0, 0.22, 0.5, 0.78, 1]}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
 
-      {/* 左侧贴边微光 */}
+      {/* 左侧贴边氛围光 */}
       <Animated.View style={[styles.edgeLeft, { opacity: edgeOpacities.left }]}>
         <LinearGradient
           colors={primaryStops}
-          locations={[0, 0.18, 0.46, 0.76, 1]}
+          locations={[0, 0.22, 0.5, 0.78, 1]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
 
-      {/* 右侧贴边微光 */}
+      {/* 右侧贴边氛围光 */}
       <Animated.View style={[styles.edgeRight, { opacity: edgeOpacities.right }]}>
         <LinearGradient
           colors={reverseSecondaryStops}
-          locations={[0, 0.24, 0.54, 0.82, 1]}
+          locations={[0, 0.22, 0.5, 0.78, 1]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={StyleSheet.absoluteFill}
@@ -215,27 +215,27 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 44,
+    height: 84,
   },
   edgeBottom: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    height: 52,
+    height: 92,
   },
   edgeLeft: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     left: 0,
-    width: 34,
+    width: 68,
   },
   edgeRight: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     right: 0,
-    width: 34,
+    width: 68,
   },
 });

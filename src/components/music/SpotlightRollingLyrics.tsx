@@ -142,9 +142,7 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
     return (
       <View style={styles.placeholderBox}>
         <Text style={[styles.placeholderText, { color: subtextColor }]}>
-          {parsedLyric.mode === 'instrumental'
-            ? '纯音乐 · 请静心欣赏'
-            : '暂无歌词 · 静听旋律'}
+          闭上眼睛去欣赏吧
         </Text>
       </View>
     );

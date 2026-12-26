@@ -7,6 +7,7 @@ import {
   type AudioSource,
   type AudioStatus,
 } from 'expo-audio';
+import { PermissionsAndroid, Platform } from 'react-native';
 import type {
   AudioErrorListener,
   AudioLoadInput,
@@ -21,9 +22,8 @@ interface GlobalAudioTracker {
 const globalAudio = globalThis as unknown as GlobalAudioTracker;
 
 /**
- * 可靠判定当前是否运行在 Expo Go 客户端中：
- * Android 上 expo-constants 原生模块默认可能返回 executionEnvironment='bare'，
- * 因此优先使用 expo 官方的 isRunningInExpoGo()，并用 appOwnership / expoVersion 兜底。
+ * 准确判定当前是否运行在 Expo Go 客户端中：
+ * - 切勿用 `Constants.expoVersion` 判定，因为独立打包 APK 中该字段也可能有值，会误杀后台播放与状态栏媒体卡片！
  */
 function isRunningInExpoGoClient(): boolean {
   try {
@@ -33,9 +33,30 @@ function isRunningInExpoGoClient(): boolean {
   }
   return (
     Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
-    Constants.appOwnership === 'expo' ||
-    Boolean(Constants.expoVersion)
+    Constants.appOwnership === 'expo'
   );
+}
+
+let notificationPermissionRequested = false;
+
+async function ensureAndroidMediaNotificationPermission(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  if (notificationPermissionRequested) return;
+  const apiLevel = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10);
+  if (!Number.isFinite(apiLevel) || apiLevel < 33) return;
+  notificationPermissionRequested = true;
+  try {
+    const granted = await PermissionsAndroid.check(
+      'android.permission.POST_NOTIFICATIONS' as never
+    );
+    if (!granted) {
+      await PermissionsAndroid.request(
+        'android.permission.POST_NOTIFICATIONS' as never
+      );
+    }
+  } catch {
+    // 权限申请异常不阻塞音频播放
+  }
 }
 
 /**
@@ -246,15 +267,25 @@ export class ExpoAudioService implements IAudioService {
     const isExpoGo = isRunningInExpoGoClient();
 
     if (!isExpoGo) {
+      void ensureAndroidMediaNotificationPermission();
       try {
-        player.setActiveForLockScreen(true, {
-          title: input.track.title,
-          artist: input.track.artist,
-          albumTitle: input.track.album,
-          artworkUrl: input.track.coverUrl,
-        });
+        player.setActiveForLockScreen(
+          true,
+          {
+            title: input.track.title,
+            artist: input.track.artist,
+            albumTitle: input.track.album,
+            artworkUrl: input.track.coverUrl,
+          },
+          {
+            showSeekBackward: true,
+            showSeekForward: true,
+            showPreviousTrack: true,
+            showNextTrack: true,
+          }
+        );
       } catch {
-        // 部分系统环境下忽略锁屏元数据异常
+        // 部分系统环境下忽略锁屏/通知栏元数据异常
       }
     }
 

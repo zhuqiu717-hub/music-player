@@ -83,7 +83,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
         const parsedLyric =
           lyricRes.ok && lyricRes.data
-            ? parseLyricData(lyricRes.data)
+            ? parseLyricData(lyricRes.data, { adaptiveTolerance: true })
             : EMPTY_LYRIC;
         if (lyricRes.ok && lyricRes.data) {
           trackPrefetchCache.setCachedLyric(track, lyricRes.data, parsedLyric);

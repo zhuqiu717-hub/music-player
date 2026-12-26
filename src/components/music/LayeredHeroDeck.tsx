@@ -1,14 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,6 +22,7 @@ import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { MiniLiveEqualizer } from '@/components/music/MiniLiveEqualizer';
 import { SpotlightRollingLyrics } from '@/components/music/SpotlightRollingLyrics';
+import { useResponsive } from '@/hooks/useResponsive';
 import {
   FAVORITE_HERO_SELECTION,
   type CustomHeroShelf,
@@ -30,6 +36,11 @@ import { useArtworkPalette } from '@/utils/artworkColor';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfield.jpg');
+
+const PAGE_SIZE = 10;
+const LOAD_MORE_THRESHOLD = 3;
+const VISIBLE_SLOTS = 5;
+const DOUBLE_TAP_WINDOW_MS = 270;
 
 export interface HeroDeckItem {
   key: string;
@@ -62,64 +73,202 @@ interface LayeredHeroDeckProps {
   onOpenSettings?: () => void;
 }
 
-interface FanSlotStyle {
-  top: number;
-  scale: number;
-  rotate: string;
-  zIndex: number;
-  opacity: number;
+function computeCenterSlotOffset(total: number): number {
+  if (total <= 1) return 0;
+  if (total < VISIBLE_SLOTS) return (total - 1) / 2;
+  return (VISIBLE_SLOTS - 1) / 2;
 }
 
-const WIDE_PRESETS_4: FanSlotStyle[] = [
-  { top: 22, scale: 0.84, rotate: '-5deg', zIndex: 2, opacity: 0.88 },
-  { top: 4, scale: 0.98, rotate: '-1.5deg', zIndex: 5, opacity: 1 },
-  { top: 10, scale: 0.94, rotate: '2deg', zIndex: 4, opacity: 0.96 },
-  { top: 24, scale: 0.82, rotate: '5.5deg', zIndex: 1, opacity: 0.85 },
-];
-
-/** 平板竖屏 5 张专辑金字塔层次预设：中央 C 位高亮凸出，两翼逐级退远叠层 */
-const PORTRAIT_PRESETS_5: FanSlotStyle[] = [
-  { top: 30, scale: 0.78, rotate: '-7deg', zIndex: 1, opacity: 0.8 },
-  { top: 14, scale: 0.9, rotate: '-3deg', zIndex: 3, opacity: 0.93 },
-  { top: 4, scale: 1.04, rotate: '0deg', zIndex: 6, opacity: 1 },
-  { top: 14, scale: 0.9, rotate: '3deg', zIndex: 4, opacity: 0.93 },
-  { top: 30, scale: 0.78, rotate: '7deg', zIndex: 2, opacity: 0.8 },
-];
-
-/** 4 张大尺寸叠层预设 */
-const PORTRAIT_PRESETS_4: FanSlotStyle[] = [
-  { top: 24, scale: 0.83, rotate: '-6deg', zIndex: 2, opacity: 0.86 },
-  { top: 4, scale: 1.01, rotate: '-1.8deg', zIndex: 6, opacity: 1 },
-  { top: 10, scale: 0.95, rotate: '2.2deg', zIndex: 4, opacity: 0.95 },
-  { top: 26, scale: 0.81, rotate: '6.2deg', zIndex: 1, opacity: 0.84 },
-];
-
-const COMPACT_PRESETS_3: FanSlotStyle[] = [
-  { top: 22, scale: 0.86, rotate: '-5.5deg', zIndex: 2, opacity: 0.88 },
-  { top: 4, scale: 1.02, rotate: '0deg', zIndex: 5, opacity: 1 },
-  { top: 22, scale: 0.86, rotate: '5.5deg', zIndex: 3, opacity: 0.88 },
-];
-
-const COMPACT_PRESETS_2: FanSlotStyle[] = [
-  { top: 10, scale: 0.96, rotate: '-3.5deg', zIndex: 4, opacity: 0.96 },
-  { top: 16, scale: 0.92, rotate: '4deg', zIndex: 3, opacity: 0.92 },
-];
-
-const COMPACT_PRESETS_1: FanSlotStyle[] = [
-  { top: 8, scale: 1, rotate: '0deg', zIndex: 4, opacity: 1 },
-];
-
-function getSlotPresets(count: number, isWide: boolean): FanSlotStyle[] {
-  if (count <= 1) return COMPACT_PRESETS_1;
-  if (count === 2) return COMPACT_PRESETS_2;
-  if (count === 3) return COMPACT_PRESETS_3;
-  if (count >= 5) return PORTRAIT_PRESETS_5;
-  return isWide ? WIDE_PRESETS_4 : PORTRAIT_PRESETS_4;
+interface HeroDeckSlideItemProps {
+  item: HeroDeckItem;
+  index: number;
+  zIndex: number;
+  itemSpacing: number;
+  cardSize: number;
+  coverStageHeight: number;
+  centerSlotOffset: number;
+  scrollX: Animated.Value;
+  isDark: boolean;
+  isPhone: boolean;
+  isCurrent: boolean;
+  isFocused: boolean;
+  accentColor: string;
+  accentSoft: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  onPressItem: (item: HeroDeckItem, index: number) => void;
 }
 
 /**
+ * 原生 UI 线程驱动的单张金字塔叠层卡片（封面 + 名称绑定同一单元格 1:1 同步滑动）：
+ * - 封面与标题/歌手在同一个 FlatList Cell 内移动，彻底杜绝滑动错位
+ * - 首屏从左边界贴边排布 5 张专辑，C 位（第 3 张）自然隆起居焦，滑动全程 0 JS 逐帧重绘
+ */
+const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
+  item,
+  index,
+  zIndex,
+  itemSpacing,
+  cardSize,
+  coverStageHeight,
+  centerSlotOffset,
+  scrollX,
+  isDark,
+  isPhone,
+  isCurrent,
+  isFocused,
+  accentColor,
+  accentSoft,
+  textPrimary,
+  textSecondary,
+  textMuted,
+  onPressItem,
+}: HeroDeckSlideItemProps) {
+  const anims = useMemo(() => {
+    // 当 scrollX === centerOffset 时，当前卡片正处于 5 张视口的视觉正中央（C 位）
+    const centerOffset = (index - centerSlotOffset) * itemSpacing;
+    const inputRange = [
+      centerOffset - itemSpacing * 3,
+      centerOffset - itemSpacing * 2,
+      centerOffset - itemSpacing,
+      centerOffset,
+      centerOffset + itemSpacing,
+      centerOffset + itemSpacing * 2,
+      centerOffset + itemSpacing * 3,
+    ];
+
+    return {
+      scale: scrollX.interpolate({
+        inputRange,
+        outputRange: [0.68, 0.78, 0.9, 1.03, 0.9, 0.78, 0.68],
+        extrapolate: 'clamp',
+      }),
+      translateY: scrollX.interpolate({
+        inputRange,
+        outputRange: [30, 22, 11, 2, 11, 22, 30],
+        extrapolate: 'clamp',
+      }),
+      // scrollX > centerOffset 表示卡片位于 C 位左侧（逆时针微倾），scrollX < centerOffset 位于右侧（顺时针微倾）
+      rotate: scrollX.interpolate({
+        inputRange,
+        outputRange: ['8.5deg', '6deg', '3deg', '0deg', '-3deg', '-6deg', '-8.5deg'],
+        extrapolate: 'clamp',
+      }),
+      opacity: scrollX.interpolate({
+        inputRange,
+        outputRange: [0.32, 0.82, 0.94, 1, 0.94, 0.82, 0.32],
+        extrapolate: 'clamp',
+      }),
+      labelOpacity: scrollX.interpolate({
+        inputRange,
+        outputRange: [0.45, 0.84, 0.94, 1, 0.94, 0.84, 0.45],
+        extrapolate: 'clamp',
+      }),
+    };
+  }, [index, centerSlotOffset, itemSpacing, scrollX]);
+
+  const labelWidth = Math.max(52, itemSpacing - (isPhone ? 2 : 6));
+
+  return (
+    <View
+      style={{
+        width: itemSpacing,
+        alignItems: 'center',
+        zIndex,
+      }}
+    >
+      <View
+        style={{
+          width: itemSpacing,
+          height: coverStageHeight,
+          alignItems: 'center',
+          justifyContent: 'flex-start',
+        }}
+      >
+        <Animated.View
+          style={{
+            opacity: anims.opacity,
+            transform: [
+              { translateY: anims.translateY },
+              { scale: anims.scale },
+              { rotate: anims.rotate },
+            ],
+          }}
+        >
+          <Pressable
+            onPress={() => onPressItem(item, index)}
+            style={({ pressed }) => [
+              styles.fanCard,
+              { width: cardSize, height: cardSize },
+              pressed && { transform: [{ scale: 1.03 }] },
+            ]}
+          >
+            <CoverArtwork
+              uri={item.coverUrl}
+              size={cardSize}
+              borderRadius={theme.radius.lg}
+              dark={isDark}
+            />
+            {item.kind === 'album' &&
+            (item.trackCount ?? item.tracks.length) > 1 ? (
+              <View style={styles.albumCountChip}>
+                <Ionicons name="disc-outline" size={11} color="#FFFFFF" />
+                <Text style={styles.albumCountText}>
+                  {item.trackCount ?? item.tracks.length}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        </Animated.View>
+      </View>
+
+      {/* 曲目/专辑名称紧跟自身封面 1:1 原生同步移动，绝不与封面错位 */}
+      <Animated.View style={{ opacity: anims.labelOpacity, marginTop: 6 }}>
+        <Pressable
+          onPress={() => onPressItem(item, index)}
+          style={({ pressed }) => [
+            styles.slideLabelBox,
+            isPhone && styles.slideLabelBoxCompact,
+            { width: labelWidth },
+            (isCurrent || pressed) && { backgroundColor: accentSoft },
+          ]}
+        >
+          <Text
+            style={[
+              styles.shelfTrackTitle,
+              isPhone && styles.shelfTrackTitleCompact,
+              {
+                color: isCurrent
+                  ? accentColor
+                  : isFocused
+                    ? textPrimary
+                    : textSecondary,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {item.title}
+          </Text>
+          <Text
+            style={[
+              styles.shelfTrackSub,
+              isPhone && styles.shelfTrackSubCompact,
+              { color: textMuted },
+            ]}
+            numberOfLines={1}
+          >
+            {item.subtitle}
+          </Text>
+        </Pressable>
+      </Animated.View>
+    </View>
+  );
+});
+
+/**
  * 无边框首页焦点舞台：
- * - 左侧/上方：支持「喜欢」+ 多个可自由定制歌曲与专辑分组的叠放封面画廊（手机 4 张 / 平板竖屏 5 张金字塔叠层 / 横屏 4 张）
+ * - 左侧/上方：支持「喜欢」+ 多自定义分组的立体叠层画廊；支持手指左右滑动翻阅全部专辑、双击任意专辑封面放大到眼前精赏
  * - 右侧/下方：正在播放焦点舞台（内置实时滚动歌词 + 播放/暂停联动的呼吸封面）
  */
 export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
@@ -143,6 +292,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
 }: LayeredHeroDeckProps) {
   const { colors } = useThemeColors();
   const fontScale = useFontScale();
+  const { width: viewportW, height: viewportH } = useResponsive();
   const pathname = usePathname();
   const isCoveredByPlayer = pathname === '/player';
   const [fanWidth, setFanWidth] = useState(0);
@@ -159,50 +309,351 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
     ? '我的喜欢'
     : (activeShelf?.name ?? '自定义精选');
 
-  const effectiveWidth = fanWidth || (isWide ? 500 : isPhone ? 360 : 620);
-  // 设备形态自适应：手机端固定展示 4 张专辑；平板竖屏展示 5 张金字塔叠层；横屏维持 4 张经典比例
-  const portraitSupportsFive = !isPhone && !isWide && effectiveWidth >= 460;
-  const maxVisibleSlots = isPhone ? 4 : isWide ? 4 : portraitSupportsFive ? 5 : 4;
-  const fanItems = useMemo(
-    () => items.slice(0, maxVisibleSlots),
-    [items, maxVisibleSlots]
+  const effectiveWidth = fanWidth || (isWide ? 540 : isPhone ? 364 : 660);
+  const centerSlotOffset = computeCenterSlotOffset(items.length);
+
+  // 统一为 5 张满宽贴左加载：scrollX = 0 时第 1 张紧贴最左边缘、第 5 张紧贴最右边缘、第 3 张居 C 位隆起
+  const fanLayout = useMemo(() => {
+    let cardSize: number;
+
+    if (isWide) {
+      cardSize = Math.round(Math.min(152, Math.max(120, effectiveWidth * 0.27)));
+    } else if (!isPhone) {
+      cardSize = Math.round(Math.min(176, Math.max(138, effectiveWidth * 0.25)));
+    } else {
+      cardSize = Math.round(Math.min(116, Math.max(92, effectiveWidth * 0.29)));
+    }
+
+    const itemSpacing = Math.max(
+      54,
+      Math.floor((effectiveWidth - cardSize) / (VISIBLE_SLOTS - 1))
+    );
+    // 两侧仅保留卡片超出单元格步距的半宽，确保首张封面左边缘严格顶着最左边界
+    const edgePad = Math.max(0, Math.ceil((cardSize - itemSpacing) / 2));
+    const coverStageHeight = Math.round(cardSize + 24);
+    const labelBlockHeight = isPhone ? 46 : 52;
+    const canvasHeight = coverStageHeight + labelBlockHeight + 12;
+
+    return {
+      cardSize,
+      itemSpacing,
+      edgePad,
+      coverStageHeight,
+      canvasHeight,
+    };
+  }, [isWide, isPhone, effectiveWidth]);
+
+  // 与 AlbumCarousel 一致的按需分批懒加载：首屏仅渲染 10 张，滑动接近末尾时自动追加下 10 张，无 30 张上限
+  const initialCenter = Math.floor(centerSlotOffset);
+  const [loadedCount, setLoadedCount] = useState(() =>
+    Math.min(PAGE_SIZE, items.length)
+  );
+  const [focusedIndex, setFocusedIndex] = useState<number>(initialCenter);
+  const focusedIndexRef = useRef<number>(initialCenter);
+  focusedIndexRef.current = focusedIndex;
+
+  // scrollX 原生从 0 开始，首屏无需跳转即可直接顶左展示前 5 张专辑
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const listRef = useRef<React.ComponentRef<typeof Animated.FlatList<HeroDeckItem>>>(
+    null
+  );
+  const pendingScrollTargetRef = useRef<number | null>(null);
+  const prevItemSpacingRef = useRef<number>(fanLayout.itemSpacing);
+  const prevDeckHeadKeyRef = useRef<string>(
+    `${activeSelection}::${items[0]?.key ?? ''}`
   );
 
-  const fanLayout = useMemo(() => {
-    const count = fanItems.length;
-    if (isWide) {
-      const cardSize = 160;
-      const canvasHeight = 196;
-      const usableW = Math.max(0, effectiveWidth - cardSize);
-      const maxSpan =
-        count > 1 ? Math.round(cardSize * (count - 1) * 0.84) : 0;
-      const spanW = Math.min(usableW, maxSpan);
-      const startX = Math.round((usableW - spanW) / 2);
-      return { cardSize, canvasHeight, spanW, startX };
+  // 屏幕宽度测量完成或横竖屏切换导致 itemSpacing 变化时，按当前左起序号重新对齐
+  useEffect(() => {
+    if (prevItemSpacingRef.current === fanLayout.itemSpacing) return;
+    prevItemSpacingRef.current = fanLayout.itemSpacing;
+    const leftIdx = Math.max(0, focusedIndexRef.current - Math.floor(centerSlotOffset));
+    const offset = leftIdx * fanLayout.itemSpacing;
+    scrollX.setValue(offset);
+    listRef.current?.scrollToOffset({ offset, animated: false });
+  }, [fanLayout.itemSpacing, centerSlotOffset, scrollX]);
+
+  // 切换「喜欢 / 自定义分组」或首项变化时重置为首批 10 张并顶左归零；仅尾部追加曲目时保持当前进度
+  useEffect(() => {
+    const headKey = `${activeSelection}::${items[0]?.key ?? ''}`;
+    if (headKey !== prevDeckHeadKeyRef.current) {
+      prevDeckHeadKeyRef.current = headKey;
+      const nextLoaded = Math.min(PAGE_SIZE, items.length);
+      const nextCenter = Math.min(
+        Math.max(0, items.length - 1),
+        Math.floor(computeCenterSlotOffset(items.length))
+      );
+      setLoadedCount(nextLoaded);
+      setFocusedIndex(nextCenter);
+      focusedIndexRef.current = nextCenter;
+      scrollX.setValue(0);
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      return;
     }
 
-    let cardSize: number;
-    if (portraitSupportsFive) {
-      if (count >= 5) {
-        cardSize = Math.round(Math.min(184, Math.max(146, effectiveWidth * 0.258)));
-      } else if (count === 4) {
-        cardSize = Math.round(Math.min(196, Math.max(156, effectiveWidth * 0.295)));
-      } else {
-        cardSize = Math.round(Math.min(200, Math.max(164, effectiveWidth * 0.305)));
+    setLoadedCount((prev) => {
+      if (items.length === 0) return 0;
+      if (prev === 0) return Math.min(PAGE_SIZE, items.length);
+      return Math.min(Math.max(prev, Math.min(PAGE_SIZE, items.length)), items.length);
+    });
+    setFocusedIndex((prev) =>
+      items.length === 0 ? 0 : Math.min(prev, items.length - 1)
+    );
+  }, [activeSelection, items, scrollX]);
+
+  const loadMoreIfNeeded = useCallback(
+    (rightmostIndex?: number) => {
+      setLoadedCount((prev) => {
+        if (prev >= items.length) return prev;
+        if (
+          rightmostIndex !== undefined &&
+          rightmostIndex < prev - LOAD_MORE_THRESHOLD
+        ) {
+          return prev;
+        }
+        return Math.min(prev + PAGE_SIZE, items.length);
+      });
+    },
+    [items.length]
+  );
+
+  const visibleItems = useMemo(
+    () => items.slice(0, loadedCount),
+    [items, loadedCount]
+  );
+
+  useEffect(() => {
+    const pending = pendingScrollTargetRef.current;
+    if (pending !== null && pending < visibleItems.length) {
+      pendingScrollTargetRef.current = null;
+      const maxLeft = Math.max(0, visibleItems.length - VISIBLE_SLOTS);
+      const leftIdx = Math.max(
+        0,
+        Math.min(maxLeft, pending - Math.floor(centerSlotOffset))
+      );
+      listRef.current?.scrollToOffset({
+        offset: leftIdx * fanLayout.itemSpacing,
+        animated: true,
+      });
+    }
+  }, [visibleItems.length, centerSlotOffset, fanLayout.itemSpacing]);
+
+  const scrollToIndex = useCallback(
+    (index: number) => {
+      if (items.length === 0) return;
+      const target = Math.max(0, Math.min(items.length - 1, index));
+      const rightmostNeeded = target + VISIBLE_SLOTS;
+      if (rightmostNeeded >= loadedCount - LOAD_MORE_THRESHOLD && loadedCount < items.length) {
+        const nextLoaded = Math.min(
+          Math.max(loadedCount + PAGE_SIZE, rightmostNeeded + 1),
+          items.length
+        );
+        setLoadedCount(nextLoaded);
+        if (target >= visibleItems.length) {
+          pendingScrollTargetRef.current = target;
+          setFocusedIndex(target);
+          return;
+        }
       }
-    } else {
-      cardSize = Math.round(Math.min(146, Math.max(108, effectiveWidth * 0.345)));
-    }
+      setFocusedIndex(target);
+      const maxLeft = Math.max(0, visibleItems.length - VISIBLE_SLOTS);
+      const leftIdx = Math.max(
+        0,
+        Math.min(maxLeft, target - Math.floor(centerSlotOffset))
+      );
+      listRef.current?.scrollToOffset({
+        offset: leftIdx * fanLayout.itemSpacing,
+        animated: true,
+      });
+    },
+    [
+      items.length,
+      loadedCount,
+      visibleItems.length,
+      centerSlotOffset,
+      fanLayout.itemSpacing,
+    ]
+  );
 
-    const canvasHeight = Math.round(cardSize + (portraitSupportsFive ? 44 : 34));
-    const usableW = Math.max(0, effectiveWidth - cardSize);
-    const overlapFactor = count >= 5 ? 0.72 : isPhone ? 0.72 : count === 4 ? 0.76 : 0.78;
-    const maxSpan =
-      count > 1 ? Math.round(cardSize * (count - 1) * overlapFactor) : 0;
-    const spanW = Math.min(usableW, maxSpan);
-    const startX = Math.round((usableW - spanW) / 2);
-    return { cardSize, canvasHeight, spanW, startX };
-  }, [fanItems.length, isWide, isPhone, effectiveWidth, portraitSupportsFive]);
+  const handleScrollEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetX = e.nativeEvent.contentOffset.x;
+      const leftIndex = Math.max(0, Math.round(offsetX / fanLayout.itemSpacing));
+      const maxReachable = Math.max(0, visibleItems.length - 1);
+      const nextCenter = Math.max(
+        0,
+        Math.min(maxReachable, leftIndex + Math.floor(centerSlotOffset))
+      );
+      if (nextCenter !== focusedIndexRef.current) {
+        setFocusedIndex(nextCenter);
+      }
+      const rightmostVisible = leftIndex + VISIBLE_SLOTS - 1;
+      if (
+        rightmostVisible >= loadedCount - LOAD_MORE_THRESHOLD &&
+        loadedCount < items.length
+      ) {
+        loadMoreIfNeeded(rightmostVisible);
+      }
+    },
+    [
+      fanLayout.itemSpacing,
+      visibleItems.length,
+      centerSlotOffset,
+      loadedCount,
+      items.length,
+      loadMoreIfNeeded,
+    ]
+  );
+
+  const handleOnScroll = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+    [scrollX]
+  );
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<HeroDeckItem> | null | undefined, index: number) => ({
+      length: fanLayout.itemSpacing,
+      offset: fanLayout.itemSpacing * index,
+      index,
+    }),
+    [fanLayout.itemSpacing]
+  );
+
+  const keyExtractor = useCallback(
+    (item: HeroDeckItem, index: number) => `${item.key}-${index}`,
+    []
+  );
+
+  // 单击起播 vs 双击放大到眼前精赏
+  const [zoomedItem, setZoomedItem] = useState<HeroDeckItem | null>(null);
+  const zoomAnim = useRef(new Animated.Value(0)).current;
+  const lastTapRef = useRef<{ key: string; time: number } | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    };
+  }, []);
+
+  const openZoomedItem = useCallback(
+    (item: HeroDeckItem) => {
+      setZoomedItem(item);
+      zoomAnim.stopAnimation();
+      zoomAnim.setValue(0);
+      Animated.spring(zoomAnim, {
+        toValue: 1,
+        stiffness: 220,
+        damping: 19,
+        mass: 0.92,
+        useNativeDriver: true,
+      }).start();
+    },
+    [zoomAnim]
+  );
+
+  const closeZoomedItem = useCallback(
+    (afterClose?: () => void) => {
+      zoomAnim.stopAnimation();
+      Animated.timing(zoomAnim, {
+        toValue: 0,
+        duration: 210,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        setZoomedItem(null);
+        afterClose?.();
+      });
+    },
+    [zoomAnim]
+  );
+
+  const handleCardPress = useCallback(
+    (item: HeroDeckItem, itemIndex: number) => {
+      const now = Date.now();
+      const prev = lastTapRef.current;
+
+      if (prev && prev.key === item.key && now - prev.time < DOUBLE_TAP_WINDOW_MS) {
+        // 双击命中：取消单击起播，将专辑直接放大到眼前精赏
+        if (singleTapTimerRef.current) {
+          clearTimeout(singleTapTimerRef.current);
+          singleTapTimerRef.current = null;
+        }
+        lastTapRef.current = null;
+        scrollToIndex(itemIndex);
+        openZoomedItem(item);
+        return;
+      }
+
+      lastTapRef.current = { key: item.key, time: now };
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        lastTapRef.current = null;
+        onSelectItem(item);
+      }, DOUBLE_TAP_WINDOW_MS);
+    },
+    [scrollToIndex, openZoomedItem, onSelectItem]
+  );
+
+  const isItemActive = useCallback(
+    (item: HeroDeckItem) => {
+      if (!currentTrack) return false;
+      return item.tracks.some(
+        (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
+      );
+    },
+    [currentTrack]
+  );
+
+  const renderSlideItem = useCallback(
+    ({ item, index }: ListRenderItemInfo<HeroDeckItem>) => {
+      const dist = Math.min(3, Math.abs(index - focusedIndex));
+      const zIndex = index === focusedIndex ? 30 : Math.max(1, 24 - dist * 4);
+      return (
+        <HeroDeckSlideItem
+          item={item}
+          index={index}
+          zIndex={zIndex}
+          itemSpacing={fanLayout.itemSpacing}
+          cardSize={fanLayout.cardSize}
+          coverStageHeight={fanLayout.coverStageHeight}
+          centerSlotOffset={centerSlotOffset}
+          scrollX={scrollX}
+          isDark={colors.isDark}
+          isPhone={isPhone}
+          isCurrent={isItemActive(item)}
+          isFocused={index === focusedIndex}
+          accentColor={colors.accent}
+          accentSoft={colors.accentSoft}
+          textPrimary={colors.textPrimary}
+          textSecondary={colors.textSecondary}
+          textMuted={colors.textMuted}
+          onPressItem={handleCardPress}
+        />
+      );
+    },
+    [
+      focusedIndex,
+      fanLayout.itemSpacing,
+      fanLayout.cardSize,
+      fanLayout.coverStageHeight,
+      centerSlotOffset,
+      scrollX,
+      colors.isDark,
+      colors.accent,
+      colors.accentSoft,
+      colors.textPrimary,
+      colors.textSecondary,
+      colors.textMuted,
+      isPhone,
+      isItemActive,
+      handleCardPress,
+    ]
+  );
 
   const spotlightTrack = currentTrack ?? items[0]?.primaryTrack ?? null;
   const spotlightCoverSize = isWide ? 104 : 92;
@@ -211,6 +662,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
       ? spotlightTrack.extra.accentTint
       : undefined;
   const artworkPalette = useArtworkPalette(spotlightTrack?.coverUrl, fallbackTint);
+  const zoomedPalette = useArtworkPalette(zoomedItem?.coverUrl);
 
   const coverBreathScale = useRef(
     new Animated.Value(isPlaying ? 1 : 0.95)
@@ -223,14 +675,10 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
     }).start();
   }, [isPlaying, coverBreathScale]);
 
-  const slotPresets = getSlotPresets(fanItems.length, isWide);
-
-  const isItemActive = (item: HeroDeckItem) => {
-    if (!currentTrack) return false;
-    return item.tracks.some(
-      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
-    );
-  };
+  const isCompactZoomLandscape = viewportW > viewportH && viewportH < 520;
+  const zoomedCoverSize = isCompactZoomLandscape
+    ? Math.round(Math.min(220, Math.max(150, viewportH - 120)))
+    : Math.round(Math.min(350, Math.max(220, Math.min(viewportW * 0.72, viewportH * 0.44))));
 
   return (
     <View style={[styles.row, !isWide && styles.rowStack]}>
@@ -240,18 +688,28 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
             <Text style={[styles.fanEyebrow, { color: colors.accent }]}>
               {headerEyebrow}
             </Text>
-            <Text
-              style={[
-                styles.fanTitle,
-                {
-                  color: colors.textPrimary,
-                  fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {headerTitle}
-            </Text>
+            <View style={styles.fanTitleRow}>
+              <Text
+                style={[
+                  styles.fanTitle,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                  },
+                ]}
+                numberOfLines={1}
+              >
+                {headerTitle}
+              </Text>
+              {items.length > 1 ? (
+                <Text
+                  style={[styles.gestureHint, { color: colors.textMuted }]}
+                  numberOfLines={1}
+                >
+                  {focusedIndex + 1}/{items.length} · 滑动翻阅 · 双击放大
+                </Text>
+              ) : null}
+            </View>
           </View>
 
           <View style={styles.fanHeaderActions}>
@@ -359,96 +817,49 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
           </View>
         </ScrollView>
 
-        {fanItems.length > 0 ? (
-          <>
-            <View
-              style={[styles.fanCanvas, { height: fanLayout.canvasHeight }]}
-              onLayout={(e) => {
-                const w = Math.round(e.nativeEvent.layout.width);
-                if (w > 0 && Math.abs(w - fanWidth) > 2) setFanWidth(w);
+        {items.length > 0 ? (
+          <View
+            style={[styles.fanCanvas, { height: fanLayout.canvasHeight }]}
+            onLayout={(e) => {
+              const w = Math.round(e.nativeEvent.layout.width);
+              if (w > 0 && Math.abs(w - fanWidth) > 2) setFanWidth(w);
+            }}
+          >
+            <Animated.FlatList
+              ref={listRef}
+              data={visibleItems}
+              keyExtractor={keyExtractor}
+              renderItem={renderSlideItem}
+              getItemLayout={getItemLayout}
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              decelerationRate="fast"
+              snapToInterval={fanLayout.itemSpacing}
+              snapToAlignment="start"
+              scrollEventThrottle={16}
+              initialNumToRender={7}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              removeClippedSubviews={false}
+              onEndReached={() => loadMoreIfNeeded()}
+              onEndReachedThreshold={0.4}
+              style={styles.fanList}
+              contentContainerStyle={{
+                paddingHorizontal: fanLayout.edgePad,
+                paddingTop: 6,
+                alignItems: 'flex-start',
               }}
-            >
-              {fanItems.map((item, idx) => {
-                const count = fanItems.length;
-                const posX =
-                  count > 1
-                    ? Math.round(
-                        fanLayout.startX + (fanLayout.spanW * idx) / (count - 1)
-                      )
-                    : fanLayout.startX;
-                const slot = slotPresets[idx] ?? slotPresets[0];
-                const active = isItemActive(item);
-
-                return (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => onSelectItem(item)}
-                    style={({ pressed }) => [
-                      styles.fanCard,
-                      {
-                        left: posX,
-                        top: slot.top,
-                        zIndex: pressed ? 10 : active ? slot.zIndex + 2 : slot.zIndex,
-                        opacity: pressed ? 1 : slot.opacity,
-                        transform: [
-                          { scale: pressed ? slot.scale * 1.03 : slot.scale },
-                          { rotate: slot.rotate },
-                        ],
-                      },
-                    ]}
-                  >
-                    <CoverArtwork
-                      uri={item.coverUrl}
-                      size={fanLayout.cardSize}
-                      borderRadius={theme.radius.lg}
-                      dark={colors.isDark}
-                    />
-                    {item.kind === 'album' && (item.trackCount ?? item.tracks.length) > 1 ? (
-                      <View style={styles.albumCountChip}>
-                        <Ionicons name="disc-outline" size={11} color="#FFFFFF" />
-                        <Text style={styles.albumCountText}>
-                          {item.trackCount ?? item.tracks.length}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* 无边框底部曲目/专辑索引：静息全透明，选中或点按轻显主题色 */}
-            <View style={styles.shelfStrip}>
-              {fanItems.map((item) => {
-                const isCurrent = isItemActive(item);
-                return (
-                  <Pressable
-                    key={item.key}
-                    style={({ pressed }) => [
-                      styles.shelfItem,
-                      (isCurrent || pressed) && { backgroundColor: colors.accentSoft },
-                    ]}
-                    onPress={() => onSelectItem(item)}
-                  >
-                    <Text
-                      style={[
-                        styles.shelfTrackTitle,
-                        { color: isCurrent ? colors.accent : colors.textPrimary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.title}
-                    </Text>
-                    <Text
-                      style={[styles.shelfTrackSub, { color: colors.textMuted }]}
-                      numberOfLines={1}
-                    >
-                      {item.subtitle}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
+              onScroll={handleOnScroll}
+              onMomentumScrollEnd={handleScrollEnd}
+              onScrollEndDrag={(e) => {
+                const vx = Math.abs(e.nativeEvent.velocity?.x ?? 0);
+                if (Platform.OS === 'web' || vx < 0.05) {
+                  handleScrollEnd(e);
+                }
+              }}
+            />
+          </View>
         ) : (
           <View
             style={[
@@ -633,6 +1044,138 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
           subtextColor="rgba(255, 255, 255, 0.74)"
         />
       </Pressable>
+
+      {/* 双击专辑封面弹出的「眼前放大精赏」浮层 */}
+      <Modal
+        visible={zoomedItem !== null}
+        transparent
+        animationType="none"
+        onRequestClose={() => closeZoomedItem()}
+      >
+        <Animated.View
+          style={[
+            styles.zoomBackdrop,
+            {
+              opacity: zoomAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 1],
+              }),
+            },
+          ]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => closeZoomedItem()}
+          />
+          {zoomedItem ? (
+            <Animated.View
+              style={[
+                styles.zoomCard,
+                isCompactZoomLandscape && styles.zoomCardLandscape,
+                {
+                  transform: [
+                    {
+                      scale: zoomAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.56, 1],
+                      }),
+                    },
+                    {
+                      translateY: zoomAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [36, 0],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={[
+                  zoomedPalette.auraRgba,
+                  'rgba(12, 16, 26, 0.92)',
+                  zoomedPalette.secondaryRgba,
+                ]}
+                start={{ x: 0.05, y: 0 }}
+                end={{ x: 0.95, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+
+              <Pressable onPress={() => closeZoomedItem()}>
+                <CoverArtwork
+                  uri={zoomedItem.coverUrl}
+                  size={zoomedCoverSize}
+                  borderRadius={22}
+                  dark
+                  style={theme.shadows.artwork}
+                />
+              </Pressable>
+
+              <View
+                style={[
+                  styles.zoomInfoCol,
+                  isCompactZoomLandscape && styles.zoomInfoColLandscape,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.zoomTitle,
+                    isCompactZoomLandscape && styles.zoomTextLeft,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {zoomedItem.title}
+                </Text>
+                <Text
+                  style={[
+                    styles.zoomSubtitle,
+                    isCompactZoomLandscape && styles.zoomTextLeft,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {zoomedItem.subtitle}
+                  {zoomedItem.primaryTrack.album &&
+                  zoomedItem.primaryTrack.album !== zoomedItem.title
+                    ? ` · ${zoomedItem.primaryTrack.album}`
+                    : ''}
+                </Text>
+
+                <View
+                  style={[
+                    styles.zoomActions,
+                    isCompactZoomLandscape && styles.zoomActionsLeft,
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => {
+                      const target = zoomedItem;
+                      closeZoomedItem(() => onSelectItem(target));
+                    }}
+                    style={({ pressed }) => [
+                      styles.zoomPlayBtn,
+                      { backgroundColor: zoomedPalette.glowColor },
+                      pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+                    ]}
+                  >
+                    <Ionicons name="play" size={16} color="#0A0E16" />
+                    <Text style={styles.zoomPlayBtnText}>立即播放</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => closeZoomedItem()}
+                    style={({ pressed }) => [
+                      styles.zoomCloseBtn,
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    <Text style={styles.zoomCloseBtnText}>收起</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </Animated.View>
+          ) : null}
+        </Animated.View>
+      </Modal>
     </View>
   );
 });
@@ -665,6 +1208,16 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  fanTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    marginTop: 2,
+  },
+  gestureHint: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
   fanHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -678,7 +1231,6 @@ const styles = StyleSheet.create({
   },
   fanTitle: {
     ...theme.typography.titleMd,
-    marginTop: 2,
   },
   modeSwitchScroll: {
     flexGrow: 0,
@@ -715,13 +1267,19 @@ const styles = StyleSheet.create({
     marginLeft: 2,
   },
   fanCanvas: {
-    height: 196,
+    height: 204,
     position: 'relative',
     marginTop: theme.spacing.md,
+    overflow: 'hidden',
+  },
+  fanList: {
+    flex: 1,
+    overflow: 'visible',
   },
   fanCard: {
-    position: 'absolute',
     borderRadius: theme.radius.lg,
+    overflow: 'hidden',
+    position: 'relative',
     ...theme.shadows.float,
   },
   albumCountChip: {
@@ -742,26 +1300,33 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  shelfStrip: {
-    flexDirection: 'row',
-    gap: 4,
-    marginTop: 8,
-    zIndex: 12,
-  },
-  shelfItem: {
-    flex: 1,
+  slideLabelBox: {
     gap: 2,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
     borderRadius: theme.radius.md,
-    minWidth: 0,
+    alignItems: 'center',
+  },
+  slideLabelBoxCompact: {
+    paddingHorizontal: 3,
+    paddingVertical: 4,
   },
   shelfTrackTitle: {
     ...theme.typography.caption,
     fontWeight: '600',
+    textAlign: 'center',
+  },
+  shelfTrackTitleCompact: {
+    fontSize: 11,
+    lineHeight: 15,
   },
   shelfTrackSub: {
     ...theme.typography.micro,
+    textAlign: 'center',
+  },
+  shelfTrackSubCompact: {
+    fontSize: 10,
+    lineHeight: 13,
   },
   fanEmptyStage: {
     alignItems: 'center',
@@ -836,5 +1401,90 @@ const styles = StyleSheet.create({
   darkSubtitle: {
     ...theme.typography.caption,
     color: 'rgba(255, 255, 255, 0.76)',
+  },
+  zoomBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 7, 14, 0.76)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  zoomCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 30,
+    padding: 24,
+    alignItems: 'center',
+    gap: 18,
+    overflow: 'hidden',
+    backgroundColor: '#101420',
+    ...theme.shadows.artwork,
+  },
+  zoomCardLandscape: {
+    flexDirection: 'row',
+    maxWidth: 580,
+    padding: 20,
+    gap: 22,
+  },
+  zoomInfoCol: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 8,
+  },
+  zoomInfoColLandscape: {
+    flex: 1,
+    width: undefined,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    minWidth: 0,
+  },
+  zoomTitle: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  zoomSubtitle: {
+    color: 'rgba(255, 255, 255, 0.74)',
+    fontSize: 14,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  zoomTextLeft: {
+    textAlign: 'left',
+  },
+  zoomActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 8,
+  },
+  zoomActionsLeft: {
+    justifyContent: 'flex-start',
+  },
+  zoomPlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: theme.radius.pill,
+  },
+  zoomPlayBtnText: {
+    color: '#0A0E16',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  zoomCloseBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  zoomCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

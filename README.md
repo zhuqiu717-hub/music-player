@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.1.1-blue)
+![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,8 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.1.1` APK 直接下载（51.99 MB，免登录）**：[TabletMusicPlayer-v1.1.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.1.1/TabletMusicPlayer-v1.1.1.apk)
-- **GitHub Release 发布页**：[Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.0` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.0.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.0/TabletMusicPlayer-v1.2.0.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0)
+- **历史版本**：[Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -132,6 +133,38 @@ npm test -- --watchAll=false
    ```
 
 > **说明**：仓库已通过 `.gitignore` 排除 `assets/audio/`、`assets/covers/` 及 `release-apk/`，CI 构建时会自动生成极小占位资源确保 Metro 正常打包，不向仓库上传任何受版权保护的媒体文件。
+
+---
+
+## 更新日志
+
+### `v1.2.0` (2026-12-26)
+- **后台播放与媒体通知修复**
+  - 修复独立打包 APK 误判为 Expo Go 客户端，导致后台播放与状态栏媒体控制卡片失效的问题
+  - 新增 Android `POST_NOTIFICATIONS` 权限声明与 Android 13+ 运行时通知权限自动申请
+- **歌词引擎与音源解析增强**
+  - 歌词解析全面启用 `adaptiveTolerance` 自适应容差，并升级 L2 本地歌词缓存键至 `v2`
+  - 网易云音乐歌词新增 `ytlrc` / `yromalrc` 逐字翻译与音译字段回退
+  - QQ 音乐 Base64 歌词增加纯 JS UTF-8 解码回退，提升 Hermes 环境兼容性，并补充单元测试（9 套 / 37 项通过）
+  - 播放页与滚动歌词无歌词时统一居中展示「闭上眼睛去欣赏吧」，优化横竖屏无歌词布局一致性
+- **视觉与交互体验升级**
+  - 首页 `LayeredHeroDeck` 重构为 5 张满宽 C 位隆起扇形叠层轮播，接入首屏 10 张、滑动按需追加的懒加载机制
+  - `AmbientBackdrop` 升级为超大外扩（184%）双轨异步旋转漂移流体光幕，彻底消除平移/缩放露出的矩形边线
+  - 增强 `AmbientEdgeGlow` 四边丝绸羽化氛围光强度与暂停态余晖层次
+  - 优化 `ResponsiveShell` 导航栏悬浮视觉样式与布局细节
+
+### `v1.1.1` (2026-12-26)
+- 修复队列播完循环、单曲循环切换逻辑与播放状态同步问题
+- 优化播放队列弹窗（`QueueModal`）交互与音频服务稳定性
+- 补充 `playerStoreLoop` 单元测试（9 套 / 36 项通过）
+
+### `v1.1.0` (2026-12-26)
+- 新增全屏流动专辑墙页面（`album-wall` / `AlbumWallMarquee`）与状态管理
+- 新增自定义 Hero 推荐卡片管理弹窗（`CustomHeroManagerModal` / `customHeroStore`）
+- 优化平板 / 手机多端响应式布局、进度条交互及应用图标与启动图
+
+### `v1.0.0`
+- 首个可用版本：支持插件化多音源直连、本地音频导入与标签解析、逐字歌词引擎、专辑取色流体背景、音乐氛围灯与四套自定义配色主题
 
 ---
 

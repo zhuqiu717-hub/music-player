@@ -97,6 +97,44 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
+function decodeUtf8Bytes(bytes: Uint8Array): string {
+  if (typeof TextDecoder !== 'undefined') {
+    try {
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch {
+      // Hermes 部分版本可能不完整支持 TextDecoder，回退到纯 JS UTF-8 解码
+    }
+  }
+  let out = '';
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i++];
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+      const b1 = bytes[i++];
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+      const b1 = bytes[i++];
+      const b2 = bytes[i++];
+      out += String.fromCharCode(
+        ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+      );
+    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+      const b1 = bytes[i++];
+      const b2 = bytes[i++];
+      const b3 = bytes[i++];
+      const cp =
+        ((b0 & 0x07) << 18) |
+        ((b1 & 0x3f) << 12) |
+        ((b2 & 0x3f) << 6) |
+        (b3 & 0x3f);
+      out += String.fromCodePoint(cp);
+    }
+  }
+  return out;
+}
+
 function decodeBase64Utf8IfNeeded(text: string): string {
   const trimmed = text.trim();
   if (!trimmed || trimmed.includes('[') || !/^[A-Za-z0-9+/=\r\n]+$/.test(trimmed)) {
@@ -119,11 +157,8 @@ function decodeBase64Utf8IfNeeded(text: string): string {
       if (p < out.length) out[p++] = (trip >> 8) & 255;
       if (p < out.length) out[p++] = trip & 255;
     }
-    if (typeof TextDecoder !== 'undefined') {
-      const decoded = new TextDecoder('utf-8').decode(out);
-      return decoded.includes('[') ? decoded : text;
-    }
-    return text;
+    const decoded = decodeUtf8Bytes(out);
+    return decoded.includes('[') ? decoded : text;
   } catch {
     return text;
   }
@@ -713,6 +748,50 @@ export function createQQMusicDirectPlugin(
     async getLyric(item: MusicItem): Promise<LyricData> {
       const songmid = String(item.extra?.songmid || item.id || '').trim();
       if (!songmid) return {};
+      const songid = Number(item.extra?.songid || 0);
+
+      // 优先走新版 musicu GetPlayLyricInfo 接口：可完整返回外语翻译（trans）与罗马音（roma）
+      try {
+        const param: Record<string, unknown> = {
+          songMID: songmid,
+          trans: 1,
+          roma: 1,
+          qrc: 0,
+          crypt: 0,
+          lrc_t: 0,
+          trans_t: 0,
+          roma_t: 0,
+        };
+        if (Number.isSafeInteger(songid) && songid > 0) {
+          param.songID = songid;
+        }
+        const data = await requestMusicu(
+          'music.musichallSong.PlayLyricInfo',
+          'GetPlayLyricInfo',
+          param,
+          readCredential()
+        );
+        const original = decodeHtmlEntities(
+          decodeBase64Utf8IfNeeded(String(data?.lyric || ''))
+        ).trim();
+        const translation = decodeHtmlEntities(
+          decodeBase64Utf8IfNeeded(String(data?.trans || ''))
+        ).trim();
+        const rawRoma = decodeHtmlEntities(
+          decodeBase64Utf8IfNeeded(String(data?.roma || ''))
+        ).trim();
+        const romanization = rawRoma.includes('[') ? rawRoma : '';
+
+        if (original) {
+          return {
+            original,
+            translation: translation || undefined,
+            romanization: romanization || undefined,
+          };
+        }
+      } catch {
+        // 回退至经典 fcg_query_lyric_new.fcg 接口
+      }
 
       const url = buildQueryUrl('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg', {
         songmid,

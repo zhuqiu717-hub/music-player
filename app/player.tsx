@@ -690,9 +690,23 @@ export default function FullScreenPlayer() {
                   </Animated.View>
                 </Animated.View>
 
-                {/* 有词曲展示 60fps 逐字扫光 + 准星定位歌词；矮横屏自动启用 compact 紧凑字号 */}
+                {/* 有词曲展示 60fps 逐字扫光 + 准星定位歌词；无歌词时统一居中展示“闭上眼睛去欣赏吧” */}
                 {isInstrumental ? (
-                  <View style={styles.instrumentalQuietArea} />
+                  <View style={styles.instrumentalQuietArea}>
+                    <Text
+                      style={[
+                        styles.noLyricText,
+                        {
+                          fontSize: scaledFont(
+                            isCompactLandscape ? 16 : 20,
+                            fontScale
+                          ),
+                        },
+                      ]}
+                    >
+                      闭上眼睛去欣赏吧
+                    </Text>
+                  </View>
                 ) : (
                   <LyricView
                     parsedLyric={parsedLyric}
@@ -710,57 +724,50 @@ export default function FullScreenPlayer() {
               </View>
             </View>
           ) : (
-            /* 竖屏/小窗统一布局：补全评论/MV/返回按钮，纯音乐同样保留关闭入口 */
+            /* 竖屏/小窗统一布局：无歌词与有歌词保持完全一致的结构，无歌词时中部居中提示“闭上眼睛去欣赏吧” */
             <View style={styles.portraitBody}>
               <View style={styles.portraitHeader}>
                 <Animated.View
                   style={{
-                    transform: isInstrumental
-                      ? [
-                          { translateY: overlayAnims.portraitInstrumentalShiftY },
-                          { scale: overlayAnims.portraitInstrumentalScale },
-                        ]
-                      : [{ scale: overlayAnims.portraitCompactScale }],
+                    transform: [{ scale: overlayAnims.portraitCompactScale }],
                   }}
                 >
                   <AnimatedAlbumDeck
                     track={currentTrack}
-                    size={isInstrumental ? portraitCoverSize : 68}
+                    size={68}
                     isPlaying={isPlaying}
                     borderRadius={12}
                   />
                 </Animated.View>
-                {!isInstrumental ? (
-                  <Animated.View
+                <Animated.View
+                  style={[
+                    styles.portraitMeta,
+                    {
+                      opacity: metaAnim,
+                      transform: [{ translateY: overlayAnims.metaTranslateY }],
+                    },
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.portraitMeta,
-                      {
-                        opacity: metaAnim,
-                        transform: [{ translateY: overlayAnims.metaTranslateY }],
-                      },
+                      styles.portraitTitle,
+                      { fontSize: scaledFont(18, fontScale) },
                     ]}
+                    numberOfLines={1}
                   >
-                    <Text
-                      style={[
-                        styles.portraitTitle,
-                        { fontSize: scaledFont(18, fontScale) },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {currentTrack.title}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.rightArtist,
-                        { fontSize: scaledFont(13, fontScale) },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {currentTrack.artist}
-                      {currentTrack.album ? ` · ${currentTrack.album}` : ''}
-                    </Text>
-                  </Animated.View>
-                ) : null}
+                    {currentTrack.title}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.rightArtist,
+                      { fontSize: scaledFont(13, fontScale) },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {currentTrack.artist}
+                    {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                  </Text>
+                </Animated.View>
                 <Animated.View
                   pointerEvents={cleanMode ? 'none' : 'auto'}
                   style={[styles.rightActions, { opacity: chromeOpacity }]}
@@ -798,35 +805,16 @@ export default function FullScreenPlayer() {
               </View>
 
               {isInstrumental ? (
-                <Animated.View
-                  style={[
-                    styles.portraitInstrumentalMeta,
-                    {
-                      opacity: metaAnim,
-                      transform: [{ translateY: overlayAnims.metaTranslateY }],
-                    },
-                  ]}
-                >
+                <View style={styles.portraitNoLyricArea}>
                   <Text
                     style={[
-                      styles.rightTitle,
-                      { fontSize: scaledFont(24, fontScale) },
+                      styles.noLyricText,
+                      { fontSize: scaledFont(16, fontScale) },
                     ]}
-                    numberOfLines={2}
                   >
-                    {currentTrack.title}
+                    闭上眼睛去欣赏吧
                   </Text>
-                  <Text
-                    style={[
-                      styles.rightArtist,
-                      { fontSize: scaledFont(14, fontScale) },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {currentTrack.artist}
-                    {currentTrack.album ? ` · ${currentTrack.album}` : ''}
-                  </Text>
-                </Animated.View>
+                </View>
               ) : (
                 <View style={styles.portraitLyricArea}>
                   <LyricView
@@ -1044,6 +1032,9 @@ const styles = StyleSheet.create({
   },
   instrumentalQuietArea: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
   },
   portraitBody: {
     flex: 1,
@@ -1070,6 +1061,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+  },
+  portraitNoLyricArea: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.xl,
+  },
+  noLyricText: {
+    color: 'rgba(255, 255, 255, 0.56)',
+    fontWeight: '500',
+    letterSpacing: 0.4,
+    textAlign: 'center',
   },
   portraitLyricArea: {
     flex: 1,

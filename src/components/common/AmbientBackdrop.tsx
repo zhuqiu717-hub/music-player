@@ -19,8 +19,9 @@ interface AmbientBackdropProps {
 }
 
 /**
- * 统一无边界高饱和流体氛围画布：
- * 切歌时新旧封面氛围与极端提取的主色/撞色柔和交融，彻底去灰、视觉冲击力更强。
+ * 无边界高饱和流体氛围画布：
+ * - 底层虚化专辑封面 + 两层超大外扩（184% 尺寸）异步旋转漂移双色流体光幕；
+ * - 所有动态图层四边均远超屏幕边界，彻底杜绝平移/缩放露出矩形色块边线的问题。
  */
 export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   artworkUri,
@@ -34,35 +35,57 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   const [prevArtwork, setPrevArtwork] = useState<string | undefined>(undefined);
   const [activeArtwork, setActiveArtwork] = useState<string | undefined>(artworkUri);
   const fadeAnim = useRef(new Animated.Value(1)).current;
-  // Apple Music 流体呼吸漂移（纯原生驱动，后台自动暂停）
-  const meshDrift = useRef(new Animated.Value(0)).current;
+  // 双轨异步缓慢流动（纯原生驱动，后台自动暂停）
+  const driftA = useRef(new Animated.Value(0)).current;
+  const driftB = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (!isAppActive) {
-      meshDrift.stopAnimation();
+      driftA.stopAnimation();
+      driftB.stopAnimation();
       return;
     }
-    const loop = Animated.loop(
+    const loopA = Animated.loop(
       Animated.sequence([
-        Animated.timing(meshDrift, {
+        Animated.timing(driftA, {
           toValue: 1,
-          duration: 9500,
+          duration: 10500,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
-        Animated.timing(meshDrift, {
+        Animated.timing(driftA, {
           toValue: 0,
-          duration: 9500,
+          duration: 10500,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
       ])
     );
-    loop.start();
-    return () => loop.stop();
-  }, [meshDrift, isAppActive]);
+    const loopB = Animated.loop(
+      Animated.sequence([
+        Animated.timing(driftB, {
+          toValue: 1,
+          duration: 14500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(driftB, {
+          toValue: 0,
+          duration: 14500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loopA.start();
+    loopB.start();
+    return () => {
+      loopA.stop();
+      loopB.stop();
+    };
+  }, [driftA, driftB, isAppActive]);
 
-  const targetOpacity = isPlayer ? 0.84 : 0.88;
+  const targetOpacity = isPlayer ? 0.86 : 0.88;
 
   const animStyles = useMemo(
     () => ({
@@ -70,44 +93,60 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
         inputRange: [0, 1],
         outputRange: [0, targetOpacity],
       }),
-      imgScale: meshDrift.interpolate({
+      imgScale: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [1.26, 1.38],
+        outputRange: [1.38, 1.54],
       }),
-      imgTx: meshDrift.interpolate({
+      imgTx: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [-16, 18],
+        outputRange: [-14, 16],
       }),
-      imgTy: meshDrift.interpolate({
+      imgTy: driftB.interpolate({
         inputRange: [0, 1],
-        outputRange: [12, -16],
+        outputRange: [12, -14],
       }),
-      orb1Tx: meshDrift.interpolate({
+      imgRotate: driftB.interpolate({
         inputRange: [0, 1],
-        outputRange: [-46, 56],
+        outputRange: ['-2.5deg', '2.5deg'],
       }),
-      orb1Ty: meshDrift.interpolate({
+      wave1Tx: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [34, -40],
+        outputRange: [-28, 32],
       }),
-      orb1Scale: meshDrift.interpolate({
+      wave1Ty: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [1.02, 1.24],
+        outputRange: [22, -26],
       }),
-      orb2Tx: meshDrift.interpolate({
+      wave1Scale: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [44, -48],
+        outputRange: [1.08, 1.26],
       }),
-      orb2Ty: meshDrift.interpolate({
+      wave1Rotate: driftA.interpolate({
         inputRange: [0, 1],
-        outputRange: [-28, 36],
+        outputRange: ['-11deg', '11deg'],
       }),
-      orb2Scale: meshDrift.interpolate({
+      wave2Tx: driftB.interpolate({
         inputRange: [0, 1],
-        outputRange: [1.14, 0.96],
+        outputRange: [26, -30],
+      }),
+      wave2Ty: driftB.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-20, 24],
+      }),
+      wave2Scale: driftB.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1.22, 1.06],
+      }),
+      wave2Rotate: driftB.interpolate({
+        inputRange: [0, 1],
+        outputRange: ['12deg', '-10deg'],
+      }),
+      wave2Opacity: driftB.interpolate({
+        inputRange: [0, 0.5, 1],
+        outputRange: [0.42, 0.7, 0.42],
       }),
     }),
-    [fadeAnim, meshDrift, targetOpacity]
+    [fadeAnim, driftA, driftB, targetOpacity]
   );
 
   useEffect(() => {
@@ -138,7 +177,7 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
       {prevArtwork ? (
         <Image
           source={{ uri: prevArtwork }}
-          blurRadius={Platform.OS === 'web' ? 54 : 38}
+          blurRadius={Platform.OS === 'web' ? 54 : 40}
           resizeMode="cover"
           style={[
             StyleSheet.absoluteFill,
@@ -151,7 +190,7 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
       {activeArtwork ? (
         <Animated.Image
           source={{ uri: activeArtwork }}
-          blurRadius={Platform.OS === 'web' ? 68 : 48}
+          blurRadius={Platform.OS === 'web' ? 68 : 50}
           resizeMode="cover"
           style={[
             StyleSheet.absoluteFill,
@@ -162,84 +201,100 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
                 { scale: animStyles.imgScale },
                 { translateX: animStyles.imgTx },
                 { translateY: animStyles.imgTy },
+                { rotate: animStyles.imgRotate },
               ],
             },
           ]}
         />
       ) : null}
 
-      {/* 全屏柔和双色斜向光洗（避免 Android 无模糊实心圆形产生生硬圆弧边界） */}
+      {/* 超大外扩（184% 尺寸）异步旋转流体光幕 1：四边远超屏幕外，丝滑无任何方块硬边 */}
       <Animated.View
         pointerEvents="none"
         style={[
-          StyleSheet.absoluteFill,
+          styles.oversizedFluidLayer,
           {
-            opacity: 0.55,
+            opacity: 0.74,
             transform: [
-              { scale: animStyles.orb1Scale },
-              { translateX: animStyles.orb1Tx },
-              { translateY: animStyles.orb1Ty },
+              { translateX: animStyles.wave1Tx },
+              { translateY: animStyles.wave1Ty },
+              { rotate: animStyles.wave1Rotate },
+              { scale: animStyles.wave1Scale },
             ],
           },
         ]}
       >
         <LinearGradient
-          colors={[auraColor, 'rgba(0, 0, 0, 0)', secondaryColor]}
-          locations={[0, 0.52, 1]}
-          start={{ x: 0.05, y: 0.05 }}
-          end={{ x: 0.95, y: 0.95 }}
+          colors={[
+            'rgba(0, 0, 0, 0)',
+            auraColor,
+            'rgba(0, 0, 0, 0)',
+            secondaryColor,
+            'rgba(0, 0, 0, 0)',
+          ]}
+          locations={[0.04, 0.28, 0.52, 0.76, 0.96]}
+          start={{ x: 0.08, y: 0.06 }}
+          end={{ x: 0.92, y: 0.94 }}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
 
+      {/* 超大外扩（184% 尺寸）异步反向流体光幕 2：呼吸明暗交错，增强 Apple Music 级流动层次 */}
       <Animated.View
         pointerEvents="none"
         style={[
-          StyleSheet.absoluteFill,
+          styles.oversizedFluidLayer,
           {
-            opacity: 0.36,
+            opacity: animStyles.wave2Opacity,
             transform: [
-              { scale: animStyles.orb2Scale },
-              { translateX: animStyles.orb2Tx },
-              { translateY: animStyles.orb2Ty },
+              { translateX: animStyles.wave2Tx },
+              { translateY: animStyles.wave2Ty },
+              { rotate: animStyles.wave2Rotate },
+              { scale: animStyles.wave2Scale },
             ],
           },
         ]}
       >
         <LinearGradient
-          colors={[secondaryColor, 'rgba(0, 0, 0, 0)', auraColor]}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0.92, y: 0.08 }}
-          end={{ x: 0.08, y: 0.92 }}
+          colors={[
+            'rgba(0, 0, 0, 0)',
+            secondaryColor,
+            'rgba(0, 0, 0, 0)',
+            auraColor,
+            'rgba(0, 0, 0, 0)',
+          ]}
+          locations={[0.05, 0.3, 0.54, 0.78, 0.95]}
+          start={{ x: 0.9, y: 0.08 }}
+          end={{ x: 0.1, y: 0.92 }}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
 
-      {/* 极轻暗角保护白色歌词可读性，不再用厚重灰黑压死专辑色彩 */}
+      {/* 极轻暗角保护白色歌词可读性 */}
       <LinearGradient
         colors={
           isPlayer
             ? [
-                'rgba(6, 10, 18, 0.14)',
-                'rgba(6, 10, 18, 0.26)',
-                'rgba(4, 8, 15, 0.62)',
+                'rgba(6, 10, 18, 0.12)',
+                'rgba(6, 10, 18, 0.22)',
+                'rgba(4, 8, 15, 0.58)',
               ]
             : [
-                'rgba(8, 12, 20, 0.12)',
-                'rgba(8, 12, 20, 0.24)',
-                'rgba(5, 8, 14, 0.56)',
+                'rgba(8, 12, 20, 0.10)',
+                'rgba(8, 12, 20, 0.20)',
+                'rgba(5, 8, 14, 0.52)',
               ]
         }
         locations={[0, 0.55, 1]}
         style={StyleSheet.absoluteFill}
       />
 
-      {/* 来自封面极端取色的斜向浓郁主色光洗 */}
+      {/* 全屏静态斜向柔和光洗，统一整体氛围色调 */}
       <LinearGradient
         colors={[auraColor, 'rgba(255, 255, 255, 0)', secondaryColor]}
         start={{ x: 0.04, y: 0.02 }}
         end={{ x: 0.96, y: 0.98 }}
-        style={[StyleSheet.absoluteFill, { opacity: 0.42 }]}
+        style={[StyleSheet.absoluteFill, { opacity: 0.46 }]}
       />
     </View>
   );
@@ -247,6 +302,13 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
 
 const styles = StyleSheet.create({
   blurredImage: {
-    transform: [{ scale: 1.28 }],
+    transform: [{ scale: 1.4 }],
+  },
+  oversizedFluidLayer: {
+    position: 'absolute',
+    top: '-42%',
+    left: '-42%',
+    right: '-42%',
+    bottom: '-42%',
   },
 });

@@ -415,8 +415,12 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
           return { isInstrumental: true };
         }
         const original = String(body?.lrc?.lyric || '').trim();
-        const translation = String(body?.tlyric?.lyric || '').trim();
-        const romanization = String(body?.romalrc?.lyric || '').trim();
+        const translation = String(
+          body?.tlyric?.lyric || body?.ytlrc?.lyric || ''
+        ).trim();
+        const romanization = String(
+          body?.romalrc?.lyric || body?.yromalrc?.lyric || ''
+        ).trim();
         const yrc = String(body?.yrc?.lyric || '').trim();
         if (!original && !yrc) return {};
 
