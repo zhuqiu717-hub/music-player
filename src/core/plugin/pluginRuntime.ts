@@ -41,6 +41,7 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
     'getDailySwipeTracks',
     'getDailySwipeCategories',
     'getHeartRecommendTracks',
+    'toggleFavoriteTrack',
     'getComments',
     'getMvUrl',
   ];

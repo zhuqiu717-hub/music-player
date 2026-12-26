@@ -40,7 +40,7 @@ const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfie
 const PAGE_SIZE = 10;
 const LOAD_MORE_THRESHOLD = 3;
 const VISIBLE_SLOTS = 5;
-const MAX_INLINE_CUSTOM_SHELVES = 4;
+const MAX_INLINE_CUSTOM_SHELVES = 2;
 const DOUBLE_TAP_WINDOW_MS = 270;
 
 export interface HeroDeckItem {

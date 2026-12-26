@@ -729,28 +729,30 @@ export function CustomHeroManagerModal({
                 </View>
               ) : (
                 <>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.chipScroll}
-                    contentContainerStyle={styles.chipScrollContent}
-                  >
-                    {playlists.map((pl) => {
-                      const plKey = buildPlaylistKey(pl.pluginId, pl.id);
-                      const isSelected =
-                        activePlaylist &&
-                        buildPlaylistKey(activePlaylist.pluginId, activePlaylist.id) === plKey;
-                      return (
-                        <FramelessButton
-                          key={plKey}
-                          label={pl.name}
-                          size="sm"
-                          active={Boolean(isSelected)}
-                          onPress={() => setSelectedPlaylistKey(plKey)}
-                        />
-                      );
-                    })}
-                  </ScrollView>
+                  <View style={styles.chipScrollWrap}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.chipScroll}
+                      contentContainerStyle={styles.chipScrollContent}
+                    >
+                      {playlists.map((pl) => {
+                        const plKey = buildPlaylistKey(pl.pluginId, pl.id);
+                        const isSelected =
+                          activePlaylist &&
+                          buildPlaylistKey(activePlaylist.pluginId, activePlaylist.id) === plKey;
+                        return (
+                          <FramelessButton
+                            key={plKey}
+                            label={pl.name}
+                            size="sm"
+                            active={Boolean(isSelected)}
+                            onPress={() => setSelectedPlaylistKey(plKey)}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
 
                   <View style={styles.subToolbar}>
                     <View style={styles.viewToggleRow}>
@@ -1063,11 +1065,18 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: theme.spacing.sm,
   },
+  chipScrollWrap: {
+    height: 42,
+    flexShrink: 0,
+    justifyContent: 'center',
+  },
   chipScroll: {
     flexGrow: 0,
+    flexShrink: 0,
   },
   chipScrollContent: {
     gap: 6,
+    alignItems: 'center',
     paddingVertical: 2,
   },
   subToolbar: {

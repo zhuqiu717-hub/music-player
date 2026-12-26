@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { useResponsive } from '@/hooks/useResponsive';
 import { MAX_RECENT_PLAYED } from '@/store/recentPlayedStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
@@ -22,7 +23,10 @@ export const RecentPlayedSection = React.memo(function RecentPlayedSection({
   onOpenList,
   onQuickPlay,
 }: RecentPlayedSectionProps) {
+  const { isTablet } = useResponsive();
   const { colors, fontScale } = useAppTheme();
+  const mosaicBoxSize = isTablet ? 78 : 66;
+  const mosaicTileSize = isTablet ? 36 : 30;
 
   const previewCovers = useMemo(
     () =>
@@ -79,17 +83,28 @@ export const RecentPlayedSection = React.memo(function RecentPlayedSection({
         onPress={onOpenList}
         style={({ pressed }) => [
           styles.framelessFolderRow,
+          !isTablet && styles.framelessFolderRowCompact,
           pressed && { opacity: 0.78, transform: [{ scale: 0.99 }] },
         ]}
       >
-        <View style={styles.folderMosaic}>
+        <View
+          style={[
+            styles.folderMosaic,
+            { width: mosaicBoxSize, height: mosaicBoxSize },
+          ]}
+        >
           {previewCovers.length > 0 ? (
-            <View style={styles.mosaicGrid}>
+            <View
+              style={[
+                styles.mosaicGrid,
+                { width: mosaicBoxSize, height: mosaicBoxSize },
+              ]}
+            >
               {[0, 1, 2, 3].map((slotIdx) => (
                 <CoverArtwork
                   key={slotIdx}
                   uri={previewCovers[slotIdx] || previewCovers[0]}
-                  size={36}
+                  size={mosaicTileSize}
                   borderRadius={6}
                   dark={colors.isDark}
                 />
@@ -99,10 +114,14 @@ export const RecentPlayedSection = React.memo(function RecentPlayedSection({
             <View
               style={[
                 styles.folderIconFallback,
-                { backgroundColor: colors.accentSoft },
+                {
+                  width: mosaicBoxSize,
+                  height: mosaicBoxSize,
+                  backgroundColor: colors.accentSoft,
+                },
               ]}
             >
-              <Ionicons name="time-outline" size={28} color={colors.accent} />
+              <Ionicons name="time-outline" size={26} color={colors.accent} />
             </View>
           )}
         </View>
@@ -114,13 +133,17 @@ export const RecentPlayedSection = React.memo(function RecentPlayedSection({
                 styles.folderTitle,
                 {
                   color: colors.textPrimary,
-                  fontSize: scaledFont(17, fontScale),
+                  fontSize: scaledFont(isTablet ? 17 : 15.5, fontScale),
                 },
               ]}
+              numberOfLines={1}
             >
               最近播放的歌曲
             </Text>
-            <Text style={[styles.folderCountInline, { color: colors.accent }]}>
+            <Text
+              style={[styles.folderCountInline, { color: colors.accent }]}
+              numberOfLines={1}
+            >
               {tracks.length} 首
             </Text>
           </View>
@@ -138,24 +161,27 @@ export const RecentPlayedSection = React.memo(function RecentPlayedSection({
           </Text>
         </View>
 
-        {tracks.length > 0 ? (
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onQuickPlay();
-            }}
-            hitSlop={8}
-            style={[
-              styles.quickPlayBtn,
-              { backgroundColor: colors.accentSoft },
-            ]}
-            accessibilityLabel="播放最近播放列表"
-          >
-            <Ionicons name="play" size={15} color={colors.accent} />
-          </Pressable>
-        ) : null}
+        <View style={styles.rightActions}>
+          {tracks.length > 0 ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onQuickPlay();
+              }}
+              hitSlop={8}
+              style={[
+                styles.quickPlayBtn,
+                !isTablet && styles.quickPlayBtnCompact,
+                { backgroundColor: colors.accentSoft },
+              ]}
+              accessibilityLabel="播放最近播放列表"
+            >
+              <Ionicons name="play" size={14} color={colors.accent} />
+            </Pressable>
+          ) : null}
 
-        <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </View>
       </Pressable>
     </View>
   );
@@ -185,11 +211,15 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: 2,
   },
+  framelessFolderRowCompact: {
+    gap: 12,
+  },
   folderMosaic: {
     width: 78,
     height: 78,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   mosaicGrid: {
     width: 78,
@@ -211,23 +241,33 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 4,
+    overflow: 'hidden',
   },
   folderTitleRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 10,
+    gap: 6,
+    minWidth: 0,
   },
   folderTitle: {
     fontWeight: '700',
     letterSpacing: -0.2,
+    flexShrink: 1,
   },
   folderCountInline: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   folderPreview: {
     ...theme.typography.caption,
+  },
+  rightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
   quickPlayBtn: {
     width: 34,
@@ -235,5 +275,10 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  quickPlayBtnCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
 });

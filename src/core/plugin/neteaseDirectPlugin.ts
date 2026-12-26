@@ -815,6 +815,52 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
       return ordered;
     },
 
+    async toggleFavoriteTrack(item: MusicItem, like: boolean): Promise<boolean> {
+      const cookie = hasValidCookie();
+      if (!cookie) {
+        throw new Error('请先在设置中扫码登录网易云音乐，再操作「我喜欢的音乐」');
+      }
+
+      const songId = Number(item.extra?.songId || item.id);
+      if (!Number.isSafeInteger(songId) || songId <= 0) {
+        throw new Error('缺少有效的网易云歌曲 ID');
+      }
+
+      try {
+        await callWeapi(
+          'radio/like',
+          {
+            alg: 'itembased',
+            trackId: songId,
+            like,
+            time: '3',
+          },
+          cookie
+        );
+        return like;
+      } catch (err) {
+        if (isAuthExpiredError(err)) throw err;
+      }
+
+      // 兜底：通过「我喜欢的音乐」歌单直接增删曲目
+      const playlists = await this.getUserPlaylists!();
+      const favPlaylist = playlists.find((p) => p.category === 'favorite');
+      if (!favPlaylist) {
+        throw new Error('未找到你的网易云「我喜欢的音乐」歌单');
+      }
+      await callWeapi(
+        'playlist/manipulate/tracks',
+        {
+          op: like ? 'add' : 'del',
+          pid: Number(favPlaylist.id),
+          trackIds: JSON.stringify([songId]),
+          imme: 'true',
+        },
+        cookie
+      );
+      return like;
+    },
+
     async getComments(item: MusicItem): Promise<TrackComment[]> {
       const songId = Number(item.extra?.songId || item.id);
       if (!Number.isSafeInteger(songId) || songId <= 0) return [];

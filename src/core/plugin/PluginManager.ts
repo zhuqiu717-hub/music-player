@@ -537,6 +537,18 @@ export class PluginManager {
       return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
     });
   }
+
+  async safeToggleFavoriteTrack(
+    item: MusicItem,
+    like: boolean
+  ): Promise<SafePluginCallResult<boolean>> {
+    return this.runIsolated(item.pluginId, 'toggleFavoriteTrack', async (plugin) => {
+      if (typeof plugin.toggleFavoriteTrack !== 'function') {
+        throw new Error('该音源插件暂不支持直接写入「我喜欢」歌单');
+      }
+      return Boolean(await plugin.toggleFavoriteTrack(item, like));
+    });
+  }
   async safeStartQrLogin(
     pluginId: string
   ): Promise<SafePluginCallResult<PluginQrLoginSession>> {

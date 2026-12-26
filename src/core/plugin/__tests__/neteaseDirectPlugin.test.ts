@@ -290,6 +290,10 @@ describe('NetEase Direct Plugin & Weapi Crypto', () => {
         });
       }
 
+      if (url.includes('/weapi/radio/like')) {
+        return mockFetchResp({ code: 200 });
+      }
+
       return mockFetchResp({ code: 200, data: [] });
     }) as typeof fetch;
 
@@ -318,5 +322,13 @@ describe('NetEase Direct Plugin & Weapi Crypto', () => {
     expect(heartRes.data?.[0].extra?.tag).toBe('红心推荐');
     expect(heartRes.data?.some((t) => t.title === '晴天')).toBe(true);
     expect(heartRes.data?.some((t) => t.title === '红心相似曲')).toBe(true);
+
+    // 4. 加入 / 移出「我喜欢的音乐」
+    const likeRes = await manager.safeToggleFavoriteTrack(heartRes.data![0], true);
+    expect(likeRes.ok).toBe(true);
+    expect(likeRes.data).toBe(true);
+    const unlikeRes = await manager.safeToggleFavoriteTrack(heartRes.data![0], false);
+    expect(unlikeRes.ok).toBe(true);
+    expect(unlikeRes.data).toBe(false);
   });
 });

@@ -21,6 +21,11 @@ interface LibraryStoreState {
     playlistId: string,
     forceRefresh?: boolean
   ) => Promise<MusicItem[]>;
+  applyLocalFavoriteToggle: (
+    pluginId: string,
+    track: MusicItem,
+    liked: boolean
+  ) => void;
   prunePluginCaches: (pluginId: string) => void;
   clearErrors: () => void;
 }
@@ -108,6 +113,51 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       };
     });
     return cached ?? [];
+  },
+
+  applyLocalFavoriteToggle: (pluginId, track, liked) => {
+    set((state) => {
+      const fav = state.playlists.find(
+        (p) => p.pluginId === pluginId && p.category === 'favorite'
+      );
+      if (!fav) return state;
+      const key = buildPlaylistKey(fav.pluginId, fav.id);
+      const existing = state.tracksByKey[key];
+      let nextTracks: MusicItem[] | undefined = existing;
+      let delta = 0;
+
+      if (existing) {
+        const alreadyIn = existing.some(
+          (t) => t.id === track.id && t.pluginId === track.pluginId
+        );
+        if (liked && !alreadyIn) {
+          nextTracks = [track, ...existing];
+          delta = 1;
+        } else if (!liked && alreadyIn) {
+          nextTracks = existing.filter(
+            (t) => !(t.id === track.id && t.pluginId === track.pluginId)
+          );
+          delta = -1;
+        }
+      } else {
+        delta = liked ? 1 : -1;
+      }
+
+      const nextPlaylists = state.playlists.map((p) => {
+        if (p.id === fav.id && p.pluginId === fav.pluginId) {
+          const nextCount = Math.max(0, (p.trackCount ?? 0) + delta);
+          return { ...p, trackCount: nextCount };
+        }
+        return p;
+      });
+
+      return {
+        playlists: nextPlaylists,
+        tracksByKey: nextTracks
+          ? { ...state.tracksByKey, [key]: nextTracks }
+          : state.tracksByKey,
+      };
+    });
   },
 
   prunePluginCaches: (pluginId) => {

@@ -154,11 +154,12 @@ export interface MusicPlugin {
   getUserPlaylists?(): Promise<PlaylistItem[]>;
   getPlaylistTracks?(playlistId: string, page?: number): Promise<MusicItem[]>;
 
-  // 个性化推荐能力（可选实现：日推 30 首、每日刷歌电台流、电台分类列表、红心/心动推荐）
+  // 个性化推荐能力（可选实现：日推 30 首、每日刷歌电台流、电台分类列表、红心/心动推荐、加入/移出我喜欢）
   getDailyRecommendTracks?(): Promise<MusicItem[]>;
   getDailySwipeTracks?(firstPlay?: boolean, stationId?: string): Promise<MusicItem[]>;
   getDailySwipeCategories?(): Promise<RadioCategoryGroup[]>;
   getHeartRecommendTracks?(): Promise<MusicItem[]>;
+  toggleFavoriteTrack?(item: MusicItem, like: boolean): Promise<boolean>;
 
   // 评论区与 MV 链接（可选实现）
   getComments?(item: MusicItem): Promise<TrackComment[]>;

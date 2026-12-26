@@ -1,5 +1,12 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { theme } from '@/theme/tokens';
@@ -16,7 +23,7 @@ interface DiscoveryCardProps {
   subtitle: string;
   onPress: () => void;
   rightSlot?: React.ReactNode;
-  style?: object;
+  style?: StyleProp<ViewStyle>;
 }
 
 const DiscoveryCard = React.memo(function DiscoveryCard({
@@ -52,11 +59,16 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
       <View style={styles.topRow}>
         <View style={[styles.badge, { backgroundColor: badgeBg }]}>
           <Ionicons name={badgeIcon} size={13} color={badgeIconColor} />
-          <Text style={[styles.badgeText, { color: badgeTextColor }]}>
+          <Text
+            style={[styles.badgeText, { color: badgeTextColor }]}
+            numberOfLines={1}
+          >
             {badgeText}
           </Text>
         </View>
-        {rightSlot ?? (
+        {rightSlot !== undefined ? (
+          rightSlot
+        ) : (
           <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
         )}
       </View>
@@ -169,11 +181,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(79, 70, 229, 0.14)'}
             badgeIcon="sparkles"
             badgeIconColor={colors.isDark ? '#A5B4FC' : '#4F46E5'}
-            badgeText={`${todayDateLabel} · DAILY 30`}
+            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
             badgeTextColor={colors.isDark ? '#E0E7FF' : '#4338CA'}
             title="每日推荐 30 首"
-            subtitle="QQ 音乐个性化日推 · 3D 专辑与列表畅听"
+            subtitle={isTablet ? 'QQ 音乐个性化日推 · 3D 专辑与列表畅听' : 'QQ 音乐专属日推'}
             onPress={onOpenQqDaily30}
+            style={!isTablet && styles.cardCompact}
           />
           <DiscoveryCard
             colorsGradient={
@@ -184,11 +197,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(219, 39, 119, 0.14)'}
             badgeIcon="radio"
             badgeIconColor={colors.isDark ? '#F9A8D4' : '#DB2777'}
-            badgeText="DAILY SWIPE · 猜你喜欢"
+            badgeText={isTablet ? 'DAILY SWIPE · 猜你喜欢' : '猜你喜欢'}
             badgeTextColor={colors.isDark ? '#FCE7F3' : '#BE185D'}
             title="每日刷歌"
-            subtitle="猜你喜欢 · 心情 · 场景 · 曲风多分类随心刷"
+            subtitle="上滑无限刷歌"
             onPress={onOpenQqDailySwipe}
+            style={!isTablet && styles.cardCompact}
           />
         </View>
       ) : null}
@@ -205,11 +219,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(225, 29, 72, 0.14)'}
               badgeIcon="sparkles"
               badgeIconColor={colors.isDark ? '#FDA4AF' : '#E11D48'}
-              badgeText={`${todayDateLabel} · DAILY 30`}
+              badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
               badgeTextColor={colors.isDark ? '#FFE4E6' : '#BE123C'}
               title="每日推荐 30 首"
-              subtitle="网易云个性化日推 · 3D 专辑与排序列表"
+              subtitle={isTablet ? '网易云个性化日推 · 3D 专辑与排序列表' : '网易云专属日推'}
               onPress={onOpenNeteaseDaily30}
+              style={!isTablet && styles.cardCompact}
             />
             <DiscoveryCard
               colorsGradient={
@@ -220,11 +235,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(234, 88, 12, 0.14)'}
               badgeIcon="radio"
               badgeIconColor={colors.isDark ? '#FDBA74' : '#EA580C'}
-              badgeText="DAILY SWIPE · 私人漫游"
+              badgeText={isTablet ? 'DAILY SWIPE · 私人漫游' : '私人漫游'}
               badgeTextColor={colors.isDark ? '#FFEDD5' : '#C2410C'}
               title="日推刷歌"
-              subtitle="上滑无限漫游网易云日推电台"
+              subtitle="上滑无限刷歌"
               onPress={onOpenNeteaseDailySwipe}
+              style={!isTablet && styles.cardCompact}
             />
             {isTablet ? (
               <DiscoveryCard
@@ -237,9 +253,9 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
           {!isTablet ? (
             <DiscoveryCard
               {...heartCardProps}
-              badgeText="HEART MODE · 网易云心动推荐"
-              subtitle="基于你红心收藏的「我喜欢的音乐」实时延展心动歌单"
-              style={styles.compactHeartCard}
+              badgeText="心动模式 · 网易云"
+              subtitle="基于你红心收藏的「我喜欢的音乐」实时延展"
+              style={[styles.cardCompact, styles.compactHeartCard]}
             />
           ) : null}
         </View>
@@ -268,11 +284,16 @@ const styles = StyleSheet.create({
     gap: 6,
     overflow: 'hidden',
   },
+  cardCompact: {
+    paddingHorizontal: 13,
+    paddingVertical: 13,
+    borderRadius: 20,
+  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   badge: {
     flexDirection: 'row',
@@ -281,11 +302,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: theme.radius.pill,
+    flexShrink: 1,
+    minWidth: 0,
   },
   badgeText: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 0.5,
+    letterSpacing: 0.3,
+    flexShrink: 1,
   },
   title: {
     fontWeight: '800',

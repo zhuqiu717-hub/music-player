@@ -29,10 +29,7 @@ import {
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useResponsive } from '@/hooks/useResponsive';
 import { setKeepScreenOn } from '@/services/audio/androidMediaNotification';
-import {
-  buildCustomTrackEntryId,
-  useCustomHeroStore,
-} from '@/store/customHeroStore';
+import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
@@ -115,16 +112,46 @@ export default function DailySwipeScreen() {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
 
-  const shelves = useCustomHeroStore((s) => s.shelves);
-  const activeHeroSelection = useCustomHeroStore((s) => s.activeSelection);
-  const addTrackToShelf = useCustomHeroStore((s) => s.addTrack);
-  const removeEntryFromShelf = useCustomHeroStore((s) => s.removeEntry);
-
-  const targetShelf = useMemo(
-    () =>
-      shelves.find((s) => s.id === activeHeroSelection) ?? shelves[0] ?? null,
-    [shelves, activeHeroSelection]
+  const playlists = useLibraryStore((s) => s.playlists);
+  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
+  const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
+  const applyLocalFavoriteToggle = useLibraryStore(
+    (s) => s.applyLocalFavoriteToggle
   );
+
+  const platformFavoritePlaylist = useMemo(
+    () =>
+      playlists.find(
+        (p) => p.pluginId === sourcePluginId && p.category === 'favorite'
+      ) ?? null,
+    [playlists, sourcePluginId]
+  );
+
+  useEffect(() => {
+    if (platformFavoritePlaylist) {
+      void fetchPlaylistTracks(
+        platformFavoritePlaylist.pluginId,
+        platformFavoritePlaylist.id
+      );
+    }
+  }, [platformFavoritePlaylist, fetchPlaylistTracks]);
+
+  const favoriteTracks = useMemo(() => {
+    if (!platformFavoritePlaylist) return [];
+    return (
+      tracksByKey[
+        buildPlaylistKey(
+          platformFavoritePlaylist.pluginId,
+          platformFavoritePlaylist.id
+        )
+      ] ?? []
+    );
+  }, [platformFavoritePlaylist, tracksByKey]);
+
+  const [optimisticLikedMap, setOptimisticLikedMap] = useState<
+    Record<string, boolean>
+  >({});
+  const [likingBusy, setLikingBusy] = useState(false);
 
   const [tracks, setTracks] = useState<MusicItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -507,28 +534,46 @@ export default function DailySwipeScreen() {
     [cardTranslateY, handleNextSwipe, handlePrevSwipe]
   );
 
-  const isSavedInShelf = useMemo(() => {
-    if (!activeTrack || !targetShelf) return false;
-    const entryId = buildCustomTrackEntryId(activeTrack);
-    return targetShelf.entries.some((e) => e.entryId === entryId);
-  }, [activeTrack, targetShelf]);
+  const isFavoriteTrack = useMemo(() => {
+    if (!activeTrack) return false;
+    const trackKey = `${activeTrack.pluginId}::${activeTrack.id}`;
+    if (typeof optimisticLikedMap[trackKey] === 'boolean') {
+      return optimisticLikedMap[trackKey];
+    }
+    return favoriteTracks.some(
+      (t) => t.id === activeTrack.id && t.pluginId === activeTrack.pluginId
+    );
+  }, [activeTrack, optimisticLikedMap, favoriteTracks]);
 
-  const handleToggleSaveToShelf = useCallback(async () => {
-    if (!activeTrack || !targetShelf) return;
-    const entryId = buildCustomTrackEntryId(activeTrack);
-    if (isSavedInShelf) {
-      await removeEntryFromShelf(targetShelf.id, entryId);
-      showToast(`已从「${targetShelf.name}」移出`);
-    } else {
-      await addTrackToShelf(targetShelf.id, activeTrack);
-      showToast(`已收进「${targetShelf.name}」`);
+  const handleToggleFavorite = useCallback(async () => {
+    if (!activeTrack || likingBusy) return;
+    const nextLiked = !isFavoriteTrack;
+    const trackKey = `${activeTrack.pluginId}::${activeTrack.id}`;
+    setLikingBusy(true);
+    try {
+      const res = await pluginManager.safeToggleFavoriteTrack(
+        activeTrack,
+        nextLiked
+      );
+      if (!res.ok) {
+        showToast(res.error || '写入「我喜欢」失败，请确认账号已登录');
+        return;
+      }
+      setOptimisticLikedMap((prev) => ({ ...prev, [trackKey]: nextLiked }));
+      applyLocalFavoriteToggle(activeTrack.pluginId, activeTrack, nextLiked);
+      const platformName = isNetease ? '网易云「我喜欢的音乐」' : 'QQ 音乐「我喜欢」';
+      showToast(
+        nextLiked ? `已加入${platformName}` : `已从${platformName}移出`
+      );
+    } finally {
+      setLikingBusy(false);
     }
   }, [
     activeTrack,
-    targetShelf,
-    isSavedInShelf,
-    removeEntryFromShelf,
-    addTrackToShelf,
+    likingBusy,
+    isFavoriteTrack,
+    applyLocalFavoriteToggle,
+    isNetease,
     showToast,
   ]);
 
@@ -629,64 +674,6 @@ export default function DailySwipeScreen() {
           <Text style={styles.topRefreshText}>换一批</Text>
         </Pressable>
       </View>
-
-      {/* QQ 音乐刷歌快捷分类条（点击“全部分类”展开 10 大官方分组电台） */}
-      {supportsCategories && radioGroups.length > 0 ? (
-        <View
-          style={[
-            styles.categoryStripWrap,
-            isCompactLandscape && styles.categoryStripWrapCompact,
-            { paddingHorizontal: Math.max(insets.left + 14, 18) },
-          ]}
-        >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoryStripContent}
-          >
-            <Pressable
-              onPress={() => setCategoryModalVisible(true)}
-              style={({ pressed }) => [
-                styles.allCategoriesBtn,
-                pressed && { opacity: 0.8, transform: [{ scale: 0.96 }] },
-              ]}
-              accessibilityLabel="查看全部 QQ 音乐刷歌分类"
-            >
-              <Ionicons name="apps-outline" size={13} color="#FFFFFF" />
-              <Text style={styles.allCategoriesBtnText}>
-                全部分类 ({radioGroups.length})
-              </Text>
-            </Pressable>
-
-            {(activeRadioGroup?.stations ?? []).slice(0, 14).map((station) => {
-              const active = station.id === activeStationId;
-              return (
-                <Pressable
-                  key={station.id}
-                  onPress={() =>
-                    handleSelectStation(station, activeRadioGroup?.id)
-                  }
-                  style={({ pressed }) => [
-                    styles.stationChip,
-                    active && styles.stationChipActive,
-                    pressed && { opacity: 0.82 },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.stationChipText,
-                      active && styles.stationChipTextActive,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {station.title}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
 
       {/* 主刷歌舞台（支持上下手势滑动刷歌） */}
       <View
@@ -851,30 +838,42 @@ export default function DailySwipeScreen() {
                 </Pressable>
               </View>
 
-              {/* 次级快捷操作：收进自定义分组 + 进入全屏播放页 */}
+              {/* 次级快捷操作：加入喜欢（直连平台我喜欢歌单）+ 全部分类 + 完整播放页 */}
               <View
                 style={[
                   styles.quickActionsRow,
                   isLandscape && styles.quickActionsRowLeft,
                 ]}
               >
-                {targetShelf ? (
+                <Pressable
+                  disabled={likingBusy}
+                  onPress={() => void handleToggleFavorite()}
+                  style={({ pressed }) => [
+                    styles.quickPill,
+                    isFavoriteTrack && styles.quickPillActive,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Ionicons
+                    name={isFavoriteTrack ? 'heart' : 'heart-outline'}
+                    size={16}
+                    color={isFavoriteTrack ? '#F472B6' : '#FFFFFF'}
+                  />
+                  <Text style={styles.quickPillText}>
+                    {isFavoriteTrack ? '已加入喜欢' : '加入喜欢'}
+                  </Text>
+                </Pressable>
+
+                {supportsCategories && radioGroups.length > 0 ? (
                   <Pressable
-                    onPress={() => void handleToggleSaveToShelf()}
+                    onPress={() => setCategoryModalVisible(true)}
                     style={({ pressed }) => [
                       styles.quickPill,
-                      isSavedInShelf && styles.quickPillActive,
                       pressed && { opacity: 0.8 },
                     ]}
                   >
-                    <Ionicons
-                      name={isSavedInShelf ? 'heart' : 'heart-outline'}
-                      size={16}
-                      color={isSavedInShelf ? '#F472B6' : '#FFFFFF'}
-                    />
-                    <Text style={styles.quickPillText}>
-                      {isSavedInShelf ? `已收进「${targetShelf.name}」` : `收进「${targetShelf.name}」`}
-                    </Text>
+                    <Ionicons name="apps-outline" size={15} color="#FFFFFF" />
+                    <Text style={styles.quickPillText}>全部分类</Text>
                   </Pressable>
                 ) : null}
 
@@ -926,6 +925,14 @@ export default function DailySwipeScreen() {
             style={[
               styles.catModalSheet,
               isLandscape && styles.catModalSheetWide,
+              {
+                height: Math.round(
+                  Math.min(
+                    isLandscape ? height * 0.86 : height * 0.74,
+                    isLandscape ? 540 : 640
+                  )
+                ),
+              },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
@@ -945,39 +952,43 @@ export default function DailySwipeScreen() {
               </Pressable>
             </View>
 
-            {/* 分组 Tab：热门 / 主题 / 心情 / 场景 / 曲风 / 语言 / 人群 / 乐器 / 陪你听 / 厂牌 */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.catGroupTabScroll}
-              contentContainerStyle={styles.catGroupTabRow}
-            >
-              {radioGroups.map((group) => {
-                const selected = group.id === activeRadioGroup?.id;
-                return (
-                  <Pressable
-                    key={group.id}
-                    onPress={() => setActiveGroupId(group.id)}
-                    style={[
-                      styles.catGroupTab,
-                      selected && styles.catGroupTabActive,
-                    ]}
-                  >
-                    <Text
+            {/* 分组 Tab：锁定独立固定高度容器（flexShrink: 0），杜绝横屏/竖屏/平板下被列表压扁截断文字 */}
+            <View style={styles.catGroupTabBarWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.catGroupTabScroll}
+                contentContainerStyle={styles.catGroupTabRow}
+              >
+                {radioGroups.map((group) => {
+                  const selected = group.id === activeRadioGroup?.id;
+                  return (
+                    <Pressable
+                      key={group.id}
+                      onPress={() => setActiveGroupId(group.id)}
                       style={[
-                        styles.catGroupTabText,
-                        selected && styles.catGroupTabTextActive,
+                        styles.catGroupTab,
+                        selected && styles.catGroupTabActive,
                       ]}
                     >
-                      {group.title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+                      <Text
+                        style={[
+                          styles.catGroupTabText,
+                          selected && styles.catGroupTabTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {group.title}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
 
             {/* 当前分组下的全部电台卡片网格 */}
             <ScrollView
+              style={styles.catStationsScroll}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.catStationsGrid}
             >
@@ -1372,6 +1383,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingBottom: 12,
+    flexShrink: 0,
   },
   catModalTitle: {
     color: '#FFFFFF',
@@ -1392,9 +1404,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  catGroupTabBarWrap: {
+    height: 44,
+    flexShrink: 0,
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
   catGroupTabScroll: {
     flexGrow: 0,
-    marginBottom: 12,
+    flexShrink: 0,
   },
   catGroupTabRow: {
     paddingHorizontal: 20,
@@ -1402,22 +1420,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   catGroupTab: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    height: 36,
+    paddingHorizontal: 15,
     borderRadius: theme.radius.pill,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   catGroupTabActive: {
     backgroundColor: '#FFFFFF',
   },
   catGroupTabText: {
-    color: 'rgba(255, 255, 255, 0.78)',
-    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.84)',
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
+    includeFontPadding: false,
   },
   catGroupTabTextActive: {
     color: '#0A0E16',
     fontWeight: '800',
+  },
+  catStationsScroll: {
+    flex: 1,
+    minHeight: 0,
   },
   catStationsGrid: {
     flexDirection: 'row',

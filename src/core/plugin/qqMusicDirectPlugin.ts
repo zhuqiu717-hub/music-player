@@ -1390,6 +1390,45 @@ export function createQQMusicDirectPlugin(
       return tracks;
     },
 
+    async toggleFavoriteTrack(item: MusicItem, like: boolean): Promise<boolean> {
+      const cred = readCredential();
+      if (!cred) {
+        throw new Error('请先在设置中扫码登录 QQ 音乐，再操作「我喜欢」');
+      }
+
+      const songmid = String(item.extra?.songmid || item.id || '').trim();
+      let songId = Number(item.extra?.songid || item.extra?.songId || 0);
+      if (!songId && songmid) {
+        try {
+          const detail = await requestMusicu(
+            'music.pf_song_detail_svr',
+            'get_song_detail_yqq',
+            { song_mid: songmid, song_type: 0 },
+            cred
+          );
+          songId = Number(detail?.track_info?.id || 0);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!Number.isSafeInteger(songId) || songId <= 0) {
+        throw new Error('缺少有效的 QQ 音乐歌曲数字 ID，暂无法写入「我喜欢」');
+      }
+
+      const method = like ? 'AddSonglist' : 'DelSonglist';
+      await requestMusicu(
+        'music.musicasset.PlaylistDetailWrite',
+        method,
+        {
+          dirId: 201,
+          v_songInfo: [{ songType: 0, songId }],
+        },
+        cred
+      );
+      return like;
+    },
+
     async getComments(item: MusicItem): Promise<TrackComment[]> {
       let songId = Number(item.extra?.songid || 0);
       const songmid = String(item.extra?.songmid || item.id || '').trim();

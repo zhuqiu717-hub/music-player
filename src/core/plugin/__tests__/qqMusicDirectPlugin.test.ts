@@ -536,6 +536,16 @@ describe('QQ Music Direct Plugin', () => {
           });
         }
 
+        if (method === 'AddSonglist' || method === 'DelSonglist') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: { dirId: body?.req?.param?.dirId },
+            },
+          });
+        }
+
         if (method === 'GetRadiosonglist') {
           const reqRadioId = Number(body?.req?.param?.id ?? 99);
           return createMockFetchResponse({
@@ -590,5 +600,22 @@ describe('QQ Music Direct Plugin', () => {
     expect(swipeRes.ok).toBe(true);
     expect(swipeRes.data).toHaveLength(1);
     expect(swipeRes.data?.[0].title).toBe('忧伤分类曲');
+
+    // 未登录时写入我喜欢应给出明确提示，写入凭据后正常加入与移出
+    const unauthLike = await manager.safeToggleFavoriteTrack(swipeRes.data![0], true);
+    expect(unauthLike.ok).toBe(false);
+
+    manager.setConfig(QQ_DIRECT_PLUGIN_ID, {
+      uin: '888888',
+      musicid: '888888',
+      musickey: 'key_abc',
+      loginType: '6',
+    });
+    const likeRes = await manager.safeToggleFavoriteTrack(swipeRes.data![0], true);
+    expect(likeRes.ok).toBe(true);
+    expect(likeRes.data).toBe(true);
+    const unlikeRes = await manager.safeToggleFavoriteTrack(swipeRes.data![0], false);
+    expect(unlikeRes.ok).toBe(true);
+    expect(unlikeRes.data).toBe(false);
   });
 });
