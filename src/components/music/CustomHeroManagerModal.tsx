@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { FramelessButton } from '@/components/common/FramelessButton';
+import { TrackSortBar } from '@/components/music/TrackSortBar';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import {
   buildCustomAlbumEntryId,
@@ -28,6 +29,11 @@ import { usePluginStore } from '@/store/pluginStore';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
+import {
+  sortTracks,
+  type TrackSortDirection,
+  type TrackSortMode,
+} from '@/utils/trackSort';
 
 type ManagerTab = 'selected' | 'playlists' | 'search';
 type PickerViewKind = 'albums' | 'tracks';
@@ -84,6 +90,10 @@ export function CustomHeroManagerModal({
   const [playlistViewKind, setPlaylistViewKind] = useState<PickerViewKind>('albums');
   const [searchViewKind, setSearchViewKind] = useState<PickerViewKind>('albums');
   const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
+  const [playlistSortMode, setPlaylistSortMode] = useState<TrackSortMode>('default');
+  const [playlistSortDir, setPlaylistSortDir] = useState<TrackSortDirection>('asc');
+  const [searchSortMode, setSearchSortMode] = useState<TrackSortMode>('default');
+  const [searchSortDir, setSearchSortDir] = useState<TrackSortDirection>('asc');
 
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -165,6 +175,16 @@ export function CustomHeroManagerModal({
   const searchAlbums = useMemo(
     () => groupTracksIntoAlbums(searchResults),
     [searchResults]
+  );
+
+  const sortedPlaylistTracks = useMemo(
+    () => sortTracks(activePlaylistTracks, playlistSortMode, playlistSortDir),
+    [activePlaylistTracks, playlistSortMode, playlistSortDir]
+  );
+
+  const sortedSearchResults = useMemo(
+    () => sortTracks(searchResults, searchSortMode, searchSortDir),
+    [searchResults, searchSortMode, searchSortDir]
   );
 
   const addedIdSet = useMemo(
@@ -790,20 +810,35 @@ export function CustomHeroManagerModal({
                       }
                     />
                   ) : (
-                    <FlatList
-                      data={activePlaylistTracks}
-                      keyExtractor={(item) => `${item.pluginId}::${item.id}`}
-                      renderItem={renderTrackRow}
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={styles.listContent}
-                      ListEmptyComponent={
-                        <View style={styles.loadingBox}>
-                          <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                            当前歌单暂无曲目
-                          </Text>
+                    <>
+                      {activePlaylistTracks.length > 1 ? (
+                        <View style={styles.modalSortWrap}>
+                          <TrackSortBar
+                            mode={playlistSortMode}
+                            direction={playlistSortDir}
+                            onChange={(m, d) => {
+                              setPlaylistSortMode(m);
+                              setPlaylistSortDir(d);
+                            }}
+                            compact
+                          />
                         </View>
-                      }
-                    />
+                      ) : null}
+                      <FlatList
+                        data={sortedPlaylistTracks}
+                        keyExtractor={(item) => `${item.pluginId}::${item.id}`}
+                        renderItem={renderTrackRow}
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={styles.listContent}
+                        ListEmptyComponent={
+                          <View style={styles.loadingBox}>
+                            <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                              当前歌单暂无曲目
+                            </Text>
+                          </View>
+                        }
+                      />
+                    </>
                   )}
                 </>
               )}
@@ -874,13 +909,28 @@ export function CustomHeroManagerModal({
                     contentContainerStyle={styles.listContent}
                   />
                 ) : (
-                  <FlatList
-                    data={searchResults}
-                    keyExtractor={(item) => `${item.pluginId}::${item.id}`}
-                    renderItem={renderTrackRow}
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={styles.listContent}
-                  />
+                  <>
+                    {searchResults.length > 1 ? (
+                      <View style={styles.modalSortWrap}>
+                        <TrackSortBar
+                          mode={searchSortMode}
+                          direction={searchSortDir}
+                          onChange={(m, d) => {
+                            setSearchSortMode(m);
+                            setSearchSortDir(d);
+                          }}
+                          compact
+                        />
+                      </View>
+                    ) : null}
+                    <FlatList
+                      data={sortedSearchResults}
+                      keyExtractor={(item) => `${item.pluginId}::${item.id}`}
+                      renderItem={renderTrackRow}
+                      showsVerticalScrollIndicator={false}
+                      contentContainerStyle={styles.listContent}
+                    />
+                  </>
                 )
               ) : (
                 <View style={styles.emptyBox}>
@@ -1053,6 +1103,9 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 6,
     paddingBottom: theme.spacing.md,
+  },
+  modalSortWrap: {
+    paddingVertical: 4,
   },
   listRow: {
     flexDirection: 'row',

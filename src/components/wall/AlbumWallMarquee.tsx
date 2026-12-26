@@ -3,12 +3,14 @@ import {
   Animated,
   Easing,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
 import type { AlbumWallItem } from '@/data/albumWallCovers';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
+import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
 
 interface MarqueeRowProps {
   items: AlbumWallItem[];
@@ -121,6 +123,7 @@ const MarqueeRow = React.memo(function MarqueeRow({
   return (
     <View style={[styles.rowViewport, { height: tileSize }]}>
       <Animated.View
+        renderToHardwareTextureAndroid
         style={[
           styles.rowTrack,
           {
@@ -130,27 +133,39 @@ const MarqueeRow = React.memo(function MarqueeRow({
           },
         ]}
       >
-        {doubledItems.map((item, idx) => (
-          <Pressable
-            key={`${item.id}-${idx}`}
-            onPress={() => onSelectItem(item)}
-            style={({ pressed }) => [
-              styles.tile,
-              {
-                width: tileSize,
-                height: tileSize,
-                borderRadius,
-              },
-              pressed && styles.tilePressed,
-            ]}
-          >
-            <Image
-              source={item.source}
-              resizeMode="cover"
-              style={[styles.tileImage, { borderRadius }]}
-            />
-          </Pressable>
-        ))}
+        {doubledItems.map((item, idx) => {
+          const src =
+            item.source &&
+            typeof item.source === 'object' &&
+            !Array.isArray(item.source) &&
+            'uri' in item.source &&
+            typeof item.source.uri === 'string'
+              ? { uri: getOptimizedCoverUrl(item.source.uri, tileSize) }
+              : item.source;
+          return (
+            <Pressable
+              key={`${item.id}-${idx}`}
+              onPress={() => onSelectItem(item)}
+              style={({ pressed }) => [
+                styles.tile,
+                {
+                  width: tileSize,
+                  height: tileSize,
+                  borderRadius,
+                },
+                pressed && styles.tilePressed,
+              ]}
+            >
+              <Image
+                source={src}
+                resizeMode="cover"
+                resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+                fadeDuration={Platform.OS === 'android' ? 0 : undefined}
+                style={[styles.tileImage, { borderRadius }]}
+              />
+            </Pressable>
+          );
+        })}
       </Animated.View>
     </View>
   );
@@ -289,11 +304,8 @@ const styles = StyleSheet.create({
   tile: {
     overflow: 'hidden',
     backgroundColor: '#12141B',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.34,
-    shadowRadius: 12,
-    elevation: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   tilePressed: {
     transform: [{ scale: 0.95 }],

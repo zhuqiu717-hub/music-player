@@ -18,6 +18,7 @@ import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
+import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
 
 const PAGE_SIZE = 10;
 const LOAD_MORE_THRESHOLD = 3;
@@ -171,7 +172,7 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
         >
           {track.coverUrl ? (
             <Image
-              source={{ uri: track.coverUrl }}
+              source={{ uri: getOptimizedCoverUrl(track.coverUrl, Math.round(coverSize * 0.5)) }}
               style={{
                 width: coverSize,
                 height: coverSize,
@@ -180,6 +181,8 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
                 transform: [{ scaleY: -1 }],
               }}
               resizeMode="cover"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              fadeDuration={Platform.OS === 'android' ? 0 : undefined}
             />
           ) : null}
           <LinearGradient
@@ -190,7 +193,22 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
       </Animated.View>
     </View>
   );
-});
+}, (prev, next) =>
+  prev.track.id === next.track.id &&
+  prev.track.pluginId === next.track.pluginId &&
+  prev.track.coverUrl === next.track.coverUrl &&
+  prev.index === next.index &&
+  prev.zIndex === next.zIndex &&
+  prev.itemSpacing === next.itemSpacing &&
+  prev.coverSize === next.coverSize &&
+  prev.reflectionHeight === next.reflectionHeight &&
+  prev.scrollX === next.scrollX &&
+  prev.isCenter === next.isCenter &&
+  prev.isFocusedPlaying === next.isFocusedPlaying &&
+  prev.perspectiveMode === next.perspectiveMode &&
+  prev.onPressCenter === next.onPressCenter &&
+  prev.onPressSide === next.onPressSide
+);
 
 /**
  * 选歌页横向 3D 专辑封面滚动视图（Cover Flow）：

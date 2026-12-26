@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { appStorage, type PersistedSettingsState } from '@/services/storage/storage';
 import type { AccentToneId, ThemePaletteId } from '@/theme/palettes';
 import type { PlayMode } from '@/types/player';
+import { unrefTimer } from '@/utils/timer';
 
 interface SettingsStoreState extends PersistedSettingsState {
   hydrated: boolean;
@@ -87,10 +88,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     if (settingsPersistTimer) {
       clearTimeout(settingsPersistTimer);
     }
-    settingsPersistTimer = setTimeout(() => {
-      settingsPersistTimer = null;
-      void enqueueSettingsPersist(pickPersisted(get()));
-    }, 260);
+    settingsPersistTimer = unrefTimer(
+      setTimeout(() => {
+        settingsPersistTimer = null;
+        void enqueueSettingsPersist(pickPersisted(get()));
+      }, 260)
+    );
   };
 
   return {

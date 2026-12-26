@@ -396,13 +396,18 @@ export function useArtworkPalette(
     setPalette(immediate);
 
     let active = true;
-    void getOrSamplePalette(artworkUri).then((sampled) => {
-      if (!active || !sampled) return;
-      setPalette(sampled);
-    });
+    // 150ms 聚焦防抖：在 3D 专辑滚动或快速连切期间不抢占 JS 线程与发起无效封面下载
+    const debounceTimer = setTimeout(() => {
+      if (!active) return;
+      void getOrSamplePalette(artworkUri).then((sampled) => {
+        if (!active || !sampled) return;
+        setPalette(sampled);
+      });
+    }, 150);
 
     return () => {
       active = false;
+      clearTimeout(debounceTimer);
     };
   }, [artworkUri, fallbackTint]);
 

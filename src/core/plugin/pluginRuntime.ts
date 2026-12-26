@@ -37,6 +37,10 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
   const optionalMethods: Array<keyof MusicPlugin> = [
     'getUserPlaylists',
     'getPlaylistTracks',
+    'getDailyRecommendTracks',
+    'getDailySwipeTracks',
+    'getDailySwipeCategories',
+    'getHeartRecommendTracks',
     'getComments',
     'getMvUrl',
   ];

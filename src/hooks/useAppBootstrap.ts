@@ -7,6 +7,7 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { useLocalLibraryStore } from '@/store/localLibraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
+import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { useSettingsStore } from '@/store/settingsStore';
 
 export function useAppBootstrap(): { ready: boolean } {
@@ -31,6 +32,7 @@ export function useAppBootstrap(): { ready: boolean } {
           runStep(() => useLocalLibraryStore.getState().hydrate()),
           runStep(() => useCustomHeroStore.getState().hydrate()),
           runStep(() => useAlbumWallStore.getState().hydrate()),
+          runStep(() => useRecentPlayedStore.getState().hydrate()),
         ]);
         await runStep(() => usePluginStore.getState().hydrate());
         await runStep(() => useAccountVaultStore.getState().hydrate());

@@ -2,6 +2,7 @@ import { PluginManager } from '../PluginManager';
 import type { MinimalWebSocket, WebSocketFactory } from '../qqMqttQrClient';
 import {
   createQQMusicDirectPlugin,
+  QQ_DAILY_30_PLAYLIST_ID,
   QQ_DIRECT_PLUGIN_ID,
 } from '../qqMusicDirectPlugin';
 
@@ -420,5 +421,174 @@ describe('QQ Music Direct Plugin', () => {
     expect(res.data?.original).toBe('[00:33.58]Look at the stars');
     expect(res.data?.translation).toBe('[00:33.58]仰望天上的星星');
     expect(res.data?.romanization).toBe('[00:33.58]Look at the stars');
+  });
+
+  it('应支持 QQ 音乐日推 30 首与每日刷歌电台直连拉取', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin((ctx) => createQQMusicDirectPlugin(ctx));
+
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('musicu.fcg')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const method = body?.req?.method;
+
+        if (method === 'get_recommend_feed') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                v_shelf: [
+                  {
+                    v_niche: [
+                      {
+                        v_card: [
+                          {
+                            title: '每日30首',
+                            id: '0',
+                            type: 500,
+                            miscellany: { dirid: '202' },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    v_niche: [
+                      {
+                        v_card: [
+                          { id: '1001', type: 200, title: '日推曲一' },
+                          { id: '1002', type: 200, title: '日推曲二' },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+
+        if (method === 'CgiGetTrackInfo') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                tracks: [
+                  {
+                    id: 1001,
+                    mid: '001dailyA',
+                    name: '日推曲一',
+                    singer: [{ name: '歌手甲' }],
+                    album: { mid: 'albA', name: '专辑甲' },
+                    interval: 210,
+                  },
+                  {
+                    id: 1002,
+                    mid: '002dailyB',
+                    name: '日推曲二',
+                    singer: [{ name: '歌手乙' }],
+                    album: { mid: 'albB', name: '专辑乙' },
+                    interval: 195,
+                  },
+                ],
+              },
+            },
+          });
+        }
+
+        if (method === 'GetRadiolist') {
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                radio_list: [
+                  {
+                    id: 48,
+                    title: '热门',
+                    list: [
+                      {
+                        id: 99,
+                        title: '猜你喜欢',
+                        pic_url: 'http://y.gtimg.cn/radio_99.png',
+                        listenNum: 46665,
+                      },
+                    ],
+                  },
+                  {
+                    id: 47,
+                    title: '心情',
+                    list: [
+                      {
+                        id: 136,
+                        title: '忧伤',
+                        pic_url: 'http://y.gtimg.cn/radio_136.png',
+                        listenNum: 12000,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+
+        if (method === 'GetRadiosonglist') {
+          const reqRadioId = Number(body?.req?.param?.id ?? 99);
+          return createMockFetchResponse({
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                id: reqRadioId,
+                tracks: [
+                  {
+                    id: reqRadioId === 136 ? 2002 : 2001,
+                    mid: reqRadioId === 136 ? '003radioSad' : '003radioC',
+                    name: reqRadioId === 136 ? '忧伤分类曲' : '刷歌电台曲',
+                    singer: [{ name: '歌手丙' }],
+                    album: { mid: 'albC', name: '专辑丙' },
+                    interval: 230,
+                  },
+                ],
+              },
+            },
+          });
+        }
+      }
+      return createMockFetchResponse({}, 404);
+    }) as typeof fetch;
+
+    const dailyRes = await manager.safeGetPlaylistTracks(
+      QQ_DIRECT_PLUGIN_ID,
+      QQ_DAILY_30_PLAYLIST_ID
+    );
+    expect(dailyRes.ok).toBe(true);
+    expect(dailyRes.data?.map((t) => t.id)).toEqual([
+      '001dailyA',
+      '002dailyB',
+      '003radioC',
+    ]);
+
+    const catsRes = await manager.safeGetDailySwipeCategories(QQ_DIRECT_PLUGIN_ID);
+    expect(catsRes.ok).toBe(true);
+    expect(catsRes.data?.map((g) => g.title)).toEqual(['热门', '心情']);
+    expect(catsRes.data?.[1].stations[0]).toMatchObject({
+      id: '136',
+      title: '忧伤',
+      coverUrl: 'https://y.gtimg.cn/radio_136.png',
+    });
+
+    const swipeRes = await manager.safeGetDailySwipeTracks(
+      QQ_DIRECT_PLUGIN_ID,
+      true,
+      '136'
+    );
+    expect(swipeRes.ok).toBe(true);
+    expect(swipeRes.data).toHaveLength(1);
+    expect(swipeRes.data?.[0].title).toBe('忧伤分类曲');
   });
 });

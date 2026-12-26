@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { TrackRow } from '@/components/music/TrackRow';
+import { TrackSortBar } from '@/components/music/TrackSortBar';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { useResponsive } from '@/hooks/useResponsive';
 import { usePlayerStore } from '@/store/playerStore';
@@ -22,6 +23,11 @@ import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
+import {
+  sortTracks,
+  type TrackSortDirection,
+  type TrackSortMode,
+} from '@/utils/trackSort';
 
 const QUICK_KEYWORDS = [
   'Yellow',
@@ -65,10 +71,25 @@ export default function SearchScreen() {
   const [selectedPluginId, setSelectedPluginId] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MusicItem[]>([]);
+  const [sortMode, setSortMode] = useState<TrackSortMode>('default');
+  const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchErrors, setSearchErrors] = useState<Array<{ pluginId: string; error: string }>>([]);
   const lastAppliedParamRef = useRef<string | null>(null);
+
+  const sortedResults = useMemo(
+    () => sortTracks(results, sortMode, sortDirection),
+    [results, sortMode, sortDirection]
+  );
+
+  const handleSortChange = useCallback(
+    (nextMode: TrackSortMode, nextDir: TrackSortDirection) => {
+      setSortMode(nextMode);
+      setSortDirection(nextDir);
+    },
+    []
+  );
 
   const runSearch = async (keyword = query, targetPlugin = selectedPluginId) => {
     const seq = ++searchSeqRef.current;
@@ -116,14 +137,14 @@ export default function SearchScreen() {
           isPlaying={isActive && status === 'playing'}
           pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
           onPress={() => {
-            void playTrack(item, results);
+            void playTrack(item, sortedResults);
             router.push('/player');
           }}
           onAddToQueue={() => void addToQueue(item)}
         />
       );
     },
-    [currentTrack?.id, currentTrack?.pluginId, status, pluginNameMap, playTrack, results, router, addToQueue]
+    [currentTrack?.id, currentTrack?.pluginId, status, pluginNameMap, playTrack, sortedResults, router, addToQueue]
   );
 
   return (
@@ -236,10 +257,20 @@ export default function SearchScreen() {
             </Text>
           </View>
         ) : null}
+
+        {results.length > 0 ? (
+          <TrackSortBar
+            mode={sortMode}
+            direction={sortDirection}
+            onChange={handleSortChange}
+            compact={!isTablet}
+            rightText={`共 ${sortedResults.length} 首`}
+          />
+        ) : null}
       </View>
 
       <FlatList
-        data={results}
+        data={sortedResults}
         keyExtractor={(item) => `${item.pluginId}-${item.id}`}
         contentContainerStyle={[
           styles.listContent,

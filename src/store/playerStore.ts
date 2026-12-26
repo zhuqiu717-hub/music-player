@@ -10,10 +10,16 @@ import {
   subscribeAndroidMediaNotificationActions,
   syncAndroidMediaNotification,
 } from '@/services/audio/androidMediaNotification';
+import {
+  getPlaybackClock,
+  publishPlaybackClock,
+} from '@/services/audio/playbackClock';
 import { appStorage } from '@/services/storage/storage';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { usePluginStore } from '@/store/pluginStore';
+import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { unrefTimer } from '@/utils/timer';
 import type { ParsedLyric } from '@/types/lyric';
 import type { PlaybackStatus, PlayMode } from '@/types/player';
 import type { MusicItem } from '@/types/plugin';
@@ -86,14 +92,16 @@ function scheduleSaveQueueState(queue: MusicItem[], currentIndex: number): void 
   if (queueSaveTimer) {
     clearTimeout(queueSaveTimer);
   }
-  queueSaveTimer = setTimeout(() => {
-    queueSaveTimer = null;
-    queueWriteChain = queueWriteChain
-      .then(() => appStorage.saveQueueState({ queue, currentIndex }))
-      .catch(() => {
-        // ignore
-      });
-  }, 220);
+  queueSaveTimer = unrefTimer(
+    setTimeout(() => {
+      queueSaveTimer = null;
+      queueWriteChain = queueWriteChain
+        .then(() => appStorage.saveQueueState({ queue, currentIndex }))
+        .catch(() => {
+          // ignore
+        });
+    }, 220)
+  );
 }
 
 export const usePlayerStore = create<PlayerStoreState>((set, get) => {
@@ -148,6 +156,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     const cachedLyric = trackPrefetchCache.getCachedLyric(track);
 
     // 同步推进 currentIndex 与曲目状态（先于异步 stop），防止快速连点下一首被吞掉
+    publishPlaybackClock(0, track.duration ?? 0);
     set({
       queue: targetQueue,
       currentIndex: targetIndex,
@@ -287,6 +296,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         status: desiredPlaying ? 'playing' : 'paused',
         errorMessage: null,
       });
+      if (desiredPlaying) {
+        useRecentPlayedStore.getState().recordTrack(track);
+      }
       syncAndroidMediaNotification({
         track,
         isPlaying: desiredPlaying,
@@ -319,6 +331,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
               status: desiredPlaying ? 'playing' : 'paused',
               errorMessage: null,
             });
+            if (desiredPlaying) {
+              useRecentPlayedStore.getState().recordTrack(track);
+            }
             syncAndroidMediaNotification({
               track,
               isPlaying: desiredPlaying,
@@ -583,9 +598,11 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
               ? 'loading'
               : 'paused';
 
-      // 数值与状态均未变化时直接跳过 set()，避免静止/暂停期无效触发所有订阅者
+      // 稳态播放期间仅通过独立 playbackClock 广播高频进度（主 Store 保持 0 次 set()）；
+      // 仅当播放状态或总时长变化时才更新主 Store。
+      publishPlaybackClock(snapshot.positionMs, nextDurationMs);
+
       if (
-        snapshot.positionMs !== state.positionMs ||
         nextDurationMs !== state.durationMs ||
         nextStatus !== state.status
       ) {
@@ -652,10 +669,12 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (track && canRecover) {
         recoveryCountForToken += 1;
         lastRecoveryAtMs = now;
+        const clockNow = getPlaybackClock();
+        const curDur = clockNow.durationMs > 0 ? clockNow.durationMs : state.durationMs;
+        const curPos = clockNow.positionMs > 0 ? clockNow.positionMs : state.positionMs;
         // 若报错发生在曲目临近结尾（如回绕瞬间），直接从 00:00 重播，避免 seek 回结尾再次崩溃
-        const nearEnd =
-          state.durationMs > 0 && state.positionMs >= state.durationMs - 3000;
-        const resumePositionMs = nearEnd ? 0 : state.positionMs;
+        const nearEnd = curDur > 0 && curPos >= curDur - 3000;
+        const resumePositionMs = nearEnd ? 0 : curPos;
         const quality = useSettingsStore.getState().preferredQuality;
         set({ status: 'buffering', errorMessage: null });
 
@@ -828,6 +847,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (!state.currentTrack) return;
 
       // 正在播放、加载或缓冲中点击，一律立即暂停并锁定 desiredPlaying=false（防止加载完又自动起播）
+      const clockSnap = getPlaybackClock();
+      const latestPos = clockSnap.positionMs > 0 ? clockSnap.positionMs : state.positionMs;
+      const latestDur = clockSnap.durationMs > 0 ? clockSnap.durationMs : state.durationMs;
+
       if (
         state.status === 'playing' ||
         state.status === 'loading' ||
@@ -836,12 +859,12 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         desiredPlaying = false;
         lastPausedAtMs = Date.now();
         await audioService.pause();
-        set({ status: 'paused' });
+        set({ status: 'paused', positionMs: latestPos, durationMs: latestDur });
         syncAndroidMediaNotification({
           track: state.currentTrack,
           isPlaying: false,
-          positionMs: state.positionMs,
-          durationMs: state.durationMs,
+          positionMs: latestPos,
+          durationMs: latestDur,
           force: true,
         });
       } else if (hasLoadedCurrentTrack) {
@@ -852,11 +875,12 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
         if (pausedTooLong) {
           // 后台/暂停静置过久：直接原位换新签名直链并续播到原进度，避开已断流的老 TCP/过期 vkey
-          const resumePos = state.positionMs;
+          const resumePos = latestPos;
           trackPrefetchCache.invalidateMedia(state.currentTrack);
           await loadAndPlayIndex(state.queue, state.currentIndex, true);
           if (resumePos > 1000 && get().status === 'playing') {
             await audioService.seekTo(resumePos).catch(() => {});
+            publishPlaybackClock(resumePos, get().durationMs || latestDur);
             set({ positionMs: resumePos });
           }
           return;
@@ -864,21 +888,22 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
         desiredPlaying = true;
         await audioService.play();
-        set({ status: 'playing' });
+        set({ status: 'playing', positionMs: latestPos, durationMs: latestDur });
         syncAndroidMediaNotification({
           track: state.currentTrack,
           isPlaying: true,
-          positionMs: state.positionMs,
-          durationMs: state.durationMs,
+          positionMs: latestPos,
+          durationMs: latestDur,
           force: true,
         });
       } else {
         // 首次恢复队列、出错态重试或尚未加载过该曲目时，清掉可能过期的缓存直链并重新拉取起播
-        const resumePos = state.status === 'error' ? state.positionMs : 0;
+        const resumePos = state.status === 'error' ? latestPos : 0;
         trackPrefetchCache.invalidateMedia(state.currentTrack);
         await loadAndPlayIndex(state.queue, state.currentIndex, true);
         if (resumePos > 1000 && get().status === 'playing') {
           await audioService.seekTo(resumePos).catch(() => {});
+          publishPlaybackClock(resumePos, get().durationMs || latestDur);
           set({ positionMs: resumePos });
         }
       }
@@ -904,8 +929,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const { queue, currentIndex, positionMs } = get();
       if (queue.length === 0) return;
 
+      const latestPos = Math.max(positionMs, getPlaybackClock().positionMs);
       // 通知栏/蓝牙直接切上一首时立即切曲；播放页内若已播放超过 5 秒，优先回到当前曲目开头
-      if (!forcePrevious && positionMs > 5000) {
+      if (!forcePrevious && latestPos > 5000) {
         await get().seekTo(0);
         return;
       }
@@ -916,28 +942,31 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
     seekTo: async (positionMs) => {
       const { durationMs, playMode, currentTrack, status } = get();
+      const effectiveDur =
+        getPlaybackClock().durationMs > 0 ? getPlaybackClock().durationMs : durationMs;
       const clamped = Math.max(
         0,
-        durationMs > 0 ? Math.min(positionMs, durationMs) : positionMs
+        effectiveDur > 0 ? Math.min(positionMs, effectiveDur) : positionMs
       );
       // 单曲循环下用户把进度条直接拖到最末尾（距结尾 <= 250ms）时，平滑重播当前曲目而非撞向 EOF 报错
       if (
         playMode === 'loop' &&
         desiredPlaying &&
-        durationMs > 1000 &&
-        clamped >= durationMs - 250
+        effectiveDur > 1000 &&
+        clamped >= effectiveDur - 250
       ) {
         await replayCurrentTrack();
         return;
       }
-      set({ positionMs: clamped });
+      publishPlaybackClock(clamped, effectiveDur);
+      set({ positionMs: clamped, durationMs: effectiveDur });
       await audioService.seekTo(clamped);
       if (currentTrack) {
         syncAndroidMediaNotification({
           track: currentTrack,
           isPlaying: desiredPlaying && status !== 'paused',
           positionMs: clamped,
-          durationMs,
+          durationMs: effectiveDur,
           force: true,
         });
       }

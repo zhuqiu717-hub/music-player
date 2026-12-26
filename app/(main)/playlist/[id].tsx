@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   FlatList,
   Platform,
@@ -19,6 +20,12 @@ import {
   type CarouselPerspective,
 } from '@/components/music/AlbumCarousel';
 import { TrackRow } from '@/components/music/TrackRow';
+import { TrackSortBar } from '@/components/music/TrackSortBar';
+import {
+  NETEASE_DAILY_30_PLAYLIST_ID,
+  NETEASE_HEART_PLAYLIST_ID,
+} from '@/core/plugin/neteaseDirectPlugin';
+import { QQ_DAILY_30_PLAYLIST_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
 import {
   CUSTOM_HERO_PLUGIN_ID,
@@ -27,10 +34,20 @@ import {
 } from '@/store/customHeroStore';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
+import {
+  MAX_RECENT_PLAYED,
+  RECENT_PLAYED_PLUGIN_ID,
+  useRecentPlayedStore,
+} from '@/store/recentPlayedStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import type { MusicItem } from '@/types/plugin';
 import { useArtworkPalette } from '@/utils/artworkColor';
+import {
+  sortTracks,
+  type TrackSortDirection,
+  type TrackSortMode,
+} from '@/utils/trackSort';
 
 /**
  * 选歌 / 歌单详情页：
@@ -58,22 +75,34 @@ export default function PlaylistDetailScreen() {
   const playlistId = params.id ?? '';
   const pluginId = params.pluginId ?? '';
   const isCustomHeroPlaylist = pluginId === CUSTOM_HERO_PLUGIN_ID;
+  const isRecentPlayedPlaylist = pluginId === RECENT_PLAYED_PLUGIN_ID;
+  const isLocalVirtualPlaylist = isCustomHeroPlaylist || isRecentPlayedPlaylist;
+  const isDynamicRecommendPlaylist =
+    playlistId === QQ_DAILY_30_PLAYLIST_ID ||
+    playlistId === NETEASE_DAILY_30_PLAYLIST_ID ||
+    playlistId === NETEASE_HEART_PLAYLIST_ID;
   const key = buildPlaylistKey(pluginId, playlistId);
 
   const playlists = useLibraryStore((s) => s.playlists);
   const playlistTracks = useLibraryStore((s) => s.tracksByKey[key]);
   const isLoading = useLibraryStore((s) =>
-    isCustomHeroPlaylist ? false : Boolean(s.loadingTracksMap[key])
+    isLocalVirtualPlaylist ? false : Boolean(s.loadingTracksMap[key])
   );
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
   const customHeroShelves = useCustomHeroStore((s) => s.shelves);
+  const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
+  const clearRecentPlayed = useRecentPlayedStore((s) => s.clearAll);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
   const playQueue = usePlayerStore((s) => s.playQueue);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
 
-  const [viewMode, setViewMode] = useState<'carousel' | 'list'>('carousel');
+  const [viewMode, setViewMode] = useState<'carousel' | 'list'>(
+    isRecentPlayedPlaylist ? 'list' : 'carousel'
+  );
+  const [sortMode, setSortMode] = useState<TrackSortMode>('default');
+  const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
   const [perspectiveMode, setPerspectiveMode] =
     useState<CarouselPerspective>('outside');
   const [focusedTrack, setFocusedTrack] = useState<MusicItem | null>(null);
@@ -132,16 +161,47 @@ export default function PlaylistDetailScreen() {
     [matchedCustomShelf]
   );
 
-  const tracks = isCustomHeroPlaylist
+  const rawTracks = isCustomHeroPlaylist
     ? customHeroTracks
-    : (playlistTracks ?? EMPTY_TRACKS);
+    : isRecentPlayedPlaylist
+      ? recentPlayedTracks
+      : (playlistTracks ?? EMPTY_TRACKS);
+
+  const tracks = useMemo(
+    () => sortTracks(rawTracks, sortMode, sortDirection),
+    [rawTracks, sortMode, sortDirection]
+  );
 
   useEffect(() => {
     setFocusedTrack(null);
-    if (!isCustomHeroPlaylist && pluginId && playlistId) {
+    setSortMode('default');
+    setSortDirection('asc');
+    if (isRecentPlayedPlaylist) {
+      setViewMode('list');
+    }
+    if (!isLocalVirtualPlaylist && pluginId && playlistId) {
       void fetchPlaylistTracks(pluginId, playlistId);
     }
-  }, [isCustomHeroPlaylist, pluginId, playlistId, fetchPlaylistTracks]);
+  }, [isLocalVirtualPlaylist, isRecentPlayedPlaylist, pluginId, playlistId, fetchPlaylistTracks]);
+
+  const handleSortChange = useCallback(
+    (nextMode: TrackSortMode, nextDir: TrackSortDirection) => {
+      setSortMode(nextMode);
+      setSortDirection(nextDir);
+    },
+    []
+  );
+
+  const handleClearRecent = useCallback(() => {
+    Alert.alert('清空最近播放', '确定要清空最近播放的 50 首历史记录吗？', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '清空',
+        style: 'destructive',
+        onPress: () => clearRecentPlayed(),
+      },
+    ]);
+  }, [clearRecentPlayed]);
 
   const handleFocusChange = useCallback((track: MusicItem) => {
     setFocusedTrack(track);
@@ -177,8 +237,9 @@ export default function PlaylistDetailScreen() {
     [currentTrack?.id, currentTrack?.pluginId, status, playQueue, tracks, router, addToQueue]
   );
 
-  const title =
-    matchedCustomShelf?.name || matchedPlaylist?.name || params.name || '歌单选曲';
+  const title = isRecentPlayedPlaylist
+    ? params.name || '最近播放'
+    : matchedCustomShelf?.name || matchedPlaylist?.name || params.name || '歌单选曲';
   const activeArtwork =
     focusedTrack?.coverUrl ||
     tracks[0]?.coverUrl ||
@@ -260,7 +321,10 @@ export default function PlaylistDetailScreen() {
               </Text>
               {isTablet ? (
                 <Text style={styles.playlistCount} numberOfLines={1}>
-                  {tracks.length} 首曲目 ·{' '}
+                  {isRecentPlayedPlaylist
+                    ? `最近播放 ${tracks.length} / ${MAX_RECENT_PLAYED} 首`
+                    : `${tracks.length} 首曲目`}{' '}
+                  ·{' '}
                   {viewMode === 'carousel'
                     ? perspectiveMode === 'inside'
                       ? '圆柱内环抱视角'
@@ -283,6 +347,27 @@ export default function PlaylistDetailScreen() {
             >
               <Ionicons name="play" size={15} color="#FFFFFF" />
             </Pressable>
+
+            {isDynamicRecommendPlaylist ? (
+              <Pressable
+                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
+                disabled={isLoading}
+                onPress={() => void fetchPlaylistTracks(pluginId, playlistId, true)}
+                accessibilityLabel="刷新推荐"
+              >
+                <Ionicons name="refresh" size={15} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+
+            {isRecentPlayedPlaylist && tracks.length > 0 ? (
+              <Pressable
+                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
+                onPress={handleClearRecent}
+                accessibilityLabel="清空最近播放"
+              >
+                <Ionicons name="trash-outline" size={15} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
 
             {isTablet && viewMode === 'carousel' ? (
               <Pressable
@@ -336,7 +421,10 @@ export default function PlaylistDetailScreen() {
         {!isTablet ? (
           <View style={styles.compactSubRow}>
             <Text style={styles.playlistCount} numberOfLines={1}>
-              {tracks.length} 首曲目 ·{' '}
+              {isRecentPlayedPlaylist
+                ? `最近 ${tracks.length}/${MAX_RECENT_PLAYED} 首`
+                : `${tracks.length} 首曲目`}{' '}
+              ·{' '}
               {viewMode === 'carousel'
                 ? perspectiveMode === 'inside'
                   ? '圆柱内视角'
@@ -366,6 +454,19 @@ export default function PlaylistDetailScreen() {
             ) : null}
           </View>
         ) : null}
+
+        {/* 歌曲排序条：默认排列 / 按歌名 / 按歌手 */}
+        {rawTracks.length > 1 ? (
+          <View style={[styles.sortBarWrap, !isTablet && styles.sortBarWrapCompact]}>
+            <TrackSortBar
+              mode={sortMode}
+              direction={sortDirection}
+              onChange={handleSortChange}
+              dark
+              compact={!isTablet}
+            />
+          </View>
+        ) : null}
       </View>
 
       {/* 主展示区：默认 3D 专辑滚动 / 一键切精简列表 */}
@@ -376,7 +477,11 @@ export default function PlaylistDetailScreen() {
         </View>
       ) : tracks.length === 0 ? (
         <View style={styles.centerBox}>
-          <Text style={styles.centerText}>该歌单暂无曲目</Text>
+          <Text style={styles.centerText}>
+            {isRecentPlayedPlaylist
+              ? '还没有播放记录，去播放一首喜欢的歌曲吧'
+              : '该歌单暂无曲目'}
+          </Text>
         </View>
       ) : viewMode === 'carousel' ? (
         <Animated.View
@@ -437,7 +542,7 @@ export default function PlaylistDetailScreen() {
               <RefreshControl
                 refreshing={isLoading}
                 onRefresh={() => {
-                  if (!isCustomHeroPlaylist) {
+                  if (!isLocalVirtualPlaylist) {
                     void fetchPlaylistTracks(pluginId, playlistId, true);
                   }
                 }}
@@ -481,6 +586,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingLeft: 44,
     gap: theme.spacing.sm,
+  },
+  sortBarWrap: {
+    paddingLeft: 48,
+    paddingTop: 2,
+  },
+  sortBarWrapCompact: {
+    paddingLeft: 44,
+    paddingTop: 0,
   },
   compactPerspectivePill: {
     flexDirection: 'row',

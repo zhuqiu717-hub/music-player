@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -23,6 +24,7 @@ import { THEME_PALETTES } from '@/theme/palettes';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
 
 const RAIL_ITEM_SIZE = 58;
 const BOTTOM_RAIL_ITEM_SIZE = 50;
@@ -113,15 +115,25 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
 
   const hasAnyBackdrop = Boolean(albumBackdropUri || backgroundSource);
 
+  const albumBackdropBlurUri = useMemo(
+    () => (albumBackdropUri ? getOptimizedCoverUrl(albumBackdropUri, 60) : null),
+    [albumBackdropUri]
+  );
+
   const renderBackdropLayers = () => {
     if (albumBackdropUri) {
       return (
         <>
-          {/* 底层：用当前专辑封面高强度柔焦延伸，自然填满屏幕两侧空白 */}
+          {/* 底层：用极小缩略图高强度柔焦延伸，自然填满屏幕两侧空白并大幅降低 GPU 填充开销 */}
           <Image
-            source={{ uri: albumBackdropUri }}
-            blurRadius={Math.max(26, backgroundBlur + 20)}
+            source={{ uri: albumBackdropBlurUri || albumBackdropUri }}
+            blurRadius={
+              Platform.OS === 'web'
+                ? Math.max(26, backgroundBlur + 20)
+                : Math.max(16, Math.min(28, backgroundBlur + 10))
+            }
             resizeMode="cover"
+            resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
             style={[
               StyleSheet.absoluteFill,
               {
@@ -135,6 +147,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
             source={{ uri: albumBackdropUri }}
             blurRadius={backgroundBlur}
             resizeMode="contain"
+            resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
             style={[StyleSheet.absoluteFill, { opacity: backgroundOpacity }]}
           />
         </>
@@ -146,6 +159,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
           source={backgroundSource}
           blurRadius={backgroundBlur}
           resizeMode="cover"
+          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
           style={[StyleSheet.absoluteFill, { opacity: backgroundOpacity }]}
         />
       );

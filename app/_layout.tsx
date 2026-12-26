@@ -84,6 +84,14 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: '#07090F' },
               }}
             />
+            <Stack.Screen
+              name="daily-swipe"
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'fade',
+                contentStyle: { backgroundColor: '#07090F' },
+              }}
+            />
           </Stack>
         </Animated.View>
       ) : (

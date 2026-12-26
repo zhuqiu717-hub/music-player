@@ -15,9 +15,10 @@ function deriveTrackRhythmProfile(trackId?: string) {
     hash = Math.imul(hash, 16777619);
   }
   const norm = (Math.abs(hash) % 1000) / 1000;
-  // 极柔和慢呼吸节拍（1.6s~2.3s），模拟玻璃折射的环境微光，绝不频闪
-  const barPulseMs = 1600 + Math.round(norm * 700);
-  return { barPulseMs, phaseOffset: norm * Math.PI * 2 };
+  // 极柔和慢呼吸节拍（1.8s~2.6s），纯原生 UI 线程驱动零 JS 轮询开销
+  const primaryHalfMs = 1800 + Math.round(norm * 800);
+  const secondaryHalfMs = 2150 + Math.round((1 - norm) * 850);
+  return { primaryHalfMs, secondaryHalfMs };
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -31,10 +32,10 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
- * 重构后的极简四边微光氛围灯效（置于背景之上、所有交互 UI 之下）：
- * - 摒弃厚重色带与底部色块，采用贴边极窄丝绸羽化光晕（5 阶指数衰减至完全透明）；
- * - 浅色/深色主题自动适配透明度，白昼浅色主题下清透克制不糊屏；
- * - 严格沿四边自然弥散（无四角圆环、无硬切边），随曲目双色慢拍柔和呼吸。
+ * 极简四边微光氛围灯效（置于背景之上、所有交互 UI 之下）：
+ * - 全程使用纯原生驱动 `Animated.loop` 双波段异步呼吸（0 JS 定时器唤醒，丝滑省电）；
+ * - 摒弃厚重色带与底部色块，采用贴边丝绸羽化光晕（5 阶指数衰减至完全透明）；
+ * - 浅色/深色主题自动适配透明度，白昼浅色主题下清透克制不糊屏。
  */
 export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   const isAppActive = useIsAppActive();
@@ -60,8 +61,8 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   );
 
   const masterOpacity = useRef(new Animated.Value(0)).current;
-  const primaryGlow = useRef(new Animated.Value(0.35)).current;
-  const secondaryGlow = useRef(new Animated.Value(0.3)).current;
+  const primaryGlow = useRef(new Animated.Value(0.42)).current;
+  const secondaryGlow = useRef(new Animated.Value(0.36)).current;
 
   const edgeOpacities = useMemo(
     () => ({
@@ -76,7 +77,6 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   useEffect(() => {
     if (shouldRenderTarget) setRendered(true);
     const level = Math.max(0.1, Math.min(1, intensity));
-    // 暂停态收敛为柔和余晖，播放态完整呈现饱满四边氛围光
     Animated.timing(masterOpacity, {
       toValue: shouldRenderTarget ? (isPlaying ? level : level * 0.34) : 0,
       duration: isPlaying ? 380 : 600,
@@ -90,59 +90,63 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   }, [shouldRenderTarget, isPlaying, intensity, masterOpacity]);
 
   useEffect(() => {
-    if (!enabled || !isPlaying || !currentTrack || !isAppActive) return;
+    if (!enabled || !isPlaying || !currentTrack || !isAppActive) {
+      primaryGlow.stopAnimation();
+      secondaryGlow.stopAnimation();
+      return;
+    }
 
-    const tick = () => {
-      const { positionMs: nowMs, durationMs: durMs } = usePlayerStore.getState();
-      const ratio = durMs > 0 ? (nowMs % durMs) / durMs : (nowMs % 180_000) / 180_000;
-      const chorus1 = Math.exp(-Math.pow((ratio - 0.35) / 0.18, 2));
-      const chorus2 = Math.exp(-Math.pow((ratio - 0.76) / 0.2, 2));
-      const climax = 0.52 + Math.max(chorus1, chorus2) * 0.48;
-
-      const tSec = nowMs / 1000;
-      const slowWave = 0.5 + 0.5 * Math.sin((nowMs / rhythm.barPulseMs) * Math.PI * 2);
-      const harmonicWave = 0.5 + 0.5 * Math.sin(tSec * 1.15 + rhythm.phaseOffset);
-
-      const nextPrimary = Math.min(1, (0.34 + slowWave * 0.46) * climax);
-      const nextSecondary = Math.min(1, (0.3 + harmonicWave * 0.44) * climax);
-
-      Animated.parallel([
+    const primaryLoop = Animated.loop(
+      Animated.sequence([
         Animated.timing(primaryGlow, {
-          toValue: nextPrimary,
-          duration: 620,
+          toValue: 0.94,
+          duration: rhythm.primaryHalfMs,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(primaryGlow, {
+          toValue: 0.34,
+          duration: rhythm.primaryHalfMs,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+
+    const secondaryLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(secondaryGlow, {
+          toValue: 0.3,
+          duration: rhythm.secondaryHalfMs,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
         Animated.timing(secondaryGlow, {
-          toValue: nextSecondary,
-          duration: 620,
+          toValue: 0.92,
+          duration: rhythm.secondaryHalfMs,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
-      ]).start();
-    };
+      ])
+    );
 
-    tick();
-    const timer = setInterval(tick, 640);
-    return () => clearInterval(timer);
+    primaryLoop.start();
+    secondaryLoop.start();
+
+    return () => {
+      primaryLoop.stop();
+      secondaryLoop.stop();
+    };
   }, [enabled, isPlaying, currentTrack, isAppActive, rhythm, primaryGlow, secondaryGlow]);
 
   if (!rendered) return null;
 
-  // 增强四边丝绸羽化氛围光强度：深色更饱满通透、浅色柔和鲜明，同时保持 5 阶指数衰减至完全透明无硬切边
   const peak = colors.isDark ? 0.68 : 0.42;
   const primaryStops: [string, string, string, string, string] = [
     hexToRgba(palette.glowColor, peak),
     hexToRgba(palette.glowColor, peak * 0.56),
     hexToRgba(palette.glowColor, peak * 0.24),
     hexToRgba(palette.glowColor, peak * 0.06),
-    'rgba(0,0,0,0)',
-  ];
-  const secondaryStops: [string, string, string, string, string] = [
-    hexToRgba(palette.secondaryColor, peak * 0.96),
-    hexToRgba(palette.secondaryColor, peak * 0.52),
-    hexToRgba(palette.secondaryColor, peak * 0.22),
-    hexToRgba(palette.secondaryColor, peak * 0.055),
     'rgba(0,0,0,0)',
   ];
   const reverseSecondaryStops: [string, string, string, string, string] = [
@@ -158,7 +162,6 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, styles.container, { opacity: masterOpacity }]}
     >
-      {/* 顶部氛围光带：紧贴顶边自然向内丝绸羽化 */}
       <Animated.View style={[styles.edgeTop, { opacity: edgeOpacities.top }]}>
         <LinearGradient
           colors={primaryStops}
@@ -169,7 +172,6 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
         />
       </Animated.View>
 
-      {/* 底部氛围余光：位于所有 UI 底层，柔和向上弥散无方块切边 */}
       <Animated.View style={[styles.edgeBottom, { opacity: edgeOpacities.bottom }]}>
         <LinearGradient
           colors={reverseSecondaryStops}
@@ -180,7 +182,6 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
         />
       </Animated.View>
 
-      {/* 左侧贴边氛围光 */}
       <Animated.View style={[styles.edgeLeft, { opacity: edgeOpacities.left }]}>
         <LinearGradient
           colors={primaryStops}
@@ -191,7 +192,6 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
         />
       </Animated.View>
 
-      {/* 右侧贴边氛围光 */}
       <Animated.View style={[styles.edgeRight, { opacity: edgeOpacities.right }]}>
         <LinearGradient
           colors={reverseSecondaryStops}

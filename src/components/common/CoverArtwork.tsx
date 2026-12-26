@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme/tokens';
 import { useThemeColors } from '@/theme/useAppTheme';
+import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
 
 interface CoverArtworkProps {
   uri?: string;
@@ -22,11 +23,16 @@ export const CoverArtwork = React.memo(function CoverArtwork({
   const { colors } = useThemeColors();
   const [failed, setFailed] = useState(false);
 
+  const optimizedUri = useMemo(
+    () => getOptimizedCoverUrl(uri, size),
+    [uri, size]
+  );
+
   useEffect(() => {
     setFailed(false);
-  }, [uri]);
+  }, [optimizedUri]);
 
-  const showImage = Boolean(uri && !failed);
+  const showImage = Boolean(optimizedUri && !failed);
 
   return (
     <View
@@ -43,9 +49,11 @@ export const CoverArtwork = React.memo(function CoverArtwork({
     >
       {showImage ? (
         <Image
-          source={{ uri }}
+          source={{ uri: optimizedUri }}
           style={{ width: size, height: size, borderRadius }}
           resizeMode="cover"
+          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+          fadeDuration={Platform.OS === 'android' ? 140 : undefined}
           onError={() => setFailed(true)}
         />
       ) : (

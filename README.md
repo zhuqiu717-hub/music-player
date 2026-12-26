@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.22-blue)
+![Version](https://img.shields.io/badge/version-1.3.0-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.22` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.22.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.22/TabletMusicPlayer-v1.2.22.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22)
-- **历史版本**：[Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.0` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.0.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.0/TabletMusicPlayer-v1.3.0.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0)
+- **历史版本**：[Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -57,9 +57,11 @@
 - 实时显示当前曲目的呼吸封面、歌名、歌手与 3 行同步滚动歌词（无歌词或纯音乐统一提示 **「闭上眼睛去欣赏吧」**）。
 - 点击卡片任意区域直接展开全屏沉浸播放页。
 
-#### 3. 「我喜欢」与歌单区
+#### 3. 「我喜欢」、最近播放、发现电台与歌单区
+- **发现与电台滑卡（`Daily Swipe`）**：首页新增探索入口（`HomeDiscoveryStrip`），点击进入全屏沉浸式电台滑卡页，支持 QQ 音乐 / 网易云音乐多电台分类、卡片左右滑动切歌、实时滚动歌词、屏幕常亮及一键加入自定义分组。
+- **最近播放**：首页新增最近播放记录区，本地持久化保存最近听过的 **50 首**曲目，支持随时重播、单条移除与清空。
 - **我喜欢**：始终平铺展示在首页，方便一键进入主曲库。
-- **自建歌单 / 收藏歌单**：采用无边框悬浮收纳展示，点击任意歌单进入详情页。
+- **自建歌单 / 收藏歌单**：采用无边框悬浮收纳展示，点击任意歌单进入详情页；歌单内支持按 **默认 / 歌名 / 歌手** 中文自然排序与升降序切换。
 
 ### 三、3D 专辑滚动页与歌单浏览
 
@@ -158,12 +160,17 @@ tablet-music-player/
 │   ├── _layout.tsx               # 根布局与全局初始化
 │   ├── (main)/                   # 主标签页（首页、搜索、歌单详情、设置）
 │   ├── player.tsx                # 全屏播放页（封面、逐字歌词、控制栏、MV/评论/队列）
+│   ├── daily-swipe.tsx           # 全屏电台滑卡探索页（猜你喜欢 / 多分类电台）
 │   └── album-wall.tsx            # 全屏流动专辑墙页面
+├── plugins/
+│   ├── withAndroidNativeEnhancements.js # Expo Config Plugin 注入原生通知栏与防白屏主题
+│   └── native-android/           # 模块化 Kotlin 源码与 Android 启动样式资源
 ├── src/
 │   ├── components/
 │   │   ├── common/               # 动态背景、边缘氛围灯、封面、滑动条、转场动效
+│   │   ├── home/                 # 首页发现入口条、最近播放区块
 │   │   ├── layout/               # 响应式外壳、底部迷你播放条
-│   │   ├── music/                # 3D 专辑轮播、Hero 卡片、歌单卡、曲目行、本地导入
+│   │   ├── music/                # 3D 专辑轮播、Hero 卡片、歌单卡、曲目排序栏、本地导入
 │   │   ├── player/               # 逐字歌词视图、进度条、评论/MV/队列弹窗
 │   │   ├── settings/             # 账号凭据管理、扫码登录、主题与背景取色、插件配置
 │   │   └── wall/                 # 专辑墙滚动组件
@@ -172,12 +179,12 @@ tablet-music-player/
 │   │   ├── prefetchCache.ts      # L1/L2 音频与歌词预取缓存
 │   │   └── plugin/               # 插件管理器、运行时、直连与本地音源插件
 │   ├── services/
-│   │   ├── audio/                # AudioService 抽象与 ExpoAudioService 实现
+│   │   ├── audio/                # AudioService、ExpoAudioService、独立进度时钟与原生通知桥接
 │   │   ├── localImportService.ts # 本地音频批量导入服务
 │   │   └── storage/              # 持久化存储封装
-│   ├── store/                    # Zustand 状态库（播放、曲库、设置、账号、本地库、专辑墙等）
+│   ├── store/                    # Zustand 状态库（播放、曲库、最近播放、设置、账号、本地库、专辑墙等）
 │   ├── theme/                    # 色板、动效参数、响应式主题 Hook
-│   └── utils/                    # JPEG 主色提取、音频标签解析、二维码矩阵等
+│   └── utils/                    # JPEG 主色提取、媒体工具、中文自然排序、音频标签解析、二维码矩阵等
 ├── assets/                       # 应用图标、启动图与专辑墙素材（本地测试音频/封面已忽略）
 └── .github/workflows/
     └── build-android-apk.yml     # GitHub Actions 自动构建 Android Release APK
@@ -233,6 +240,20 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.0` (2026-12-27)
+- **全新沉浸式「电台滑卡 / 猜你喜欢」探索页（`app/daily-swipe.tsx`）**
+  - 新增首页发现入口条（`HomeDiscoveryStrip`），支持 QQ 音乐 / 网易云音乐电台分类切换、全屏手势滑卡切歌、实时滚动歌词、屏幕常亮及一键加入自定义分组
+- **最近播放与歌单曲目排序**
+  - 新增 `recentPlayedStore` 与首页 `RecentPlayedSection`，本地持久化保存最近播放的 50 首曲目，支持重播、单条删除与清空
+  - 新增 `TrackSortBar` 与 `trackSort` 工具，支持歌单内按默认 / 歌名 / 歌手进行中文自然排序与升降序切换
+- **播放进度时钟解耦与渲染性能优化**
+  - 新增独立轻量 `playbackClock` 通道（80ms / 12.5Hz），将高频进度推送彻底脱离 Zustand 主 `playerStore`，稳态播放期间 `playerStore` 保持 0 次 `set()`，消除大歌单滑动时的后台微卡顿
+  - 持续打磨首页、歌单页、搜索页、播放页、3D 轮播、流体背景与氛围灯效表现
+- **Android 原生插件模块化与测试完善**
+  - 将 `plugins/withAndroidNativeEnhancements.js` 中内嵌的 Kotlin / XML 抽离至 `plugins/native-android/`，结构更清晰易维护
+  - 抽取公共工具 `mediaHelpers.ts` 与 `timer.ts`（修复定时器句柄未释放警告）
+  - 单元测试由 9 套 / 38 项扩充至 **16 套 / 60 项全部通过**
 
 ### `v1.2.22` (2026-12-26)
 - **自定义分组整单批量导入修复与扩容**

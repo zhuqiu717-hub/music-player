@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { findActiveLyricIndex } from '@/core/lyricEngine';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
+import {
+  getPlaybackClock,
+  subscribePlaybackClock,
+} from '@/services/audio/playbackClock';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
@@ -36,7 +40,7 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
   const [activeIndex, setActiveIndex] = useState(() => {
     const s = usePlayerStore.getState();
     return s.currentTrack && s.parsedLyric.mode === 'lyrics'
-      ? findActiveLyricIndex(s.parsedLyric.lines, s.positionMs)
+      ? findActiveLyricIndex(s.parsedLyric.lines, getPlaybackClock().positionMs)
       : -1;
   });
   const activeIndexRef = useRef(activeIndex);
@@ -44,10 +48,11 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
 
   useEffect(() => {
     if (paused || !isAppActive) return;
-    const check = (state = usePlayerStore.getState()) => {
+    const check = (posMs = getPlaybackClock().positionMs) => {
+      const state = usePlayerStore.getState();
       const next =
         state.currentTrack && state.parsedLyric.mode === 'lyrics'
-          ? findActiveLyricIndex(state.parsedLyric.lines, state.positionMs)
+          ? findActiveLyricIndex(state.parsedLyric.lines, posMs)
           : -1;
       if (next !== activeIndexRef.current) {
         activeIndexRef.current = next;
@@ -55,15 +60,21 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
       }
     };
     check();
-    return usePlayerStore.subscribe((state, prev) => {
+    const unsubClock = subscribePlaybackClock((snap) => {
+      check(snap.positionMs);
+    });
+    const unsubTrack = usePlayerStore.subscribe((state, prev) => {
       if (
-        state.positionMs !== prev.positionMs ||
         state.parsedLyric !== prev.parsedLyric ||
         state.currentTrack !== prev.currentTrack
       ) {
-        check(state);
+        check();
       }
     });
+    return () => {
+      unsubClock();
+      unsubTrack();
+    };
   }, [paused, isAppActive, parsedLyric, currentTrack]);
 
   // 过滤掉空白间奏行，确保 3 行窗口始终饱满清晰

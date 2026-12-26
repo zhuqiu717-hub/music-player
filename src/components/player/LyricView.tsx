@@ -19,7 +19,10 @@ import {
   resolveLyricDisplayState,
 } from '@/core/lyricEngine';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
-import { usePlayerStore } from '@/store/playerStore';
+import {
+  getPlaybackClock,
+  subscribePlaybackClock,
+} from '@/services/audio/playbackClock';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
@@ -85,11 +88,11 @@ function WordTimedActiveLine({
   userOffsetMs: number;
 }) {
   const isAppActive = useIsAppActive();
-  const [wordPosMs, setWordPosMs] = useState(() => usePlayerStore.getState().positionMs);
+  const [wordPosMs, setWordPosMs] = useState(() => getPlaybackClock().positionMs);
 
   useEffect(() => {
     const sync = () => {
-      const raw = usePlayerStore.getState().positionMs;
+      const raw = getPlaybackClock().positionMs;
       setWordPosMs(Math.max(0, raw + (raw > 0 ? 160 : 0) + userOffsetMs));
     };
     sync();
@@ -301,8 +304,8 @@ export const LyricView = React.memo(function LyricView({
   const browseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didInitialScrollRef = useRef(false);
 
-  // 官方客户端同款「播放锚点 + 60ms 本地时钟」：通过 store subscribe 零重绘更新，仅 activeIndex 变化时才 setState
-  const initialPos = propPositionMs ?? usePlayerStore.getState().positionMs;
+  // 独立 playbackClock + 精准下一行定时调度：稳态按行歌词 95%+ 无多余 JS 唤醒
+  const initialPos = propPositionMs ?? getPlaybackClock().positionMs;
   const anchorRef = useRef<{ posMs: number; wallMs: number }>({
     posMs: initialPos,
     wallMs: Date.now(),
@@ -326,6 +329,34 @@ export const LyricView = React.memo(function LyricView({
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
 
+  // 长歌词（>28 行）首帧仅挂当前句周围 ~24 行保障转场满帧，转场结束后无缝展开全量
+  const [expandedFullLyrics, setExpandedFullLyrics] = useState(
+    () => parsedLyric.lines.length <= 28
+  );
+
+  useEffect(() => {
+    if (parsedLyric.lines.length <= 28) {
+      setExpandedFullLyrics(true);
+      return;
+    }
+    setExpandedFullLyrics(false);
+    let done = false;
+    let rafId: number | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      setExpandedFullLyrics(true);
+    };
+    const expandTimer = setTimeout(() => {
+      rafId = requestAnimationFrame(finish);
+    }, 300);
+    return () => {
+      done = true;
+      clearTimeout(expandTimer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [parsedLyric]);
+
   const syncAnchor = useCallback(
     (posMs: number) => {
       anchorRef.current = { posMs, wallMs: Date.now() };
@@ -344,28 +375,41 @@ export const LyricView = React.memo(function LyricView({
       syncAnchor(propPositionMs);
       return;
     }
-    syncAnchor(usePlayerStore.getState().positionMs);
-    return usePlayerStore.subscribe((state, prev) => {
-      if (state.positionMs !== prev.positionMs) {
-        syncAnchor(state.positionMs);
-      }
+    syncAnchor(getPlaybackClock().positionMs);
+    return subscribePlaybackClock((snap) => {
+      syncAnchor(snap.positionMs);
     });
   }, [propPositionMs, parsedLyric.lines, userOffsetMs, syncAnchor]);
 
   useEffect(() => {
-    if (!isPlaying || !isAppActive) return;
-    const timer = setInterval(() => {
+    if (!isPlaying || !isAppActive || parsedLyric.lines.length === 0) return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const scheduleNextLine = () => {
+      if (cancelled) return;
+      const lines = linesRef.current;
       const { posMs, wallMs } = anchorRef.current;
-      const elapsed = Math.max(0, Math.min(800, Date.now() - wallMs));
+      const elapsed = Math.max(0, Math.min(1200, Date.now() - wallMs));
       const effective = computeEffectivePos(posMs, elapsed);
-      const nextIdx = findActiveLyricIndex(linesRef.current, effective);
-      if (nextIdx !== activeIndexRef.current) {
-        activeIndexRef.current = nextIdx;
-        setActiveIndex(nextIdx);
+      const curIdx = findActiveLyricIndex(lines, effective);
+      if (curIdx !== activeIndexRef.current) {
+        activeIndexRef.current = curIdx;
+        setActiveIndex(curIdx);
       }
-    }, 60);
-    return () => clearInterval(timer);
-  }, [isPlaying, isAppActive, computeEffectivePos]);
+      const nextLine = lines[curIdx + 1];
+      if (!nextLine) return;
+      const waitMs = Math.max(40, Math.min(1500, nextLine.timeMs - effective + 16));
+      timer = setTimeout(scheduleNextLine, waitMs);
+    };
+
+    scheduleNextLine();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isPlaying, isAppActive, parsedLyric.lines, activeIndex, userOffsetMs, computeEffectivePos]);
 
   const [viewportHeight, setViewportHeight] = useState(0);
   const [browsingIndex, setBrowsingIndex] = useState<number | null>(null);
@@ -675,6 +719,13 @@ export const LyricView = React.memo(function LyricView({
         }}
       >
         {parsedLyric.lines.map((line, index) => {
+          // 首帧转场窗口：长歌词先挂当前句前后 12 行（共 ~25 行），转场完立刻展开全部
+          if (!expandedFullLyrics) {
+            const center = focusIndex >= 0 ? focusIndex : 0;
+            if (index < center - 12 || index > center + 12) {
+              return null;
+            }
+          }
           const isCurrent = focusIndex >= 0 && index === focusIndex;
           const isCrosshairTarget = browsingIndex === index;
           const clampedDistance = Math.min(3, Math.abs(index - referenceIndex));

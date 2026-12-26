@@ -11,6 +11,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
+import {
+  getPlaybackClock,
+  subscribePlaybackClock,
+} from '@/services/audio/playbackClock';
 import { usePlayerStore } from '@/store/playerStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
@@ -33,12 +37,10 @@ const MiniPlayerProgressBar = React.memo(function MiniPlayerProgressBar({
       const ratio = dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0;
       barProgress.setValue(ratio);
     };
-    const init = usePlayerStore.getState();
+    const init = getPlaybackClock();
     apply(init.positionMs, init.durationMs);
-    return usePlayerStore.subscribe((state, prev) => {
-      if (state.positionMs !== prev.positionMs || state.durationMs !== prev.durationMs) {
-        apply(state.positionMs, state.durationMs);
-      }
+    return subscribePlaybackClock((snap) => {
+      apply(snap.positionMs, snap.durationMs);
     });
   }, [barProgress, paused]);
 

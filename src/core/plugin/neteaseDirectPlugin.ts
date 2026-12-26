@@ -1,4 +1,9 @@
 import { mergeCookieStrings } from '@/core/plugin/pluginHttp';
+import {
+  extractCookieValue,
+  formatDateYmd,
+  toHttpsUrl,
+} from '@/utils/mediaHelpers';
 import type {
   LyricData,
   MediaSourceResult,
@@ -14,6 +19,8 @@ import type {
 import { encryptNeteaseWeapi } from './neteaseWeapiCrypto';
 
 export const NETEASE_DIRECT_PLUGIN_ID = 'netease-music-direct';
+export const NETEASE_DAILY_30_PLAYLIST_ID = 'netease-daily-30';
+export const NETEASE_HEART_PLAYLIST_ID = 'netease-heart-recommend';
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -25,35 +32,6 @@ interface ActiveNeteaseQrSession {
   cookie: string;
   expiresAt: number;
   exchanging?: Promise<PluginQrPollResult>;
-}
-
-function formatDateYmd(ms: number): string {
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '';
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function extractCookieValue(cookieStr: string, key: string): string {
-  for (const part of String(cookieStr || '').split(';')) {
-    const trimmed = part.trim();
-    const idx = trimmed.indexOf('=');
-    if (idx <= 0) continue;
-    if (trimmed.slice(0, idx).trim() === key) {
-      return trimmed.slice(idx + 1).trim();
-    }
-  }
-  return '';
-}
-
-function toHttpsUrl(url?: string): string | undefined {
-  if (!url || typeof url !== 'string') return undefined;
-  const trimmed = url.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith('//')) return `https:${trimmed}`;
-  return trimmed.replace(/^http:\/\//i, 'https://');
 }
 
 function mapNeteaseQuality(quality?: string): Array<{ level: string; encodeType: string }> {
@@ -196,6 +174,97 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
     const cookie = (context.getConfigValue('cookie') || '').trim();
     if (!cookie || !extractCookieValue(cookie, 'MUSIC_U')) return null;
     return cookie;
+  }
+
+  async function fetchRadioBatch(
+    cookie: string,
+    rounds = 4,
+    targetCount = 15
+  ): Promise<MusicItem[]> {
+    const collected: MusicItem[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < rounds; i += 1) {
+      if (collected.length >= targetCount) break;
+      try {
+        const { body } = await callWeapi('v1/radio/get', {}, cookie);
+        const list = Array.isArray(body?.data) ? body.data : [];
+        let added = 0;
+        for (const raw of list) {
+          const mapped = normalizeNeteaseSong(raw);
+          if (!mapped.id || seen.has(mapped.id)) continue;
+          seen.add(mapped.id);
+          collected.push(mapped);
+          added += 1;
+        }
+        if (added === 0) break;
+      } catch {
+        break;
+      }
+    }
+    return collected;
+  }
+
+  async function fetchDailySongsRaw(cookie: string): Promise<MusicItem[]> {
+    const collected: MusicItem[] = [];
+    const seen = new Set<string>();
+
+    const appendSong = (raw: Record<string, any>, reason?: string) => {
+      const mapped = normalizeNeteaseSong(raw);
+      if (!mapped.id || seen.has(mapped.id)) return;
+      seen.add(mapped.id);
+      const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+      if (cleanReason) {
+        mapped.extra = {
+          ...(mapped.extra ?? {}),
+          recommendReason: cleanReason,
+        };
+      }
+      collected.push(mapped);
+    };
+
+    try {
+      const { body } = await callWeapi('v3/discovery/recommend/songs', {}, cookie);
+      const reasonMap = new Map<string, string>();
+      const reasonEntries = body?.data?.recommendReasons;
+      if (Array.isArray(reasonEntries)) {
+        for (const entry of reasonEntries) {
+          const sid = String(entry?.songId || '');
+          const reason = String(entry?.reason || '').trim();
+          if (sid && reason) reasonMap.set(sid, reason);
+        }
+      }
+      const dailySongs = Array.isArray(body?.data?.dailySongs)
+        ? body.data.dailySongs
+        : [];
+      for (const s of dailySongs) {
+        const sid = String(s?.id || '');
+        appendSong(s, s?.reason || reasonMap.get(sid));
+      }
+    } catch (err) {
+      if (isAuthExpiredError(err)) throw err;
+    }
+
+    if (collected.length === 0) {
+      try {
+        const { body } = await callWeapi(
+          'v1/discovery/recommend/songs',
+          { total: true },
+          cookie
+        );
+        const recommendList = Array.isArray(body?.recommend)
+          ? body.recommend
+          : Array.isArray(body?.data?.dailySongs)
+            ? body.data.dailySongs
+            : [];
+        for (const s of recommendList) {
+          appendSong(s, s?.reason);
+        }
+      } catch (err) {
+        if (isAuthExpiredError(err)) throw err;
+      }
+    }
+
+    return collected;
   }
 
   return {
@@ -482,7 +551,202 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
       return playlists;
     },
 
+    async getDailyRecommendTracks(): Promise<MusicItem[]> {
+      const cookie = hasValidCookie() || DEFAULT_COOKIE;
+      const collected = await fetchDailySongsRaw(cookie);
+      const seen = new Set(collected.map((t) => t.id));
+
+      // 若日推列表不足 30 首，用网易云私人漫游补齐至 30 首，保证每日 30 首饱满体验
+      if (collected.length < 30) {
+        const radioExtra = await fetchRadioBatch(
+          cookie,
+          5,
+          30 - collected.length + 4
+        );
+        for (const item of radioExtra) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          collected.push(item);
+          if (collected.length >= 30) break;
+        }
+      }
+
+      if (collected.length === 0) {
+        throw new Error('暂时无法获取网易云每日推荐 30 首，请先扫码登录网易云音乐');
+      }
+      return collected.slice(0, 30);
+    },
+
+    async getDailySwipeTracks(firstPlay = true): Promise<MusicItem[]> {
+      const cookie = hasValidCookie() || DEFAULT_COOKIE;
+      const collected = await fetchRadioBatch(cookie, 4, 15);
+      const seen = new Set(collected.map((t) => t.id));
+
+      // 首次进入或私人漫游返回较少时，融合日推曲目确保连续刷歌体验
+      if (collected.length < 6 && firstPlay) {
+        try {
+          const daily = await fetchDailySongsRaw(cookie);
+          for (const item of daily) {
+            if (seen.has(item.id)) continue;
+            seen.add(item.id);
+            collected.push(item);
+            if (collected.length >= 20) break;
+          }
+        } catch {
+          // 忽略降级失败
+        }
+      }
+
+      if (collected.length === 0) {
+        throw new Error('暂时无法获取网易云日推漫游歌曲，请检查网络或重新登录');
+      }
+      return collected;
+    },
+
+    async getHeartRecommendTracks(): Promise<MusicItem[]> {
+      const cookie = hasValidCookie();
+      if (!cookie) {
+        throw new Error('请先在设置中扫码登录网易云音乐，再开启红心推荐（心动模式）');
+      }
+
+      const playlists = await this.getUserPlaylists!();
+      const favPlaylist =
+        playlists.find((p) => p.category === 'favorite') ??
+        playlists.find((p) => p.category === 'created') ??
+        playlists[0];
+
+      if (!favPlaylist) {
+        throw new Error('未找到你的红心歌单，请先在网易云音乐中收藏几首喜欢的歌曲');
+      }
+
+      const favIdNum = Number(favPlaylist.id);
+      const { body: detailBody } = await callWeapi(
+        'v6/playlist/detail',
+        { id: favIdNum, n: 30, s: 0 },
+        cookie
+      );
+
+      const rawTrackIds: number[] = Array.isArray(detailBody?.playlist?.trackIds)
+        ? detailBody.playlist.trackIds
+            .map((t: any) => Number(t?.id))
+            .filter((n: number) => Number.isSafeInteger(n) && n > 0)
+        : [];
+      const fallbackEmbedded: MusicItem[] = Array.isArray(detailBody?.playlist?.tracks)
+        ? detailBody.playlist.tracks
+            .map((s: Record<string, any>) => normalizeNeteaseSong(s))
+            .filter((item: MusicItem) => Boolean(item.id))
+        : [];
+
+      const seedPool =
+        rawTrackIds.length > 0
+          ? rawTrackIds.slice(0, 30)
+          : fallbackEmbedded.map((t) => Number(t.id)).filter((n) => n > 0);
+
+      if (seedPool.length === 0) {
+        throw new Error('「我喜欢的音乐」暂无红心歌曲，请先红心几首歌后再开启心动推荐');
+      }
+
+      const seedSongId = seedPool[Math.floor(Math.random() * seedPool.length)];
+      const recommendedList: MusicItem[] = [];
+      const likedMixList: MusicItem[] = [];
+      const seen = new Set<string>();
+
+      try {
+        const { body: heartBody } = await callWeapi(
+          'playmode/intelligence/list',
+          {
+            songId: seedSongId,
+            type: 'fromPlayOne',
+            playlistId: favIdNum,
+            startMusicId: seedSongId,
+            count: 30,
+          },
+          cookie
+        );
+
+        const entries = Array.isArray(heartBody?.data) ? heartBody.data : [];
+        for (const entry of entries) {
+          const songObj = entry?.songInfo || entry;
+          if (!songObj || typeof songObj !== 'object') continue;
+          const mapped = normalizeNeteaseSong(songObj);
+          if (!mapped.id || seen.has(mapped.id)) continue;
+          seen.add(mapped.id);
+          if (entry?.recommended) {
+            mapped.extra = {
+              ...(mapped.extra ?? {}),
+              tag: '红心推荐',
+              heartRecommended: true,
+            };
+            recommendedList.push(mapped);
+          } else {
+            mapped.extra = {
+              ...(mapped.extra ?? {}),
+              tag: '心动红心',
+              heartRecommended: false,
+            };
+            likedMixList.push(mapped);
+          }
+        }
+      } catch (err) {
+        if (isAuthExpiredError(err)) throw err;
+      }
+
+      // 优先展示网易云根据红心生成的推荐新歌，再穿插红心伴随曲目
+      const result: MusicItem[] = [...recommendedList, ...likedMixList];
+
+      // 降级兜底：若心动接口返回偏少，根据红心种子拉取相似歌曲补齐
+      if (result.length < 15) {
+        const simiSeeds = seedPool.slice(0, 3);
+        for (const sid of simiSeeds) {
+          if (result.length >= 30) break;
+          try {
+            const { body: simiBody } = await callWeapi(
+              'v1/discovery/simiSong',
+              { songid: sid, limit: 15, offset: 0 },
+              cookie
+            );
+            const simiSongs = Array.isArray(simiBody?.songs) ? simiBody.songs : [];
+            for (const raw of simiSongs) {
+              const mapped = normalizeNeteaseSong(raw);
+              if (!mapped.id || seen.has(mapped.id)) continue;
+              seen.add(mapped.id);
+              mapped.extra = {
+                ...(mapped.extra ?? {}),
+                tag: '红心相似',
+                heartRecommended: true,
+              };
+              result.push(mapped);
+              if (result.length >= 30) break;
+            }
+          } catch {
+            // 忽略单颗种子失败
+          }
+        }
+      }
+
+      if (result.length < 10) {
+        const radioExtra = await fetchRadioBatch(cookie, 3, 20 - result.length);
+        for (const item of radioExtra) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          result.push(item);
+        }
+      }
+
+      if (result.length === 0) {
+        throw new Error('暂时无法生成网易云红心推荐，请稍后重试');
+      }
+      return result.slice(0, 40);
+    },
+
     async getPlaylistTracks(playlistId: string): Promise<MusicItem[]> {
+      if (playlistId === NETEASE_DAILY_30_PLAYLIST_ID) {
+        return this.getDailyRecommendTracks!();
+      }
+      if (playlistId === NETEASE_HEART_PLAYLIST_ID) {
+        return this.getHeartRecommendTracks!();
+      }
+
       const id = Number(playlistId);
       if (!Number.isSafeInteger(id) || id <= 0) {
         throw new Error('网易云歌单标识无效');

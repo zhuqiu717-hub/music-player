@@ -11,6 +11,7 @@ import type {
   PluginQrLoginSession,
   PluginQrPollResult,
   PluginRuntimeContext,
+  RadioCategoryGroup,
   SafePluginCallResult,
   TrackComment,
 } from '@/types/plugin';
@@ -23,7 +24,13 @@ const QR_START_TIMEOUT_MS = 25000;
 const MAX_REMOTE_SCRIPT_BYTES = 512 * 1024; // 512KB
 
 function getTimeoutForAction(actionName: string): number {
-  if (actionName === 'getPlaylistTracks' || actionName === 'getUserPlaylists') {
+  if (
+    actionName === 'getPlaylistTracks' ||
+    actionName === 'getUserPlaylists' ||
+    actionName === 'getDailyRecommendTracks' ||
+    actionName === 'getDailySwipeTracks' ||
+    actionName === 'getHeartRecommendTracks'
+  ) {
     return PLAYLIST_CALL_TIMEOUT_MS;
   }
   if (actionName === 'auth.startQrLogin') {
@@ -473,6 +480,59 @@ export class PluginManager {
         return [];
       }
       const tracks = await plugin.getPlaylistTracks(playlistId, page);
+      if (!Array.isArray(tracks)) return [];
+      return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
+    });
+  }
+
+  async safeGetDailyRecommendTracks(
+    pluginId: string
+  ): Promise<SafePluginCallResult<MusicItem[]>> {
+    return this.runIsolated(pluginId, 'getDailyRecommendTracks', async (plugin) => {
+      if (typeof plugin.getDailyRecommendTracks !== 'function') {
+        return [];
+      }
+      const tracks = await plugin.getDailyRecommendTracks();
+      if (!Array.isArray(tracks)) return [];
+      return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
+    });
+  }
+
+  async safeGetDailySwipeTracks(
+    pluginId: string,
+    firstPlay = true,
+    stationId?: string
+  ): Promise<SafePluginCallResult<MusicItem[]>> {
+    return this.runIsolated(pluginId, 'getDailySwipeTracks', async (plugin) => {
+      if (typeof plugin.getDailySwipeTracks !== 'function') {
+        return [];
+      }
+      const tracks = await plugin.getDailySwipeTracks(firstPlay, stationId);
+      if (!Array.isArray(tracks)) return [];
+      return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
+    });
+  }
+
+  async safeGetDailySwipeCategories(
+    pluginId: string
+  ): Promise<SafePluginCallResult<RadioCategoryGroup[]>> {
+    return this.runIsolated(pluginId, 'getDailySwipeCategories', async (plugin) => {
+      if (typeof plugin.getDailySwipeCategories !== 'function') {
+        return [];
+      }
+      const groups = await plugin.getDailySwipeCategories();
+      return Array.isArray(groups) ? groups : [];
+    });
+  }
+
+  async safeGetHeartRecommendTracks(
+    pluginId: string
+  ): Promise<SafePluginCallResult<MusicItem[]>> {
+    return this.runIsolated(pluginId, 'getHeartRecommendTracks', async (plugin) => {
+      if (typeof plugin.getHeartRecommendTracks !== 'function') {
+        return [];
+      }
+      const tracks = await plugin.getHeartRecommendTracks();
       if (!Array.isArray(tracks)) return [];
       return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
     });

@@ -4,6 +4,7 @@ import { pluginManager } from '@/core/plugin/PluginManager';
 import type { ParsedLyric } from '@/types/lyric';
 import type { PlayMode } from '@/types/player';
 import type { LyricData, MediaSourceResult, MusicItem } from '@/types/plugin';
+import { unrefTimer } from '@/utils/timer';
 
 const MEDIA_TTL_MS = 4 * 60 * 1000; // 4 分钟（避开 QQ/网易云短效 vkey 临时链接在后台过期）
 const LYRIC_TTL_MS = 30 * 60 * 1000; // 30 分钟
@@ -87,15 +88,17 @@ class TrackPrefetchCache {
     if (this.l2PersistTimer) {
       clearTimeout(this.l2PersistTimer);
     }
-    this.l2PersistTimer = setTimeout(() => {
-      this.l2PersistTimer = null;
-      const snapshot = JSON.stringify(this.l2Records);
-      this.l2WriteChain = this.l2WriteChain
-        .then(() => AsyncStorage.setItem(L2_LYRIC_STORAGE_KEY, snapshot))
-        .catch(() => {
-          // 忽略持久化配额异常
-        });
-    }, 300);
+    this.l2PersistTimer = unrefTimer(
+      setTimeout(() => {
+        this.l2PersistTimer = null;
+        const snapshot = JSON.stringify(this.l2Records);
+        this.l2WriteChain = this.l2WriteChain
+          .then(() => AsyncStorage.setItem(L2_LYRIC_STORAGE_KEY, snapshot))
+          .catch(() => {
+            // 忽略持久化配额异常
+          });
+      }, 300)
+    );
   }
 
   private persistL2(key: string, raw: LyricData): void {
@@ -260,10 +263,12 @@ class TrackPrefetchCache {
     const nextTrack = queue[nextIndex];
     if (!nextTrack) return;
 
-    this.scheduleTimer = setTimeout(() => {
-      this.scheduleTimer = null;
-      void this.prefetchTrack(nextTrack, quality);
-    }, 900);
+    this.scheduleTimer = unrefTimer(
+      setTimeout(() => {
+        this.scheduleTimer = null;
+        void this.prefetchTrack(nextTrack, quality);
+      }, 900)
+    );
   }
 }
 

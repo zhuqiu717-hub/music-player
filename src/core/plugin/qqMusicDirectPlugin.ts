@@ -8,8 +8,15 @@ import type {
   PluginQrLoginSession,
   PluginQrPollResult,
   PluginRuntimeContext,
+  RadioCategoryGroup,
+  RadioStationItem,
   TrackComment,
 } from '@/types/plugin';
+import {
+  extractCookieValue,
+  formatDateYmd,
+  toHttpsUrl as toHttpsCover,
+} from '@/utils/mediaHelpers';
 import {
   connectQqQrMqttChannel,
   type QqQrMqttSession,
@@ -17,6 +24,80 @@ import {
 } from './qqMqttQrClient';
 
 export const QQ_DIRECT_PLUGIN_ID = 'qq-music-direct';
+export const QQ_DAILY_30_PLAYLIST_ID = 'qq-daily-30';
+export const QQ_DEFAULT_RADIO_ID = '99';
+
+const QQ_FALLBACK_RADIO_GROUPS: RadioCategoryGroup[] = [
+  {
+    id: '48',
+    title: '热门',
+    stations: [
+      { id: '99', title: '猜你喜欢', groupName: '热门' },
+      { id: '101', title: '随心听', groupName: '热门' },
+      { id: '199', title: '热歌', groupName: '热门' },
+      { id: '126', title: '新歌', groupName: '热门' },
+      { id: '127', title: '经典', groupName: '热门' },
+      { id: '567', title: '抖音神曲', groupName: '热门' },
+    ],
+  },
+  {
+    id: '47',
+    title: '心情',
+    stations: [
+      { id: '217', title: '治愈', groupName: '心情' },
+      { id: '140', title: '快乐', groupName: '心情' },
+      { id: '136', title: '忧伤', groupName: '心情' },
+      { id: '211', title: '平静', groupName: '心情' },
+      { id: '572', title: '兴奋', groupName: '心情' },
+      { id: '137', title: '寂寞', groupName: '心情' },
+    ],
+  },
+  {
+    id: '46',
+    title: '场景',
+    stations: [
+      { id: '368', title: '睡前', groupName: '场景' },
+      { id: '347', title: '车载', groupName: '场景' },
+      { id: '269', title: '健身', groupName: '场景' },
+      { id: '192', title: '旅行', groupName: '场景' },
+      { id: '322', title: '起床', groupName: '场景' },
+    ],
+  },
+  {
+    id: '49',
+    title: '曲风',
+    stations: [
+      { id: '345', title: '流行', groupName: '曲风' },
+      { id: '444', title: '欧美流行', groupName: '曲风' },
+      { id: '346', title: '民谣', groupName: '曲风' },
+      { id: '134', title: '电音', groupName: '曲风' },
+      { id: '365', title: '古风', groupName: '曲风' },
+      { id: '129', title: '纯音乐', groupName: '曲风' },
+      { id: '223', title: 'Hip-Hop', groupName: '曲风' },
+    ],
+  },
+  {
+    id: '53',
+    title: '语言',
+    stations: [
+      { id: '118', title: '国语', groupName: '语言' },
+      { id: '119', title: '粤语', groupName: '语言' },
+      { id: '120', title: '英语', groupName: '语言' },
+      { id: '149', title: '日语', groupName: '语言' },
+      { id: '150', title: '韩语', groupName: '语言' },
+    ],
+  },
+  {
+    id: '51',
+    title: '乐器',
+    stations: [
+      { id: '174', title: '钢琴', groupName: '乐器' },
+      { id: '175', title: '吉他', groupName: '乐器' },
+      { id: '176', title: '小提琴', groupName: '乐器' },
+      { id: '207', title: '古筝', groupName: '乐器' },
+    ],
+  },
+];
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -47,15 +128,6 @@ function buildQueryUrl(base: string, params: Record<string, string | number>): s
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&');
   return `${base}?${qs}`;
-}
-
-function formatDateYmd(ms: number): string {
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '';
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -164,32 +236,9 @@ function decodeBase64Utf8IfNeeded(text: string): string {
   }
 }
 
-function toHttpsCover(url?: string): string | undefined {
-  if (!url || typeof url !== 'string') return undefined;
-  const trimmed = url.trim();
-  if (!trimmed || trimmed === '0') return undefined;
-  if (trimmed.startsWith('//')) return `https:${trimmed}`;
-  if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, 'https://');
-  if (/^https:\/\//i.test(trimmed)) return trimmed;
-  return undefined;
-}
-
 function buildCoverUrl(albumMid?: string): string | undefined {
   if (!albumMid || albumMid === '0' || /^0+$/.test(albumMid)) return undefined;
   return `https://y.gtimg.cn/music/photo_new/T002R500x500M000${encodeURIComponent(albumMid)}.jpg`;
-}
-
-function extractCookieValue(cookieStr: string, key: string): string {
-  const segments = String(cookieStr || '').split(';');
-  for (const seg of segments) {
-    const trimmed = seg.trim();
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx <= 0) continue;
-    if (trimmed.slice(0, eqIdx).trim() === key) {
-      return trimmed.slice(eqIdx + 1).trim();
-    }
-  }
-  return '';
 }
 
 function randomGuid(): string {
@@ -293,6 +342,9 @@ export function createQQMusicDirectPlugin(
     if (!cred?.musickey) return '';
     return `uin=${cred.musicid}; qqmusic_key=${cred.musickey}; qm_keyst=${cred.musickey}; tmeLoginType=${cred.loginType}`;
   }
+
+  let cachedRadioCategories: { fetchedAt: number; groups: RadioCategoryGroup[] } | null = null;
+  const RADIO_CATEGORIES_TTL_MS = 10 * 60 * 1000;
 
   async function requestMusicu(
     module: string,
@@ -977,7 +1029,301 @@ export function createQQMusicDirectPlugin(
       return Array.from(byId.values());
     },
 
+    async getDailySwipeCategories(): Promise<RadioCategoryGroup[]> {
+      if (
+        cachedRadioCategories &&
+        Date.now() - cachedRadioCategories.fetchedAt < RADIO_CATEGORIES_TTL_MS
+      ) {
+        return cachedRadioCategories.groups;
+      }
+
+      const cred = readCredential();
+      try {
+        const data = await requestMusicu(
+          'pf.radiosvr',
+          'GetRadiolist',
+          { ct: '24' },
+          cred
+        );
+        const rawGroups = Array.isArray(data?.radio_list) ? data.radio_list : [];
+        const groups: RadioCategoryGroup[] = [];
+
+        for (const grp of rawGroups) {
+          const groupTitle = String(grp?.title || grp?.name || '').trim();
+          const groupId = String(grp?.id || groupTitle);
+          const rawStations = Array.isArray(grp?.list) ? grp.list : [];
+          if (!groupTitle || rawStations.length === 0) continue;
+
+          const seenStationIds = new Set<string>();
+          const stations: RadioStationItem[] = [];
+          for (const st of rawStations) {
+            const sid = String(st?.id ?? '').trim();
+            const title = String(st?.title ?? '').trim();
+            if (!sid || !title || seenStationIds.has(sid)) continue;
+            seenStationIds.add(sid);
+            stations.push({
+              id: sid,
+              title,
+              coverUrl: toHttpsCover(st?.pic_url),
+              listenNum: Number(st?.listenNum || 0) || undefined,
+              groupName: groupTitle,
+            });
+          }
+
+          if (stations.length > 0) {
+            groups.push({ id: groupId, title: groupTitle, stations });
+          }
+        }
+
+        if (groups.length > 0) {
+          cachedRadioCategories = { fetchedAt: Date.now(), groups };
+          return groups;
+        }
+      } catch {
+        // 弱网或接口波动时回退内置精选分类，保证分类切换永不空白
+      }
+
+      return QQ_FALLBACK_RADIO_GROUPS;
+    },
+
+    async getDailySwipeTracks(
+      firstPlay = true,
+      stationId?: string
+    ): Promise<MusicItem[]> {
+      const cred = readCredential();
+      const parsedId = Number(stationId);
+      const radioId =
+        Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : 99;
+      const seen = new Set<string>();
+      const tracks: MusicItem[] = [];
+
+      const appendSongs = (list: unknown) => {
+        if (!Array.isArray(list)) return;
+        for (const raw of list) {
+          const mapped = normalizeRawSong(raw as Record<string, any>);
+          if (mapped.id && !seen.has(mapped.id)) {
+            seen.add(mapped.id);
+            tracks.push(mapped);
+          }
+        }
+      };
+
+      try {
+        const data = await requestMusicu(
+          'pf.radiosvr',
+          'GetRadiosonglist',
+          {
+            id: radioId,
+            firstplay: firstPlay ? 1 : 0,
+            num: 20,
+          },
+          cred
+        );
+        appendSongs(data?.track_list || data?.tracks || data?.songlist);
+      } catch {
+        // 交由下方兜底逻辑继续补齐
+      }
+
+      if (tracks.length === 0 && radioId === 99) {
+        try {
+          const feed = await requestMusicu(
+            'music.recommend.RecommendFeed',
+            'get_recommend_feed',
+            { direction: 0, page: 1, v_cache: [], v_uniq: [], s_num: 0 },
+            cred
+          );
+          const shelves = Array.isArray(feed?.v_shelf) ? feed.v_shelf : [];
+          const songIds: number[] = [];
+          for (const sh of shelves) {
+            const niches = Array.isArray(sh?.v_niche) ? sh.v_niche : [];
+            for (const n of niches) {
+              const cards = Array.isArray(n?.v_card) ? n.v_card : [];
+              for (const card of cards) {
+                if (card?.type === 200) {
+                  const sid = Number(card.id);
+                  if (Number.isSafeInteger(sid) && sid > 0 && !songIds.includes(sid)) {
+                    songIds.push(sid);
+                  }
+                }
+              }
+            }
+          }
+          if (songIds.length > 0) {
+            const batchIds = songIds.slice(0, 20);
+            const detail = await requestMusicu(
+              'music.trackInfo.UniformRuleCtrl',
+              'CgiGetTrackInfo',
+              { ids: batchIds, types: batchIds.map(() => 0) },
+              cred
+            );
+            appendSongs(detail?.tracks);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      return tracks;
+    },
+
+    async getDailyRecommendTracks(): Promise<MusicItem[]> {
+      const cred = readCredential();
+      const seen = new Set<string>();
+      const tracks: MusicItem[] = [];
+
+      const appendSongs = (list: unknown) => {
+        if (!Array.isArray(list)) return;
+        for (const raw of list) {
+          if (tracks.length >= 30) break;
+          const mapped = normalizeRawSong(raw as Record<string, any>);
+          if (mapped.id && !seen.has(mapped.id)) {
+            seen.add(mapped.id);
+            tracks.push(mapped);
+          }
+        }
+      };
+
+      let feedShelves: any[] = [];
+      let daily30DissId = 0;
+
+      // 1. 拉取 QQ 音乐个性化推荐流，定位「每日30首」歌单 ID（dirid=202）
+      try {
+        const feed = await requestMusicu(
+          'music.recommend.RecommendFeed',
+          'get_recommend_feed',
+          { direction: 0, page: 1, v_cache: [], v_uniq: [], s_num: 0 },
+          cred
+        );
+        feedShelves = Array.isArray(feed?.v_shelf) ? feed.v_shelf : [];
+        for (const sh of feedShelves) {
+          const niches = Array.isArray(sh?.v_niche) ? sh.v_niche : [];
+          for (const n of niches) {
+            const cards = Array.isArray(n?.v_card) ? n.v_card : [];
+            for (const card of cards) {
+              if (
+                String(card?.miscellany?.dirid || '') === '202' ||
+                /每日\s*30/.test(String(card?.title || ''))
+              ) {
+                const candidate = Number(card?.id || 0);
+                if (Number.isSafeInteger(candidate) && candidate > 0) {
+                  daily30DissId = candidate;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // 推荐流异常时继续尝试后续兜底通道
+      }
+
+      // 2. 优先直读账号专属「每日30首」AI 歌单（disstid 或 dirid=202）
+      if (daily30DissId > 0) {
+        try {
+          const data = await requestMusicu(
+            'music.srfDissInfo.DissInfo',
+            'CgiGetDiss',
+            {
+              disstid: daily30DissId,
+              dirid: 0,
+              tag: true,
+              song_begin: 0,
+              song_num: 30,
+              userinfo: true,
+              orderlist: true,
+              onlysonglist: false,
+            },
+            cred
+          );
+          const cd = data?.cdlist?.[0] || data;
+          appendSongs(cd?.songlist || cd?.songList || data?.songlist);
+        } catch {
+          // 继续尝试 aiDissInfo
+        }
+      }
+
+      if (tracks.length < 30 && cred) {
+        try {
+          const aiData = await requestMusicu(
+            'music.srfDissInfo.aiDissInfo',
+            'uniform_get_Dissinfo',
+            {
+              dirid: 202,
+              disstid: daily30DissId,
+              song_begin: 0,
+              song_num: 30,
+              onlysonglist: 0,
+              userinfo: 1,
+              tag: 1,
+              orderlist: 1,
+              new_format: 1,
+              platform: 'yqq',
+            },
+            cred
+          );
+          appendSongs(aiData?.songlist || aiData?.cdlist?.[0]?.songlist);
+        } catch {
+          // 继续走个性化推荐单曲货架
+        }
+      }
+
+      // 3. 从 RecommendFeed 首页个性化推荐曲目货架（type=200）批量补全真实可播单曲
+      if (tracks.length < 30 && feedShelves.length > 0) {
+        const songIds: number[] = [];
+        for (const sh of feedShelves) {
+          const niches = Array.isArray(sh?.v_niche) ? sh.v_niche : [];
+          for (const n of niches) {
+            const cards = Array.isArray(n?.v_card) ? n.v_card : [];
+            for (const card of cards) {
+              if (card?.type === 200) {
+                const sid = Number(card.id);
+                if (Number.isSafeInteger(sid) && sid > 0 && !songIds.includes(sid)) {
+                  songIds.push(sid);
+                }
+              }
+            }
+          }
+        }
+        const needCount = 30 - tracks.length;
+        const batchIds = songIds.slice(0, Math.min(36, needCount + 6));
+        if (batchIds.length > 0) {
+          try {
+            const detail = await requestMusicu(
+              'music.trackInfo.UniformRuleCtrl',
+              'CgiGetTrackInfo',
+              { ids: batchIds, types: batchIds.map(() => 0) },
+              cred
+            );
+            appendSongs(detail?.tracks);
+          } catch {
+            // 忽略异常继续走电台补齐
+          }
+        }
+      }
+
+      // 4. 若仍不足 30 首，用 QQ 音乐官方「猜你喜欢」个性电台（id=99）补足至 30 首
+      if (tracks.length < 30) {
+        try {
+          const radioData = await requestMusicu(
+            'pf.radiosvr',
+            'GetRadiosonglist',
+            { id: 99, firstplay: 1, num: 30 },
+            cred
+          );
+          appendSongs(
+            radioData?.track_list || radioData?.tracks || radioData?.songlist
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      return tracks.slice(0, 30);
+    },
+
     async getPlaylistTracks(playlistId: string): Promise<MusicItem[]> {
+      if (playlistId === QQ_DAILY_30_PLAYLIST_ID) {
+        return this.getDailyRecommendTracks!();
+      }
       const dissId = Number(playlistId);
       if (!/^\d+$/.test(String(playlistId)) || !Number.isSafeInteger(dissId) || dissId <= 0) {
         throw new Error('QQ 音乐歌单标识无效');

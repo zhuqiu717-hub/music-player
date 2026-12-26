@@ -6,13 +6,16 @@ import {
   Text,
   View,
 } from 'react-native';
-import { usePlayerStore } from '@/store/playerStore';
+import {
+  getPlaybackClock,
+  subscribePlaybackClock,
+} from '@/services/audio/playbackClock';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { formatTimeMs } from '@/utils/time';
 
 interface ProgressSliderProps {
-  /** 可选外部受控值；省略时自动订阅 playerStore，避免父页因 80ms 进度频繁重渲染 */
+  /** 可选外部受控值；省略时自动订阅独立 playbackClock，避免父页或主 Store 高频重渲染 */
   positionMs?: number;
   durationMs?: number;
   accentColor?: string;
@@ -24,9 +27,9 @@ const THUMB_SIZE = 14;
 const THUMB_HALF = THUMB_SIZE / 2;
 
 /**
- * 静息极细、触控展开且精准跟手的音乐进度条：
- * - 静息态：3px 极细流光线，淡雅小圆点轻伏轨道
- * - 拖拽态：轨道平滑微胀、滑块圆点放大并严格跟随手指移动（位置与原生缩放层分离，避免 Android Fabric transform 冲突）
+ * 静息极细、触控展开且零高频重绘的音乐进度条：
+ * - 稳态播放：由独立 playbackClock 驱动 Animated.Value（120Hz 丝滑推进），仅整秒变化时才刷新时间文字（React 重渲染从 12.5 次/秒 → 1 次/秒）
+ * - 拖拽态：轨道平滑微胀、圆点直接跟手 translateX（位置与缩放动画层分离，兼容 Android Fabric 零冲突）
  * - 松手态：短暂保持目标定位防回弹闪烁，待音频内核 seek 到位后无缝交接
  */
 export const ProgressSlider = React.memo(function ProgressSlider({
@@ -36,29 +39,58 @@ export const ProgressSlider = React.memo(function ProgressSlider({
   onSeek,
   disabled = false,
 }: ProgressSliderProps) {
-  const storePos = usePlayerStore((s) => (propPos === undefined ? s.positionMs : 0));
-  const storeDur = usePlayerStore((s) => (propDur === undefined ? s.durationMs : 0));
-  const positionMs = propPos ?? storePos;
-  const durationMs = propDur ?? storeDur;
-
+  const initialClock = getPlaybackClock();
   const [trackWidth, setTrackWidth] = useState(0);
-  const [scrubMs, setScrubMs] = useState<number | null>(null);
-  const [pendingSeekMs, setPendingSeekMs] = useState<number | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [displayPosSec, setDisplayPosSec] = useState(() =>
+    Math.floor((propPos ?? initialClock.positionMs) / 1000)
+  );
+  const [displayDurSec, setDisplayDurSec] = useState(() =>
+    Math.floor((propDur ?? initialClock.durationMs) / 1000)
+  );
 
   const touchAreaRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const trackWidthRef = useRef(0);
   const trackPageXRef = useRef<number | null>(null);
   const grantXRef = useRef(0);
   const latestMsRef = useRef(0);
-  const durationRef = useRef(durationMs);
+  const durationRef = useRef(propDur ?? initialClock.durationMs);
+  const scrubbingRef = useRef(false);
+  const pendingSeekMsRef = useRef<number | null>(null);
+  const displayPosSecRef = useRef(displayPosSec);
+  const displayDurSecRef = useRef(displayDurSec);
   const onSeekRef = useRef(onSeek);
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  durationRef.current = durationMs;
   onSeekRef.current = onSeek;
 
-  const isScrubbing = scrubMs !== null;
+  const progressRatioAnim = useRef(
+    new Animated.Value(
+      durationRef.current > 0
+        ? Math.max(0, Math.min(1, (propPos ?? initialClock.positionMs) / durationRef.current))
+        : 0
+    )
+  ).current;
   const expandAnim = useRef(new Animated.Value(0)).current;
+
+  const applyVisualPosition = (posMs: number, durMs: number) => {
+    const safeDur = Math.max(0, durMs);
+    const safePos = Math.max(0, safeDur > 0 ? Math.min(posMs, safeDur) : posMs);
+    durationRef.current = safeDur;
+    const ratio = safeDur > 0 ? Math.max(0, Math.min(1, safePos / safeDur)) : 0;
+    progressRatioAnim.setValue(ratio);
+
+    const posSec = Math.floor(safePos / 1000);
+    if (posSec !== displayPosSecRef.current) {
+      displayPosSecRef.current = posSec;
+      setDisplayPosSec(posSec);
+    }
+    const durSec = Math.floor(safeDur / 1000);
+    if (durSec !== displayDurSecRef.current) {
+      displayDurSecRef.current = durSec;
+      setDisplayDurSec(durSec);
+    }
+  };
 
   useEffect(() => {
     Animated.spring(expandAnim, {
@@ -67,17 +99,45 @@ export const ProgressSlider = React.memo(function ProgressSlider({
     }).start();
   }, [isScrubbing, expandAnim]);
 
-  // 当播放器进度已接近 seek 目标时，立即释放松手防回弹锁
   useEffect(() => {
-    if (pendingSeekMs === null) return;
-    if (Math.abs(positionMs - pendingSeekMs) < 1200) {
-      setPendingSeekMs(null);
-      if (pendingTimerRef.current) {
-        clearTimeout(pendingTimerRef.current);
-        pendingTimerRef.current = null;
+    if (propPos !== undefined && propDur !== undefined) {
+      if (scrubbingRef.current) return;
+      if (pendingSeekMsRef.current !== null && Math.abs(propPos - pendingSeekMsRef.current) < 1200) {
+        pendingSeekMsRef.current = null;
+        if (pendingTimerRef.current) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
       }
+      if (pendingSeekMsRef.current === null) {
+        applyVisualPosition(propPos, propDur);
+      }
+      return;
     }
-  }, [positionMs, pendingSeekMs]);
+
+    const syncFromClock = (posMs: number, durMs: number) => {
+      if (scrubbingRef.current) return;
+      if (pendingSeekMsRef.current !== null) {
+        if (Math.abs(posMs - pendingSeekMsRef.current) < 1200) {
+          pendingSeekMsRef.current = null;
+          if (pendingTimerRef.current) {
+            clearTimeout(pendingTimerRef.current);
+            pendingTimerRef.current = null;
+          }
+        } else {
+          return;
+        }
+      }
+      applyVisualPosition(posMs, durMs);
+    };
+
+    const now = getPlaybackClock();
+    syncFromClock(now.positionMs, now.durationMs);
+    return subscribePlaybackClock((snap) => {
+      syncFromClock(snap.positionMs, snap.durationMs);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propPos, propDur]);
 
   useEffect(() => {
     return () => {
@@ -107,12 +167,14 @@ export const ProgressSlider = React.memo(function ProgressSlider({
 
   const commitSeek = () => {
     const target = latestMsRef.current;
-    setScrubMs(null);
-    setPendingSeekMs(target);
+    scrubbingRef.current = false;
+    setIsScrubbing(false);
+    pendingSeekMsRef.current = target;
+    applyVisualPosition(target, durationRef.current);
     if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
     pendingTimerRef.current = setTimeout(() => {
       pendingTimerRef.current = null;
-      setPendingSeekMs(null);
+      pendingSeekMsRef.current = null;
     }, 600);
     onSeekRef.current(target);
   };
@@ -130,7 +192,9 @@ export const ProgressSlider = React.memo(function ProgressSlider({
             clearTimeout(pendingTimerRef.current);
             pendingTimerRef.current = null;
           }
-          setPendingSeekMs(null);
+          pendingSeekMsRef.current = null;
+          scrubbingRef.current = true;
+          setIsScrubbing(true);
 
           const { pageX, locationX } = evt.nativeEvent;
           const localX =
@@ -141,7 +205,7 @@ export const ProgressSlider = React.memo(function ProgressSlider({
           grantXRef.current = clampedX;
           const next = computeMsFromX(clampedX);
           latestMsRef.current = next;
-          setScrubMs(next);
+          applyVisualPosition(next, durationRef.current);
           refreshTrackMetrics();
         },
         onPanResponderMove: (evt, gesture) => {
@@ -154,7 +218,7 @@ export const ProgressSlider = React.memo(function ProgressSlider({
           }
           const next = computeMsFromX(localX);
           latestMsRef.current = next;
-          setScrubMs(next);
+          applyVisualPosition(next, durationRef.current);
         },
         onPanResponderRelease: () => {
           commitSeek();
@@ -163,13 +227,9 @@ export const ProgressSlider = React.memo(function ProgressSlider({
           commitSeek();
         },
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [disabled]
   );
-
-  const effectivePosition = scrubMs ?? pendingSeekMs ?? positionMs;
-  const ratio =
-    durationMs > 0 ? Math.max(0, Math.min(1, effectivePosition / durationMs)) : 0;
-  const thumbLeft = trackWidth > 0 ? Math.max(0, Math.min(trackWidth, ratio * trackWidth)) : 0;
 
   const trackScaleY = useMemo(
     () =>
@@ -195,6 +255,14 @@ export const ProgressSlider = React.memo(function ProgressSlider({
       }),
     [expandAnim]
   );
+  const fillTranslateX = useMemo(
+    () =>
+      progressRatioAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, trackWidth],
+      }),
+    [progressRatioAnim, trackWidth]
+  );
 
   return (
     <View style={styles.container}>
@@ -217,24 +285,31 @@ export const ProgressSlider = React.memo(function ProgressSlider({
             { transform: [{ scaleY: trackScaleY }] },
           ]}
         >
-          <View
-            style={[
-              styles.trackFill,
-              {
-                width: `${ratio * 100}%`,
-                backgroundColor: accentColor || 'rgba(255, 255, 255, 0.92)',
-              },
-            ]}
-          />
+          {trackWidth > 0 ? (
+            <Animated.View
+              style={[
+                styles.trackFill,
+                {
+                  width: trackWidth,
+                  left: -trackWidth,
+                  backgroundColor: accentColor || 'rgba(255, 255, 255, 0.92)',
+                  transform: [{ translateX: fillTranslateX }],
+                },
+              ]}
+            />
+          ) : null}
         </Animated.View>
 
         {trackWidth > 0 ? (
-          /* 外层纯 View 负责实时 left 坐标，内层 Animated.View 仅驱动原生 scale/opacity，彻底避免 Fabric 锁死位移 */
-          <View
+          /* 外层 Animated.View 仅驱动 translateX 位移，内层 Animated.View 仅驱动 scale/opacity，100% 兼容 Android Fabric */
+          <Animated.View
             pointerEvents="none"
             style={[
               styles.thumbAnchor,
-              { left: thumbLeft - THUMB_HALF },
+              {
+                left: -THUMB_HALF,
+                transform: [{ translateX: fillTranslateX }],
+              },
             ]}
           >
             <Animated.View
@@ -246,16 +321,16 @@ export const ProgressSlider = React.memo(function ProgressSlider({
                 },
               ]}
             />
-          </View>
+          </Animated.View>
         ) : null}
       </View>
 
       <View style={styles.timeRow}>
         <Text style={[styles.timeText, isScrubbing && styles.timeTextActive]}>
-          {formatTimeMs(effectivePosition)}
+          {formatTimeMs(displayPosSec * 1000)}
         </Text>
         <Text style={[styles.timeText, isScrubbing && styles.timeTextActive]}>
-          {formatTimeMs(durationMs)}
+          {formatTimeMs(displayDurSec * 1000)}
         </Text>
       </View>
     </View>
@@ -277,9 +352,12 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.pill,
     backgroundColor: 'rgba(255, 255, 255, 0.20)',
     overflow: 'hidden',
+    position: 'relative',
   },
   trackFill: {
-    height: '100%',
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
     backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderRadius: theme.radius.pill,
   },

@@ -273,7 +273,30 @@ const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
       </Animated.View>
     </View>
   );
-});
+}, (prev, next) =>
+  prev.item.key === next.item.key &&
+  prev.item.coverUrl === next.item.coverUrl &&
+  prev.item.title === next.item.title &&
+  prev.item.subtitle === next.item.subtitle &&
+  prev.index === next.index &&
+  prev.zIndex === next.zIndex &&
+  prev.itemSpacing === next.itemSpacing &&
+  prev.cardSize === next.cardSize &&
+  prev.coverStageHeight === next.coverStageHeight &&
+  prev.centerSlotOffset === next.centerSlotOffset &&
+  prev.scrollX === next.scrollX &&
+  prev.isDark === next.isDark &&
+  prev.isPhone === next.isPhone &&
+  prev.fontScale === next.fontScale &&
+  prev.isCurrent === next.isCurrent &&
+  prev.isFocused === next.isFocused &&
+  prev.accentColor === next.accentColor &&
+  prev.accentSoft === next.accentSoft &&
+  prev.textPrimary === next.textPrimary &&
+  prev.textSecondary === next.textSecondary &&
+  prev.textMuted === next.textMuted &&
+  prev.onPressItem === next.onPressItem
+);
 
 /**
  * 无边框首页焦点舞台：

@@ -15,6 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { HomeDiscoveryStrip } from '@/components/home/HomeDiscoveryStrip';
+import { RecentPlayedSection } from '@/components/home/RecentPlayedSection';
 import { CustomHeroManagerModal } from '@/components/music/CustomHeroManagerModal';
 import {
   LayeredHeroDeck,
@@ -22,8 +24,15 @@ import {
 } from '@/components/music/LayeredHeroDeck';
 import { LocalImportModal } from '@/components/music/LocalImportModal';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
-import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
-import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
+import {
+  NETEASE_DAILY_30_PLAYLIST_ID,
+  NETEASE_DIRECT_PLUGIN_ID,
+  NETEASE_HEART_PLAYLIST_ID,
+} from '@/core/plugin/neteaseDirectPlugin';
+import {
+  QQ_DAILY_30_PLAYLIST_ID,
+  QQ_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
 import {
@@ -36,6 +45,12 @@ import {
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
+import {
+  MAX_RECENT_PLAYED,
+  RECENT_PLAYED_PLAYLIST_ID,
+  RECENT_PLAYED_PLUGIN_ID,
+  useRecentPlayedStore,
+} from '@/store/recentPlayedStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { THEME_PALETTES } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
@@ -135,6 +150,7 @@ export default function LibraryScreen() {
 
   const plugins = usePluginStore((s) => s.plugins);
   const accountSlots = useAccountVaultStore((s) => s.slots);
+  const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
   const playTrack = usePlayerStore((s) => s.playTrack);
@@ -295,6 +311,92 @@ export default function LibraryScreen() {
     });
   };
 
+  const showQqDiscoveryStrip = useMemo(() => {
+    const qqPluginEnabled = plugins.some(
+      (p) => p.id === QQ_DIRECT_PLUGIN_ID && p.enabled
+    );
+    if (!qqPluginEnabled) return false;
+    if (showPlatformSwitcher) {
+      return activeMusicPlatform === QQ_DIRECT_PLUGIN_ID;
+    }
+    if (isNeteaseConnected && !isQqConnected) return false;
+    return true;
+  }, [plugins, showPlatformSwitcher, activeMusicPlatform, isNeteaseConnected, isQqConnected]);
+
+  const showNeteaseDiscoveryStrip = useMemo(() => {
+    const neteasePluginEnabled = plugins.some(
+      (p) => p.id === NETEASE_DIRECT_PLUGIN_ID && p.enabled
+    );
+    if (!neteasePluginEnabled) return false;
+    if (showPlatformSwitcher) {
+      return activeMusicPlatform === NETEASE_DIRECT_PLUGIN_ID;
+    }
+    return isNeteaseConnected || !showQqDiscoveryStrip;
+  }, [
+    plugins,
+    showPlatformSwitcher,
+    activeMusicPlatform,
+    isNeteaseConnected,
+    showQqDiscoveryStrip,
+  ]);
+
+  const todayDateLabel = useMemo(() => {
+    const now = new Date();
+    return `${now.getMonth() + 1}月${now.getDate()}日`;
+  }, []);
+
+  const openQqDaily30 = () => {
+    router.push({
+      pathname: '/playlist/[id]',
+      params: {
+        id: QQ_DAILY_30_PLAYLIST_ID,
+        pluginId: QQ_DIRECT_PLUGIN_ID,
+        name: `每日推荐 30 首 · ${todayDateLabel}`,
+        coverUrl: favoritePlaylist?.coverUrl ?? '',
+        description: 'QQ 音乐个性化每日推荐 30 首精选曲目',
+      },
+    });
+  };
+
+  const openNeteaseDaily30 = () => {
+    router.push({
+      pathname: '/playlist/[id]',
+      params: {
+        id: NETEASE_DAILY_30_PLAYLIST_ID,
+        pluginId: NETEASE_DIRECT_PLUGIN_ID,
+        name: `网易云每日 30 首 · ${todayDateLabel}`,
+        coverUrl: favoritePlaylist?.coverUrl ?? '',
+        description: '网易云音乐个性化每日推荐 30 首精选曲目',
+      },
+    });
+  };
+
+  const openNeteaseHeartRecommend = () => {
+    router.push({
+      pathname: '/playlist/[id]',
+      params: {
+        id: NETEASE_HEART_PLAYLIST_ID,
+        pluginId: NETEASE_DIRECT_PLUGIN_ID,
+        name: '红心推荐 · 心动模式',
+        coverUrl: favoritePlaylist?.coverUrl ?? '',
+        description: '基于你红心喜欢的音乐实时生成的心动推荐',
+      },
+    });
+  };
+
+  const openRecentPlayed = () => {
+    router.push({
+      pathname: '/playlist/[id]',
+      params: {
+        id: RECENT_PLAYED_PLAYLIST_ID,
+        pluginId: RECENT_PLAYED_PLUGIN_ID,
+        name: '最近播放',
+        coverUrl: recentPlayedTracks[0]?.coverUrl ?? '',
+        description: `自动记录最近播放的 ${MAX_RECENT_PLAYED} 首歌曲`,
+      },
+    });
+  };
+
   const menuActions: Array<{
     key: string;
     label: string;
@@ -303,6 +405,59 @@ export default function LibraryScreen() {
     dotColor?: string;
     onPress: () => void;
   }> = [
+    ...(showNeteaseDiscoveryStrip
+      ? [
+          {
+            key: 'netease-daily-30',
+            label: '网易云每日 30 首',
+            hint: '个性化日推',
+            icon: 'sparkles-outline' as const,
+            onPress: () => closeMenu(() => openNeteaseDaily30()),
+          },
+          {
+            key: 'netease-daily-swipe',
+            label: '网易云日推刷歌',
+            hint: '私人漫游',
+            icon: 'radio-outline' as const,
+            onPress: () =>
+              closeMenu(() =>
+                router.push({
+                  pathname: '/daily-swipe',
+                  params: { pluginId: NETEASE_DIRECT_PLUGIN_ID, mode: 'swipe' },
+                })
+              ),
+          },
+          {
+            key: 'netease-heart-recommend',
+            label: '红心推荐',
+            hint: '心动模式',
+            icon: 'heart-outline' as const,
+            onPress: () => closeMenu(() => openNeteaseHeartRecommend()),
+          },
+        ]
+      : [
+          {
+            key: 'qq-daily-30',
+            label: '每日推荐 30 首',
+            hint: 'QQ 音乐日推',
+            icon: 'sparkles-outline' as const,
+            onPress: () => closeMenu(() => openQqDaily30()),
+          },
+          {
+            key: 'qq-daily-swipe',
+            label: '每日刷歌',
+            hint: '猜你喜欢电台',
+            icon: 'radio-outline' as const,
+            onPress: () => closeMenu(() => router.push('/daily-swipe')),
+          },
+        ]),
+    {
+      key: 'recent-played',
+      label: '最近播放',
+      hint: `${recentPlayedTracks.length}/${MAX_RECENT_PLAYED} 首`,
+      icon: 'time-outline',
+      onPress: () => closeMenu(() => openRecentPlayed()),
+    },
     {
       key: 'album-wall',
       label: '动态专辑墙',
@@ -537,6 +692,38 @@ export default function LibraryScreen() {
         }}
         onOpenCustomManager={() => setCustomManagerVisible(true)}
         onOpenSettings={() => router.push('/settings')}
+      />
+
+      <HomeDiscoveryStrip
+        showQq={showQqDiscoveryStrip}
+        showNetease={showNeteaseDiscoveryStrip}
+        isTablet={isTablet}
+        todayDateLabel={todayDateLabel}
+        onOpenQqDaily30={openQqDaily30}
+        onOpenQqDailySwipe={() => router.push('/daily-swipe')}
+        onOpenNeteaseDaily30={openNeteaseDaily30}
+        onOpenNeteaseDailySwipe={() =>
+          router.push({
+            pathname: '/daily-swipe',
+            params: { pluginId: NETEASE_DIRECT_PLUGIN_ID, mode: 'swipe' },
+          })
+        }
+        onOpenNeteaseHeart={openNeteaseHeartRecommend}
+        onOpenNeteaseHeartSwipe={() =>
+          router.push({
+            pathname: '/daily-swipe',
+            params: { pluginId: NETEASE_DIRECT_PLUGIN_ID, mode: 'heart' },
+          })
+        }
+      />
+
+      <RecentPlayedSection
+        tracks={recentPlayedTracks}
+        onOpenList={openRecentPlayed}
+        onQuickPlay={() => {
+          void playQueue(recentPlayedTracks, 0);
+          router.push('/player');
+        }}
       />
 
       {visiblePlaylists.length === 0 && !loadingPlaylists ? (

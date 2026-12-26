@@ -55,17 +55,76 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 const MAX_PERSISTED_DATA_URI_LENGTH = 64 * 1024;
+const MAX_PERSISTED_QUEUE_LENGTH = 200;
+const MAX_PERSISTED_EXTRA_JSON_LENGTH = 1024;
 
 function sanitizeTrackForQueueStorage(track: MusicItem): MusicItem {
+  let coverUrl = track.coverUrl;
   // 防止本地 MP3 内嵌大体积 Base64 封面撑爆 Android AsyncStorage 2MB CursorWindow
   if (
-    track.coverUrl &&
-    track.coverUrl.startsWith('data:') &&
-    track.coverUrl.length > MAX_PERSISTED_DATA_URI_LENGTH
+    coverUrl &&
+    coverUrl.startsWith('data:') &&
+    coverUrl.length > MAX_PERSISTED_DATA_URI_LENGTH
   ) {
-    return { ...track, coverUrl: undefined };
+    coverUrl = undefined;
   }
-  return track;
+
+  let extra = track.extra;
+  if (extra) {
+    try {
+      if (JSON.stringify(extra).length > MAX_PERSISTED_EXTRA_JSON_LENGTH) {
+        const compact: Record<string, unknown> = {};
+        for (const k of ['songId', 'songmid', 'mediaMid', 'albumId', 'albumMid', 'mvId', 'tag']) {
+          if (extra[k] !== undefined) compact[k] = extra[k];
+        }
+        extra = Object.keys(compact).length > 0 ? compact : undefined;
+      }
+    } catch {
+      extra = undefined;
+    }
+  }
+
+  if (coverUrl === track.coverUrl && extra === track.extra) {
+    return track;
+  }
+  return { ...track, coverUrl, extra };
+}
+
+/**
+ * 持久化队列滑动窗口裁剪：大歌单（1,000+ 首）仅围绕当前播放位置保存最多 200 首并重映射索引，
+ * 避免单个 AsyncStorage 行逼近 Android SQLite 2MB CursorWindow 上限。
+ */
+export function buildPersistedQueueWindow(
+  queue: MusicItem[],
+  currentIndex: number,
+  maxItems = MAX_PERSISTED_QUEUE_LENGTH
+): PersistedQueueState {
+  if (queue.length === 0) {
+    return { queue: [], currentIndex: -1 };
+  }
+  const safeIdx =
+    Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < queue.length
+      ? Math.floor(currentIndex)
+      : 0;
+
+  if (queue.length <= maxItems) {
+    return {
+      queue: queue.map(sanitizeTrackForQueueStorage),
+      currentIndex: safeIdx,
+    };
+  }
+
+  const half = Math.floor(maxItems / 2);
+  let start = Math.max(0, safeIdx - half);
+  let end = start + maxItems;
+  if (end > queue.length) {
+    end = queue.length;
+    start = Math.max(0, end - maxItems);
+  }
+  return {
+    queue: queue.slice(start, end).map(sanitizeTrackForQueueStorage),
+    currentIndex: safeIdx - start,
+  };
 }
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
@@ -183,9 +242,9 @@ export const appStorage = {
   },
 
   saveQueueState(state: PersistedQueueState): Promise<void> {
-    return writeJson(STORAGE_KEYS.QUEUE, {
-      queue: state.queue.map(sanitizeTrackForQueueStorage),
-      currentIndex: state.currentIndex,
-    });
+    return writeJson(
+      STORAGE_KEYS.QUEUE,
+      buildPersistedQueueWindow(state.queue, state.currentIndex)
+    );
   },
 };

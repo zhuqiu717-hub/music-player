@@ -287,7 +287,7 @@ export default function FullScreenPlayer() {
   const artworkPalette = useArtworkPalette(currentTrack?.coverUrl, fallbackTint);
 
   // 矮屏横屏（如手机横屏 height < 560dp）启用紧凑高度预算，防止封面把进度条与播放控制挤出屏幕；
-  // 平板大横屏（height >= 560dp）保持 300–500dp 沉浸大封面不变。
+  // 平板大屏收束至 250–390dp 黄金比例，为四周与纯净模式放大预留充足留白，避免放大顶到屏幕边缘。
   const isCompactLandscape = isPlayerSplitLayout && height < 560;
   const splitCoverSize = useMemo(() => {
     if (isCompactLandscape) {
@@ -300,13 +300,13 @@ export default function FullScreenPlayer() {
       );
     }
     return Math.round(
-      Math.min(500, Math.max(300, Math.min(width * 0.43, height * 0.64)))
+      Math.min(390, Math.max(250, Math.min(width * 0.34, height * 0.5)))
     );
   }, [isCompactLandscape, insets.top, insets.bottom, height, width]);
 
   const splitLeftWidth = isCompactLandscape
     ? Math.max(splitCoverSize, Math.min(300, Math.round(width * 0.37)))
-    : splitCoverSize;
+    : Math.max(splitCoverSize, Math.min(340, Math.round(width * 0.34)));
 
   const portraitCoverSize = Math.round(
     Math.min(340, Math.max(220, Math.min(width * 0.72, height * 0.42)))
@@ -315,15 +315,19 @@ export default function FullScreenPlayer() {
   const splitCleanTargetScale = useMemo(() => {
     if (isCompactLandscape) {
       return Number(
-        Math.min(1.36, Math.max(1.14, (height * 0.8) / Math.max(1, splitCoverSize))).toFixed(3)
+        Math.min(1.32, Math.max(1.12, (height * 0.76) / Math.max(1, splitCoverSize))).toFixed(3)
       );
     }
     return Number(
-      Math.min(1.16, Math.max(1.08, (height * 0.84) / Math.max(1, splitCoverSize))).toFixed(3)
+      Math.min(1.1, Math.max(1.05, (height * 0.58) / Math.max(1, splitCoverSize))).toFixed(3)
     );
   }, [isCompactLandscape, height, splitCoverSize]);
 
-  const splitCleanShiftY = isCompactLandscape ? 38 : 42;
+  // 平板纯净模式放大时略向内侧（右）平移，抵消左边缘外扩，确保永不顶边
+  const splitCleanShiftX = isCompactLandscape
+    ? 0
+    : Math.round(splitCoverSize * (splitCleanTargetScale - 1) * 0.36);
+  const splitCleanShiftY = isCompactLandscape ? 36 : 34;
 
   const overlayAnims = useMemo(
     () => ({
@@ -347,6 +351,10 @@ export default function FullScreenPlayer() {
         inputRange: [0, 1],
         outputRange: [1, splitCleanTargetScale],
       }),
+      splitCoverShiftX: cleanCoverAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, splitCleanShiftX],
+      }),
       splitCoverShiftY: cleanCoverAnim.interpolate({
         inputRange: [0, 1],
         outputRange: [0, splitCleanShiftY],
@@ -364,7 +372,7 @@ export default function FullScreenPlayer() {
         outputRange: [1, 1.08],
       }),
     }),
-    [height, metaAnim, cleanCoverAnim, splitCleanTargetScale, splitCleanShiftY]
+    [height, metaAnim, cleanCoverAnim, splitCleanTargetScale, splitCleanShiftX, splitCleanShiftY]
   );
 
   const controlsBlock = (
@@ -584,6 +592,7 @@ export default function FullScreenPlayer() {
                 <Animated.View
                   style={{
                     transform: [
+                      { translateX: overlayAnims.splitCoverShiftX },
                       { translateY: overlayAnims.splitCoverShiftY },
                       { scale: overlayAnims.splitCoverScale },
                     ],
@@ -976,11 +985,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 46,
-    maxWidth: 1360,
+    gap: 44,
+    maxWidth: 1320,
     width: '100%',
     alignSelf: 'center',
-    paddingHorizontal: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
   },
   splitStageCompact: {
     gap: 24,

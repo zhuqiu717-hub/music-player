@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -9,10 +9,16 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { TrackSortBar } from '@/components/music/TrackSortBar';
 import { usePlayerStore } from '@/store/playerStore';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
-import type { MusicItem } from '@/types/plugin';
+import {
+  sortIndexedTracks,
+  type IndexedTrack,
+  type TrackSortDirection,
+  type TrackSortMode,
+} from '@/utils/trackSort';
 
 interface QueueModalProps {
   visible: boolean;
@@ -32,6 +38,22 @@ export const QueueModal = React.memo(function QueueModal({
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
 
+  const [sortMode, setSortMode] = useState<TrackSortMode>('default');
+  const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
+
+  const sortedQueue = useMemo(
+    () => sortIndexedTracks(queue, sortMode, sortDirection),
+    [queue, sortMode, sortDirection]
+  );
+
+  const handleSortChange = useCallback(
+    (nextMode: TrackSortMode, nextDir: TrackSortDirection) => {
+      setSortMode(nextMode);
+      setSortDirection(nextDir);
+    },
+    []
+  );
+
   const modeLabel =
     playMode === 'loop'
       ? '单曲循环'
@@ -46,13 +68,14 @@ export const QueueModal = React.memo(function QueueModal({
         : 'reorder-three-outline';
 
   const renderItem = useCallback(
-    ({ item, index }: { item: MusicItem; index: number }) => {
-      const active = index === currentIndex;
+    ({ item: entry }: { item: IndexedTrack }) => {
+      const { item, originalIndex } = entry;
+      const active = originalIndex === currentIndex;
       return (
         <Pressable
           style={[styles.row, active && styles.rowActive]}
           onPress={() => {
-            void playQueue(queue, index);
+            void playQueue(queue, originalIndex);
             onClose();
           }}
         >
@@ -80,7 +103,7 @@ export const QueueModal = React.memo(function QueueModal({
           <Pressable
             onPress={(e) => {
               e.stopPropagation();
-              void removeFromQueue(index);
+              void removeFromQueue(originalIndex);
             }}
             hitSlop={8}
             style={styles.removeBtn}
@@ -143,9 +166,23 @@ export const QueueModal = React.memo(function QueueModal({
             </View>
           </View>
 
+          {queue.length > 1 ? (
+            <View style={styles.sortWrap}>
+              <TrackSortBar
+                mode={sortMode}
+                direction={sortDirection}
+                onChange={handleSortChange}
+                dark
+                compact
+              />
+            </View>
+          ) : null}
+
           <FlatList
-            data={queue}
-            keyExtractor={(item, index) => `${item.pluginId}-${item.id}-${index}`}
+            data={sortedQueue}
+            keyExtractor={(entry) =>
+              `${entry.item.pluginId}-${entry.item.id}-${entry.originalIndex}`
+            }
             initialNumToRender={14}
             windowSize={5}
             contentContainerStyle={styles.listContent}
@@ -212,6 +249,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
+  },
+  sortWrap: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.playerBorder,
   },
   listContent: {
     padding: theme.spacing.sm,

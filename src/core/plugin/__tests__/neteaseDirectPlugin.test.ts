@@ -1,7 +1,9 @@
 import { generateQrMatrix } from '@/utils/qrMatrix';
 import {
   createNeteaseDirectPlugin,
+  NETEASE_DAILY_30_PLAYLIST_ID,
   NETEASE_DIRECT_PLUGIN_ID,
+  NETEASE_HEART_PLAYLIST_ID,
 } from '../neteaseDirectPlugin';
 import { encryptNeteaseEapi, encryptNeteaseWeapi } from '../neteaseWeapiCrypto';
 import { PluginManager } from '../PluginManager';
@@ -162,5 +164,159 @@ describe('NetEase Direct Plugin & Weapi Crypto', () => {
     const confirmed = await manager.safePollQrLogin(NETEASE_DIRECT_PLUGIN_ID, 'ne_key_999');
     expect(confirmed.data?.status).toBe('confirmed');
     expect(confirmed.data?.profile?.nickname).toBe('云村听友');
+  });
+
+  it('应支持网易云每日 30 首、日推私人漫游与红心推荐（心动模式）', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin(createNeteaseDirectPlugin, {
+      initialConfig: {
+        uid: '666888',
+        cookie: 'MUSIC_U=ne_token_abc==; __csrf=csrf_123',
+      },
+    });
+
+    let radioCall = 0;
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url.includes('/weapi/v3/discovery/recommend/songs')) {
+        return mockFetchResp({
+          code: 200,
+          data: {
+            dailySongs: Array.from({ length: 28 }, (_, i) => ({
+              id: 2000 + i,
+              name: `日推歌曲 ${i + 1}`,
+              ar: [{ name: `歌手 ${i + 1}` }],
+              al: { id: 900 + i, name: '日推专辑', picUrl: 'http://p1.music.126.net/a.jpg' },
+              dt: 210_000,
+              reason: '根据你常听的曲风推荐',
+            })),
+          },
+        });
+      }
+
+      if (url.includes('/weapi/v1/radio/get')) {
+        radioCall += 1;
+        return mockFetchResp({
+          code: 200,
+          data: [
+            {
+              id: 5000 + radioCall * 10 + 1,
+              name: `漫游单曲 ${radioCall}-1`,
+              artists: [{ name: '漫游歌手A' }],
+              album: { id: 701, name: '漫游集', picUrl: 'http://p1.music.126.net/r1.jpg' },
+              duration: 198_000,
+            },
+            {
+              id: 5000 + radioCall * 10 + 2,
+              name: `漫游单曲 ${radioCall}-2`,
+              artists: [{ name: '漫游歌手B' }],
+              album: { id: 702, name: '漫游集2', picUrl: 'http://p1.music.126.net/r2.jpg' },
+              duration: 204_000,
+            },
+          ],
+        });
+      }
+
+      if (url.includes('/weapi/user/playlist')) {
+        return mockFetchResp({
+          code: 200,
+          more: false,
+          playlist: [
+            {
+              id: 88801,
+              name: '我喜欢的音乐',
+              specialType: 5,
+              creator: { userId: 666888 },
+              trackCount: 30,
+            },
+          ],
+        });
+      }
+
+      if (url.includes('/weapi/v6/playlist/detail')) {
+        return mockFetchResp({
+          code: 200,
+          playlist: {
+            id: 88801,
+            trackIds: [{ id: 186016 }, { id: 186017 }],
+            tracks: [],
+          },
+        });
+      }
+
+      if (url.includes('/weapi/playmode/intelligence/list')) {
+        return mockFetchResp({
+          code: 200,
+          data: [
+            {
+              id: 186016,
+              recommended: false,
+              songInfo: {
+                id: 186016,
+                name: '晴天',
+                ar: [{ name: '周杰伦' }],
+                al: { id: 1, name: '叶惠美', picUrl: 'http://p1.music.126.net/q.jpg' },
+                dt: 269_000,
+              },
+            },
+            {
+              id: 99001,
+              recommended: true,
+              songInfo: {
+                id: 99001,
+                name: '心动推荐新歌',
+                ar: [{ name: '卢广仲' }],
+                al: { id: 2, name: '七天', picUrl: 'http://p1.music.126.net/h.jpg' },
+                dt: 230_000,
+              },
+            },
+          ],
+        });
+      }
+
+      if (url.includes('/weapi/v1/discovery/simiSong')) {
+        return mockFetchResp({
+          code: 200,
+          songs: [
+            {
+              id: 99002,
+              name: '红心相似曲',
+              artists: [{ name: '陈绮贞' }],
+              album: { id: 3, name: '还是会寂寞', picUrl: 'http://p1.music.126.net/s.jpg' },
+              duration: 245_000,
+            },
+          ],
+        });
+      }
+
+      return mockFetchResp({ code: 200, data: [] });
+    }) as typeof fetch;
+
+    // 1. 每日 30 首（含不足 30 首自动由私人漫游补齐至 30 首）
+    const dailyRes = await manager.safeGetPlaylistTracks(
+      NETEASE_DIRECT_PLUGIN_ID,
+      NETEASE_DAILY_30_PLAYLIST_ID
+    );
+    expect(dailyRes.ok).toBe(true);
+    expect(dailyRes.data?.length).toBe(30);
+    expect(dailyRes.data?.[0].title).toBe('日推歌曲 1');
+    expect(dailyRes.data?.[0].extra?.recommendReason).toBe('根据你常听的曲风推荐');
+
+    // 2. 日推刷歌（私人漫游）
+    const swipeRes = await manager.safeGetDailySwipeTracks(NETEASE_DIRECT_PLUGIN_ID, true);
+    expect(swipeRes.ok).toBe(true);
+    expect((swipeRes.data?.length ?? 0)).toBeGreaterThanOrEqual(4);
+
+    // 3. 红心推荐（心动模式优先推荐新歌，并可由相似歌曲兜底补齐）
+    const heartRes = await manager.safeGetPlaylistTracks(
+      NETEASE_DIRECT_PLUGIN_ID,
+      NETEASE_HEART_PLAYLIST_ID
+    );
+    expect(heartRes.ok).toBe(true);
+    expect(heartRes.data?.[0].title).toBe('心动推荐新歌');
+    expect(heartRes.data?.[0].extra?.tag).toBe('红心推荐');
+    expect(heartRes.data?.some((t) => t.title === '晴天')).toBe(true);
+    expect(heartRes.data?.some((t) => t.title === '红心相似曲')).toBe(true);
   });
 });

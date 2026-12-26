@@ -49,6 +49,20 @@ export interface TrackComment {
   isHot?: boolean;
 }
 
+export interface RadioStationItem {
+  id: string;
+  title: string;
+  coverUrl?: string;
+  listenNum?: number;
+  groupName?: string;
+}
+
+export interface RadioCategoryGroup {
+  id: string;
+  title: string;
+  stations: RadioStationItem[];
+}
+
 export interface PluginHttpRequestOptions {
   url: string;
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
@@ -139,6 +153,12 @@ export interface MusicPlugin {
   // 歌单直读能力（可选实现，接入外部音源后直接读取账号歌单）
   getUserPlaylists?(): Promise<PlaylistItem[]>;
   getPlaylistTracks?(playlistId: string, page?: number): Promise<MusicItem[]>;
+
+  // 个性化推荐能力（可选实现：日推 30 首、每日刷歌电台流、电台分类列表、红心/心动推荐）
+  getDailyRecommendTracks?(): Promise<MusicItem[]>;
+  getDailySwipeTracks?(firstPlay?: boolean, stationId?: string): Promise<MusicItem[]>;
+  getDailySwipeCategories?(): Promise<RadioCategoryGroup[]>;
+  getHeartRecommendTracks?(): Promise<MusicItem[]>;
 
   // 评论区与 MV 链接（可选实现）
   getComments?(item: MusicItem): Promise<TrackComment[]>;
