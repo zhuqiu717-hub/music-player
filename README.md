@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.21-blue)
+![Version](https://img.shields.io/badge/version-1.2.22-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.21` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.21.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.21/TabletMusicPlayer-v1.2.21.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21)
-- **历史版本**：[Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.22` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.22.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.22/TabletMusicPlayer-v1.2.22.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22)
+- **历史版本**：[Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -233,6 +233,14 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.2.22` (2026-12-26)
+- **自定义分组整单批量导入修复与扩容**
+  - `customHeroStore` 新增 `addTracksBatch` / `addAlbumsBatch` / `removeEntriesBatch`，整张歌单加入时按当前模式拆分为独立专辑封面或独立单曲写入，修复此前错误合并成单个封面的问题
+  - 单个自定义分组上限扩展至 300 条，自定义分组总数上限提升至 12 个
+  - 补充批量导入单元测试（9 套 / 38 项全部通过）
+- **首页画廊分组栏溢出收纳优化**
+  - `LayeredHeroDeck` 横向分组栏默认直展前 4 个自定义分组，超出部分自动收纳至溢出菜单，保持顶部界面清爽整洁
 
 ### `v1.2.21` (2026-12-26)
 - **播放页屏幕常亮控制**

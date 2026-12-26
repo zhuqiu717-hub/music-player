@@ -40,6 +40,7 @@ const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfie
 const PAGE_SIZE = 10;
 const LOAD_MORE_THRESHOLD = 3;
 const VISIBLE_SLOTS = 5;
+const MAX_INLINE_CUSTOM_SHELVES = 4;
 const DOUBLE_TAP_WINDOW_MS = 270;
 
 export interface HeroDeckItem {
@@ -304,11 +305,27 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
   const pathname = usePathname();
   const isCoveredByPlayer = pathname === '/player';
   const [fanWidth, setFanWidth] = useState(0);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
 
   const isFavoriteMode = activeSelection === FAVORITE_HERO_SELECTION;
   const activeShelf = isFavoriteMode
     ? null
     : (shelves.find((s) => s.id === activeSelection) ?? shelves[0] ?? null);
+
+  const inlineShelves = useMemo(
+    () => shelves.slice(0, MAX_INLINE_CUSTOM_SHELVES),
+    [shelves]
+  );
+  const overflowShelves = useMemo(
+    () => shelves.slice(MAX_INLINE_CUSTOM_SHELVES),
+    [shelves]
+  );
+  const isOverflowActive = useMemo(
+    () =>
+      !isFavoriteMode &&
+      Boolean(activeShelf && overflowShelves.some((s) => s.id === activeShelf.id)),
+    [isFavoriteMode, activeShelf, overflowShelves]
+  );
 
   const headerEyebrow = isFavoriteMode
     ? 'FAVORITE COLLECTION'
@@ -807,7 +824,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
               </Text>
             </Pressable>
 
-            {shelves.map((shelf) => {
+            {inlineShelves.map((shelf) => {
               const selected = !isFavoriteMode && activeShelf?.id === shelf.id;
               return (
                 <Pressable
@@ -837,6 +854,29 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
                 </Pressable>
               );
             })}
+
+            {overflowShelves.length > 0 ? (
+              <Pressable
+                onPress={() => setOverflowMenuOpen(true)}
+                accessibilityLabel="更多自定义分组"
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.overflowShelfPill,
+                  isOverflowActive && { backgroundColor: colors.accent },
+                  !isOverflowActive && pressed && { backgroundColor: colors.accentSoft },
+                ]}
+              >
+                <Ionicons
+                  name="ellipsis-horizontal"
+                  size={15}
+                  color={
+                    isOverflowActive
+                      ? colors.accentForeground
+                      : colors.textSecondary
+                  }
+                />
+              </Pressable>
+            ) : null}
 
             {canCreateShelf ? (
               <Pressable
@@ -1212,6 +1252,150 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
           ) : null}
         </Animated.View>
       </Modal>
+
+      {/* 第 5 个及以后的自定义分组折叠弹层（点击省略号 ··· 弹出） */}
+      <Modal
+        visible={overflowMenuOpen && overflowShelves.length > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOverflowMenuOpen(false)}
+      >
+        <View style={styles.overflowBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setOverflowMenuOpen(false)}
+          />
+          <View
+            style={[
+              styles.overflowSheet,
+              { backgroundColor: colors.modalBg },
+            ]}
+          >
+            <View style={styles.overflowHeader}>
+              <Text
+                style={[
+                  styles.overflowTitle,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(16, fontScale),
+                  },
+                ]}
+              >
+                更多自定义分组
+              </Text>
+              <Pressable
+                onPress={() => setOverflowMenuOpen(false)}
+                hitSlop={8}
+                style={[
+                  styles.overflowCloseBtn,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}
+              >
+                <Ionicons name="close" size={16} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              style={styles.overflowList}
+              showsVerticalScrollIndicator={false}
+            >
+              {overflowShelves.map((shelf) => {
+                const selected = !isFavoriteMode && activeShelf?.id === shelf.id;
+                const firstCover = shelf.entries[0]?.coverUrl;
+                return (
+                  <Pressable
+                    key={shelf.id}
+                    onPress={() => {
+                      setOverflowMenuOpen(false);
+                      onSelectMode(shelf.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.overflowRow,
+                      selected && { backgroundColor: colors.accentSoft },
+                      !selected && pressed && { backgroundColor: colors.surfaceSubtle },
+                    ]}
+                  >
+                    <CoverArtwork
+                      uri={firstCover}
+                      size={40}
+                      borderRadius={10}
+                      dark={colors.isDark}
+                    />
+                    <View style={styles.overflowRowMeta}>
+                      <Text
+                        style={[
+                          styles.overflowRowName,
+                          {
+                            color: selected ? colors.accent : colors.textPrimary,
+                            fontSize: scaledFont(14, fontScale),
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {shelf.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.overflowRowSub,
+                          {
+                            color: colors.textMuted,
+                            fontSize: scaledFont(11, fontScale),
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {shelf.entries.length > 0
+                          ? `${shelf.entries.length} 项专辑/曲目`
+                          : '暂未添加封面'}
+                      </Text>
+                    </View>
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={18}
+                        color={colors.accent}
+                      />
+                    ) : (
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color={colors.textMuted}
+                      />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {canCreateShelf ? (
+              <Pressable
+                onPress={() => {
+                  setOverflowMenuOpen(false);
+                  onCreateShelf();
+                }}
+                style={({ pressed }) => [
+                  styles.overflowCreateBtn,
+                  { backgroundColor: colors.surfaceMuted },
+                  pressed && { backgroundColor: colors.accentSoft },
+                ]}
+              >
+                <Ionicons name="add-circle-outline" size={17} color={colors.accent} />
+                <Text
+                  style={[
+                    styles.overflowCreateText,
+                    {
+                      color: colors.accent,
+                      fontSize: scaledFont(13, fontScale),
+                    },
+                  ]}
+                >
+                  新建自定义分组
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 });
@@ -1292,6 +1476,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0.1,
   },
+  overflowShelfPill: {
+    paddingHorizontal: 9,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
+  },
   addShelfPill: {
     width: 26,
     height: 26,
@@ -1299,6 +1491,71 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 2,
+  },
+  overflowBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 8, 14, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  overflowSheet: {
+    width: '100%',
+    maxWidth: 360,
+    maxHeight: '68%',
+    borderRadius: 24,
+    padding: 18,
+    gap: 12,
+    ...theme.shadows.float,
+  },
+  overflowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  overflowTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  overflowCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  overflowList: {
+    maxHeight: 280,
+  },
+  overflowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 14,
+  },
+  overflowRowMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  overflowRowName: {
+    fontWeight: '600',
+  },
+  overflowRowSub: {
+    fontWeight: '500',
+  },
+  overflowCreateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 14,
+  },
+  overflowCreateText: {
+    fontWeight: '600',
   },
   fanCanvas: {
     height: 204,

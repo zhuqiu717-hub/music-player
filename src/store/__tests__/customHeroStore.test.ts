@@ -205,4 +205,35 @@ describe('customHeroStore (multi-shelf)', () => {
     await state.removeEntry('custom-1', buildCustomTrackEntryId(SAMPLE_TRACK_1));
     expect(useCustomHeroStore.getState().shelves[0].entries).toHaveLength(1);
   });
+
+  it('整单按专辑/按单曲批量加入时保留各自独立专辑封面，不合并成单封面', async () => {
+    const store = useCustomHeroStore.getState();
+    const albums = groupTracksIntoAlbums([SAMPLE_TRACK_1, SAMPLE_TRACK_2, SAMPLE_TRACK_3]);
+    const addedAlbums = await store.addAlbumsBatch('custom-1', albums);
+    expect(addedAlbums).toBe(2);
+
+    const shelf1 = useCustomHeroStore.getState().shelves.find((s) => s.id === 'custom-1')!;
+    expect(shelf1.entries).toHaveLength(2);
+    expect(shelf1.entries.map((e) => e.coverUrl)).toEqual([
+      'https://example.com/yehuimei.jpg',
+      'https://example.com/parachutes.jpg',
+    ]);
+
+    const addedTracks = await store.addTracksBatch('custom-2', [
+      SAMPLE_TRACK_1,
+      SAMPLE_TRACK_2,
+      SAMPLE_TRACK_3,
+    ]);
+    expect(addedTracks).toBe(3);
+    const shelf2 = useCustomHeroStore.getState().shelves.find((s) => s.id === 'custom-2')!;
+    expect(shelf2.entries).toHaveLength(3);
+
+    await store.removeEntriesBatch(
+      'custom-2',
+      shelf2.entries.map((e) => e.entryId)
+    );
+    expect(
+      useCustomHeroStore.getState().shelves.find((s) => s.id === 'custom-2')!.entries
+    ).toHaveLength(0);
+  });
 });

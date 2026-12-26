@@ -12,8 +12,8 @@ const STORAGE_KEY = '@tablet_music/custom_hero_v2';
 const LEGACY_STORAGE_KEY_V1 = '@tablet_music/custom_hero_v1';
 const LEGACY_MOCK_PLUGIN_ID = 'builtin-mock';
 const MAX_PERSISTED_DATA_URI_LENGTH = 64 * 1024;
-const MAX_CUSTOM_ENTRIES_PER_SHELF = 60;
-const MAX_CUSTOM_SHELVES = 8;
+const MAX_CUSTOM_ENTRIES_PER_SHELF = 300;
+const MAX_CUSTOM_SHELVES = 12;
 
 export interface CustomHeroEntry {
   entryId: string;
@@ -58,6 +58,7 @@ interface CustomHeroStoreState {
   renameShelf: (shelfId: string, name: string) => Promise<void>;
   deleteShelf: (shelfId: string) => Promise<void>;
   addTrack: (shelfId: string, track: MusicItem) => Promise<boolean>;
+  addTracksBatch: (shelfId: string, tracks: MusicItem[]) => Promise<number>;
   addAlbum: (
     shelfId: string,
     input: {
@@ -68,7 +69,9 @@ interface CustomHeroStoreState {
       tracks: MusicItem[];
     }
   ) => Promise<boolean>;
+  addAlbumsBatch: (shelfId: string, albums: AlbumCandidate[]) => Promise<number>;
   removeEntry: (shelfId: string, entryId: string) => Promise<void>;
+  removeEntriesBatch: (shelfId: string, entryIds: string[]) => Promise<void>;
   moveEntry: (
     shelfId: string,
     entryId: string,
@@ -493,6 +496,52 @@ export const useCustomHeroStore = create<CustomHeroStoreState>((set, get) => ({
     return true;
   },
 
+  addTracksBatch: async (shelfId, tracks) => {
+    const current = get().shelves;
+    const shelfIdx = current.findIndex((s) => s.id === shelfId);
+    if (shelfIdx < 0) return 0;
+
+    const shelf = current[shelfIdx];
+    const existingIds = new Set(shelf.entries.map((item) => item.entryId));
+    const additions: CustomHeroEntry[] = [];
+    const now = Date.now();
+
+    for (let i = 0; i < tracks.length; i += 1) {
+      const track = tracks[i];
+      if (!track || track.pluginId === LEGACY_MOCK_PLUGIN_ID) continue;
+      const entryId = buildCustomTrackEntryId(track);
+      if (existingIds.has(entryId)) continue;
+      existingIds.add(entryId);
+      additions.push({
+        entryId,
+        kind: 'track',
+        title: track.title,
+        subtitle: track.artist,
+        coverUrl: track.coverUrl,
+        primaryTrack: track,
+        tracks: [track],
+        addedAt: now + i,
+      });
+    }
+
+    if (additions.length === 0) return 0;
+
+    const nextShelves = [...current];
+    nextShelves[shelfIdx] = {
+      ...shelf,
+      entries: [...shelf.entries, ...additions].slice(
+        0,
+        MAX_CUSTOM_ENTRIES_PER_SHELF
+      ),
+    };
+    set({ shelves: nextShelves });
+    await persistState({
+      activeSelection: get().activeSelection,
+      shelves: nextShelves,
+    });
+    return additions.length;
+  },
+
   addAlbum: async (shelfId, { pluginId, albumName, artist, coverUrl, tracks }) => {
     const cleanTracks = tracks.filter(
       (t) => t.pluginId !== LEGACY_MOCK_PLUGIN_ID
@@ -571,6 +620,97 @@ export const useCustomHeroStore = create<CustomHeroStoreState>((set, get) => ({
     return true;
   },
 
+  addAlbumsBatch: async (shelfId, albums) => {
+    const current = get().shelves;
+    const shelfIdx = current.findIndex((s) => s.id === shelfId);
+    if (shelfIdx < 0) return 0;
+
+    const shelf = current[shelfIdx];
+    const nextEntries = [...shelf.entries];
+    const indexById = new Map<string, number>();
+    nextEntries.forEach((e, i) => indexById.set(e.entryId, i));
+
+    let addedOrUpdatedCount = 0;
+    const now = Date.now();
+
+    for (let i = 0; i < albums.length; i += 1) {
+      const album = albums[i];
+      const cleanTracks = album.tracks.filter(
+        (t) => t.pluginId !== LEGACY_MOCK_PLUGIN_ID
+      );
+      if (cleanTracks.length === 0) continue;
+
+      const safeAlbumName =
+        album.albumName.trim() ||
+        cleanTracks[0].album?.trim() ||
+        cleanTracks[0].title;
+      const safeArtist =
+        album.artist.trim() || cleanTracks[0].artist || '未知歌手';
+      const entryId = buildCustomAlbumEntryId(
+        album.pluginId,
+        safeAlbumName,
+        safeArtist
+      );
+      const existingIdx = indexById.get(entryId);
+
+      if (existingIdx !== undefined) {
+        const existing = nextEntries[existingIdx];
+        const mergedTracks = [...existing.tracks];
+        let addedNew = false;
+        for (const t of cleanTracks) {
+          if (
+            !mergedTracks.some(
+              (m) => m.id === t.id && m.pluginId === t.pluginId
+            )
+          ) {
+            mergedTracks.push(t);
+            addedNew = true;
+          }
+        }
+        if (addedNew) {
+          nextEntries[existingIdx] = {
+            ...existing,
+            coverUrl:
+              existing.coverUrl || album.coverUrl || mergedTracks[0]?.coverUrl,
+            tracks: mergedTracks,
+            subtitle: `${safeArtist} · ${mergedTracks.length} 首`,
+          };
+          addedOrUpdatedCount += 1;
+        }
+        continue;
+      }
+
+      const nextEntry: CustomHeroEntry = {
+        entryId,
+        kind: 'album',
+        title: safeAlbumName,
+        subtitle: `${safeArtist} · ${cleanTracks.length} 首`,
+        coverUrl:
+          album.coverUrl || cleanTracks.find((t) => t.coverUrl)?.coverUrl,
+        primaryTrack: cleanTracks[0],
+        tracks: cleanTracks,
+        addedAt: now + i,
+      };
+      indexById.set(entryId, nextEntries.length);
+      nextEntries.push(nextEntry);
+      addedOrUpdatedCount += 1;
+    }
+
+    if (addedOrUpdatedCount === 0) return 0;
+
+    const nextShelves = [...current];
+    nextShelves[shelfIdx] = {
+      ...shelf,
+      entries: nextEntries.slice(0, MAX_CUSTOM_ENTRIES_PER_SHELF),
+    };
+    set({ shelves: nextShelves });
+    await persistState({
+      activeSelection: get().activeSelection,
+      shelves: nextShelves,
+    });
+    return addedOrUpdatedCount;
+  },
+
   removeEntry: async (shelfId, entryId) => {
     const current = get().shelves;
     const shelfIdx = current.findIndex((s) => s.id === shelfId);
@@ -578,6 +718,25 @@ export const useCustomHeroStore = create<CustomHeroStoreState>((set, get) => ({
 
     const shelf = current[shelfIdx];
     const nextEntries = shelf.entries.filter((item) => item.entryId !== entryId);
+    if (nextEntries.length === shelf.entries.length) return;
+
+    const nextShelves = [...current];
+    nextShelves[shelfIdx] = { ...shelf, entries: nextEntries };
+    set({ shelves: nextShelves });
+    await persistState({
+      activeSelection: get().activeSelection,
+      shelves: nextShelves,
+    });
+  },
+
+  removeEntriesBatch: async (shelfId, entryIds) => {
+    const current = get().shelves;
+    const shelfIdx = current.findIndex((s) => s.id === shelfId);
+    if (shelfIdx < 0 || entryIds.length === 0) return;
+
+    const idSet = new Set(entryIds);
+    const shelf = current[shelfIdx];
+    const nextEntries = shelf.entries.filter((item) => !idSet.has(item.entryId));
     if (nextEntries.length === shelf.entries.length) return;
 
     const nextShelves = [...current];

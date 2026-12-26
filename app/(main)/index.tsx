@@ -501,7 +501,7 @@ export default function LibraryScreen() {
         isWide={useTwoColumns}
         isPhone={isPhone}
         canBrowseCarousel={canBrowseHeroCarousel}
-        canCreateShelf={customShelves.length < 8}
+        canCreateShelf={customShelves.length < 12}
         onSelectMode={(nextSel) => void setActiveHeroSelection(nextSel)}
         onCreateShelf={() => void createCustomShelf()}
         onSelectItem={(item) => {

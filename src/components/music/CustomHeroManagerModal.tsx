@@ -59,8 +59,11 @@ export function CustomHeroManagerModal({
   const renameShelf = useCustomHeroStore((s) => s.renameShelf);
   const deleteShelf = useCustomHeroStore((s) => s.deleteShelf);
   const addTrack = useCustomHeroStore((s) => s.addTrack);
+  const addTracksBatch = useCustomHeroStore((s) => s.addTracksBatch);
   const addAlbum = useCustomHeroStore((s) => s.addAlbum);
+  const addAlbumsBatch = useCustomHeroStore((s) => s.addAlbumsBatch);
   const removeEntry = useCustomHeroStore((s) => s.removeEntry);
+  const removeEntriesBatch = useCustomHeroStore((s) => s.removeEntriesBatch);
   const moveEntry = useCustomHeroStore((s) => s.moveEntry);
   const clearEntries = useCustomHeroStore((s) => s.clearEntries);
 
@@ -227,34 +230,44 @@ export function CustomHeroManagerModal({
     }
   };
 
+  const wholePlaylistEntryIds = useMemo(() => {
+    if (playlistViewKind === 'albums') {
+      return playlistAlbums.map((a) => a.entryId);
+    }
+    return activePlaylistTracks.map((t) => buildCustomTrackEntryId(t));
+  }, [playlistViewKind, playlistAlbums, activePlaylistTracks]);
+
+  const isWholePlaylistAdded = useMemo(() => {
+    if (wholePlaylistEntryIds.length === 0) return false;
+    return wholePlaylistEntryIds.every((id) => addedIdSet.has(id));
+  }, [wholePlaylistEntryIds, addedIdSet]);
+
   const handleAddWholePlaylistAsAlbum = async () => {
     if (!targetShelfId || !activePlaylist || activePlaylistTracks.length === 0) return;
-    const entryId = buildCustomAlbumEntryId(
-      activePlaylist.pluginId,
-      activePlaylist.name,
-      '歌单精选'
-    );
-    if (addedIdSet.has(entryId)) {
-      await removeEntry(targetShelfId, entryId);
-      showToast(`已移除《${activePlaylist.name}》`);
+
+    if (isWholePlaylistAdded) {
+      await removeEntriesBatch(targetShelfId, wholePlaylistEntryIds);
+      showToast(`已从分组移除歌单《${activePlaylist.name}》的全部内容`);
       return;
     }
-    await addAlbum(targetShelfId, {
-      pluginId: activePlaylist.pluginId,
-      albumName: activePlaylist.name,
-      artist: '歌单精选',
-      coverUrl: activePlaylist.coverUrl || activePlaylistTracks[0]?.coverUrl,
-      tracks: activePlaylistTracks,
-    });
-    showToast(`已添加整个歌单《${activePlaylist.name}》`);
-  };
 
-  const wholePlaylistEntryId = activePlaylist
-    ? buildCustomAlbumEntryId(activePlaylist.pluginId, activePlaylist.name, '歌单精选')
-    : '';
-  const isWholePlaylistAdded = Boolean(
-    wholePlaylistEntryId && addedIdSet.has(wholePlaylistEntryId)
-  );
+    // 按当前模式分别拆分为独立专辑封面或独立单曲写入，不再将整张歌单错误合并成 1 个专辑封面
+    if (playlistViewKind === 'albums') {
+      const count = await addAlbumsBatch(targetShelfId, playlistAlbums);
+      showToast(
+        count > 0
+          ? `已加入《${activePlaylist.name}》内 ${count} 张独立专辑封面`
+          : `歌单《${activePlaylist.name}》的专辑已全部在分组中`
+      );
+    } else {
+      const count = await addTracksBatch(targetShelfId, activePlaylistTracks);
+      showToast(
+        count > 0
+          ? `已加入《${activePlaylist.name}》内 ${count} 首单曲`
+          : `歌单《${activePlaylist.name}》的歌曲已全部在分组中`
+      );
+    }
+  };
 
   const renderAlbumRow = ({ item }: { item: AlbumCandidate }) => {
     const isAdded = addedIdSet.has(item.entryId);
@@ -739,7 +752,13 @@ export function CustomHeroManagerModal({
 
                     {activePlaylistTracks.length > 0 ? (
                       <FramelessButton
-                        label={isWholePlaylistAdded ? '已加整张歌单' : '整单添加'}
+                        label={
+                          isWholePlaylistAdded
+                            ? '移出整单'
+                            : playlistViewKind === 'albums'
+                              ? '整单按专辑加入'
+                              : '整单全部加入'
+                        }
                         icon={isWholePlaylistAdded ? 'checkmark-circle' : 'add-outline'}
                         size="sm"
                         active={isWholePlaylistAdded}
