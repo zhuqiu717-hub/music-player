@@ -13,7 +13,7 @@ import {
   type ThemePaletteId,
 } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useAppTheme } from '@/theme/useAppTheme';
 
 // 12 色相 × 3 档明度 = 36 色自由取色卡矩阵
 const SWATCH_ROWS: string[][] = [
@@ -448,35 +448,98 @@ export function ThemePickerSection() {
       {/* 字体大小与字体颜色自定义（适配任意自定义背景确保清晰易读） */}
       <View style={styles.accentBlock}>
         <View style={styles.blockHeader}>
-          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+          <Text
+            style={[
+              styles.blockTitle,
+              {
+                color: colors.textPrimary,
+                fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale),
+                lineHeight: scaledFont(theme.typography.titleSm.lineHeight, fontScale),
+              },
+            ]}
+          >
             字体大小与颜色
           </Text>
-          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.blockSubtitle,
+              {
+                color: colors.textMuted,
+                fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                lineHeight: scaledFont(theme.typography.caption.lineHeight, fontScale),
+              },
+            ]}
+          >
             更换自定义背景后若文字不够清晰，可随时调节全局文字颜色与字号比例
+          </Text>
+        </View>
+
+        <View
+          style={[
+            styles.fontPreviewCard,
+            { backgroundColor: colors.surfaceMuted },
+          ]}
+        >
+          <Text
+            style={{
+              color: colors.textPrimary,
+              fontSize: scaledFont(16, fontScale),
+              lineHeight: scaledFont(22, fontScale),
+              fontWeight: '700',
+            }}
+            numberOfLines={1}
+          >
+            字体实时预览 · 我的音乐 MUSIC
+          </Text>
+          <Text
+            style={{
+              color: colors.textSecondary,
+              fontSize: scaledFont(13, fontScale),
+              lineHeight: scaledFont(18, fontScale),
+            }}
+            numberOfLines={1}
+          >
+            当前缩放 {Math.round(fontScale * 100)}% · 首页、歌单、播放页与设置页同步生效
           </Text>
         </View>
 
         <View style={styles.sliderControlBlock}>
           <View style={styles.sliderLabelRow}>
-            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.sliderLabel,
+                {
+                  color: colors.textSecondary,
+                  fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                },
+              ]}
+            >
               字体大小比例
             </Text>
-            <Text style={[styles.sliderValue, { color: colors.accent }]}>
+            <Text
+              style={[
+                styles.sliderValue,
+                {
+                  color: colors.accent,
+                  fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                },
+              ]}
+            >
               {Math.round(fontScale * 100)}%
             </Text>
           </View>
           <View style={styles.stepPillRow}>
             {[
-              { label: '紧凑 90%', val: 0.9 },
+              { label: '小 85%', val: 0.85 },
               { label: '标准 100%', val: 1.0 },
-              { label: '偏大 110%', val: 1.1 },
-              { label: '超大 120%', val: 1.2 },
+              { label: '偏大 115%', val: 1.15 },
+              { label: '特大 130%', val: 1.3 },
             ].map((opt) => (
               <FramelessButton
                 key={opt.label}
                 label={opt.label}
                 size="sm"
-                active={Math.abs(fontScale - opt.val) < 0.02}
+                active={Math.abs(fontScale - opt.val) < 0.03}
                 onPress={() => void setFontScale(opt.val)}
               />
             ))}
@@ -759,6 +822,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
+  },
+  fontPreviewCard: {
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 4,
   },
   edgeGlowRow: {
     flexDirection: 'row',

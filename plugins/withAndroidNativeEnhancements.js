@@ -30,7 +30,7 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M6,6h2v12H6V6zM9.5,12l8.5,6V6l-8.5,6z" />
+    android:pathData="M3.5,3.5h3v17h-3V3.5zM8,12l12.5,8.5V3.5L8,12z" />
 </vector>
 `,
   'ic_notif_play.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -41,7 +41,7 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M8,5v14l11,-7L8,5z" />
+    android:pathData="M5.5,2.5v19l15,-9.5L5.5,2.5z" />
 </vector>
 `,
   'ic_notif_pause.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -52,7 +52,7 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M6,19h4V5H6v14zM14,5v14h4V5h-4z" />
+    android:pathData="M4.5,2.5h5.2v19H4.5V2.5zM14.3,2.5h5.2v19h-5.2V2.5z" />
 </vector>
 `,
   'ic_notif_next.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -63,7 +63,29 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
+    android:pathData="M3.5,20.5L16,12L3.5,3.5V20.5zM17.5,3.5v17h3v-17H17.5z" />
+</vector>
+`,
+  'ic_notif_mode.xml': `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v4z" />
+</vector>
+`,
+  'ic_notif_close.xml': `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z" />
 </vector>
 `,
   'splash_black_icon.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -134,6 +156,10 @@ class MediaNotificationActionReceiver : BroadcastReceiver() {
         MediaNotificationBridge.dispatchAction("play", null)
       MediaNotificationService.ACTION_PAUSE ->
         MediaNotificationBridge.dispatchAction("pause", null)
+      MediaNotificationService.ACTION_CYCLE_MODE ->
+        MediaNotificationBridge.dispatchAction("cycleMode", null)
+      MediaNotificationService.ACTION_DISMISS ->
+        MediaNotificationBridge.dispatchAction("dismiss", null)
     }
   }
 }
@@ -451,6 +477,14 @@ class MediaNotificationService : Service() {
       Notification.Builder(this)
     }
 
+    // 5 槽位居中对称布局（适配 OriginOS 5 列媒体卡片）：
+    // [0] 循环模式 | [1] 上一首 | [2] 播放/暂停（正中央）| [3] 下一首 | [4] 关闭卡片
+    val modeAction = Notification.Action.Builder(
+      Icon.createWithResource(this, R.drawable.ic_notif_mode),
+      "切换模式",
+      buildBroadcastActionIntent(ACTION_CYCLE_MODE, 200)
+    ).build()
+
     val prevAction = Notification.Action.Builder(
       Icon.createWithResource(this, R.drawable.ic_notif_prev),
       "上一首",
@@ -472,8 +506,14 @@ class MediaNotificationService : Service() {
       buildBroadcastActionIntent(ACTION_NEXT, 203)
     ).build()
 
+    val closeAction = Notification.Action.Builder(
+      Icon.createWithResource(this, R.drawable.ic_notif_close),
+      "关闭",
+      buildBroadcastActionIntent(ACTION_DISMISS, 204)
+    ).build()
+
     val style = Notification.MediaStyle()
-      .setShowActionsInCompactView(0, 1, 2)
+      .setShowActionsInCompactView(1, 2, 3)
     if (session != null) {
       style.setMediaSession(session.sessionToken)
     }
@@ -488,9 +528,11 @@ class MediaNotificationService : Service() {
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setCategory(Notification.CATEGORY_TRANSPORT)
       .setContentIntent(buildContentIntent())
+      .addAction(modeAction)
       .addAction(prevAction)
       .addAction(toggleAction)
       .addAction(nextAction)
+      .addAction(closeAction)
       .setStyle(style)
 
     if (currentAlbum.isNotBlank()) {
@@ -629,6 +671,8 @@ class MediaNotificationService : Service() {
     const val ACTION_NEXT = "${PACKAGE_NAME}.action.MEDIA_NEXT"
     const val ACTION_PLAY = "${PACKAGE_NAME}.action.MEDIA_PLAY"
     const val ACTION_PAUSE = "${PACKAGE_NAME}.action.MEDIA_PAUSE"
+    const val ACTION_CYCLE_MODE = "${PACKAGE_NAME}.action.MEDIA_CYCLE_MODE"
+    const val ACTION_DISMISS = "${PACKAGE_NAME}.action.MEDIA_DISMISS"
     const val ACTION_CLEAR = "${PACKAGE_NAME}.action.MEDIA_CLEAR"
 
     const val EXTRA_TITLE = "title"

@@ -231,7 +231,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     },
 
     setFontScale: async (scale) => {
-      const clamped = Math.max(0.85, Math.min(1.25, Math.round(scale * 100) / 100));
+      const clamped = Math.max(0.8, Math.min(1.35, Math.round(scale * 100) / 100));
       if (get().fontScale === clamped) return;
       set({ fontScale: clamped });
       await flushSave();

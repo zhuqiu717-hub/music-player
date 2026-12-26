@@ -12,6 +12,8 @@ export type AndroidMediaNotificationAction =
   | { action: 'toggle' }
   | { action: 'next' }
   | { action: 'previous' }
+  | { action: 'cycleMode' }
+  | { action: 'dismiss' }
   | { action: 'seek'; positionMs: number };
 
 interface NativeAndroidMediaNotificationModule {
@@ -168,7 +170,9 @@ export function subscribeAndroidMediaNotificationActions(
           action === 'pause' ||
           action === 'toggle' ||
           action === 'next' ||
-          action === 'previous'
+          action === 'previous' ||
+          action === 'cycleMode' ||
+          action === 'dismiss'
         ) {
           handler({ action });
         } else if (action === 'seek' && typeof payload?.positionMs === 'number') {

@@ -1,3 +1,4 @@
+import { AppState, type AppStateStatus } from 'react-native';
 import { create } from 'zustand';
 import { parseLyricData } from '@/core/lyricEngine';
 import { pluginManager } from '@/core/plugin/PluginManager';
@@ -53,15 +54,31 @@ let audioListenersBound = false;
 let activeLoadToken = 0;
 let desiredPlaying = false;
 let hasLoadedCurrentTrack = false;
-let recoveredErrorToken = -1;
+let currentStreamIsRemote = false;
+let currentStreamNeedsRefresh = false;
+let lastPausedAtMs = 0;
+let lastBackgroundAtMs = 0;
+let recoveryCountForToken = 0;
+let recoveryTokenId = -1;
+let lastRecoveryAtMs = 0;
 let playerHydratePromise: Promise<void> | null = null;
 let queueSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let queueWriteChain: Promise<void> = Promise.resolve();
+
+const IDLE_STREAM_REFRESH_MS = 3 * 60 * 1000; // 暂停静置超过 3 分钟恢复播放时自动换新直链
+const BACKGROUND_CACHE_FLUSH_MS = 90 * 1000; // 切后台超过 90 秒回前台时清空预取短效直链
+const MAX_CONSECUTIVE_RESTRICTED_SKIPS = 5; // 自动切歌遇版权/VIP 受限曲目最多连续跳过 5 首防死循环
+
+function isRestrictedTrackError(msg?: string): boolean {
+  if (!msg) return false;
+  return /版权限制|需要会员|无法完整播放/.test(msg);
+}
 
 interface GlobalPlayerEventCleanup {
   __TABLET_MUSIC_UNSUB_PROGRESS__?: () => void;
   __TABLET_MUSIC_UNSUB_ERROR__?: () => void;
   __TABLET_MUSIC_UNSUB_NOTIF__?: () => void;
+  __TABLET_MUSIC_UNSUB_APPSTATE__?: () => void;
 }
 const globalPlayerEvents = globalThis as unknown as GlobalPlayerEventCleanup;
 
@@ -109,7 +126,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
   const loadAndPlayIndex = async (
     targetQueue: MusicItem[],
     targetIndex: number,
-    autoPlay = true
+    autoPlay = true,
+    restrictedSkipDepth = 0
   ) => {
     const track = targetQueue[targetIndex];
     if (!track) return;
@@ -117,7 +135,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     const loadToken = ++activeLoadToken;
     desiredPlaying = autoPlay;
     hasLoadedCurrentTrack = false;
-    recoveredErrorToken = -1;
+    currentStreamNeedsRefresh = false;
+    recoveryTokenId = loadToken;
+    recoveryCountForToken = 0;
+    lastRecoveryAtMs = 0;
+    if (!autoPlay) {
+      lastPausedAtMs = Date.now();
+    }
     trackPrefetchCache.cancelScheduledPrefetch();
 
     const quality = useSettingsStore.getState().preferredQuality;
@@ -161,8 +185,20 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
     if (!autoPlay) return;
 
+    const fetchFreshSource = async (forceCredentialRefresh: boolean) => {
+      trackPrefetchCache.invalidateMedia(track);
+      await useAccountVaultStore
+        .getState()
+        .ensureFreshCredential(track.pluginId, forceCredentialRefresh)
+        .catch(() => false);
+      if (loadToken !== activeLoadToken) return null;
+      const freshRes = await pluginManager.safeGetMediaSource(track, quality);
+      usePluginStore.getState().syncFromManager();
+      return freshRes;
+    };
+
     const cachedMedia = trackPrefetchCache.getCachedMedia(track, quality);
-    const mediaRes = cachedMedia
+    let mediaRes = cachedMedia
       ? {
           ok: true as const,
           data: cachedMedia,
@@ -178,11 +214,52 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     // 若用户已快速切到下一首，忽略过期请求
     if (loadToken !== activeLoadToken) return;
 
+    // 后台久置唤醒时首次取链可能因连接池断链或凭据临期失败，自动续签并重试 1 次
     if (!mediaRes || !mediaRes.ok || !mediaRes.data) {
+      const hintExpired = /过期|登录|失效|401|403|1000|104400/.test(
+        mediaRes?.error ?? ''
+      );
+      const retried = await fetchFreshSource(hintExpired);
+      if (loadToken !== activeLoadToken) return;
+      if (retried) {
+        mediaRes = retried;
+      }
+    }
+
+    if (!mediaRes || !mediaRes.ok || !mediaRes.data) {
+      const errMsg = mediaRes?.error || '无法获取音频流地址';
+      // 自动切下一首时若遇到 VIP / VPN 版权受限曲目，自动跳过到下一首可播曲目（最多连跳 5 首）
+      if (
+        autoPlay &&
+        restrictedSkipDepth > 0 &&
+        restrictedSkipDepth <= MAX_CONSECUTIVE_RESTRICTED_SKIPS &&
+        targetQueue.length > 1 &&
+        isRestrictedTrackError(errMsg)
+      ) {
+        const mode = get().playMode;
+        let skipNextIndex: number;
+        if (mode === 'shuffle') {
+          do {
+            skipNextIndex = Math.floor(Math.random() * targetQueue.length);
+          } while (skipNextIndex === targetIndex);
+        } else {
+          skipNextIndex = (targetIndex + 1) % targetQueue.length;
+        }
+        await loadAndPlayIndex(
+          targetQueue,
+          skipNextIndex,
+          true,
+          restrictedSkipDepth + 1
+        );
+        return;
+      }
+
       desiredPlaying = false;
       set({
         status: 'error',
-        errorMessage: mediaRes?.error || '无法获取音频流地址',
+        errorMessage: isRestrictedTrackError(errMsg)
+          ? `${errMsg}（若开启了 VPN 请尝试关闭或切回国内直连）`
+          : errMsg,
       });
       return;
     }
@@ -191,15 +268,21 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       trackPrefetchCache.setCachedMedia(track, quality, mediaRes.data);
     }
 
-    try {
+    const loadResolvedSource = async (source: typeof mediaRes.data) => {
       audioService.setLooping(get().playMode === 'loop');
+      currentStreamIsRemote = /^https?:\/\//i.test(source.url.trim());
       await audioService.load({
         track,
-        source: mediaRes.data,
+        source,
         autoPlay: desiredPlaying,
       });
+    };
+
+    try {
+      await loadResolvedSource(mediaRes.data);
       if (loadToken !== activeLoadToken) return;
       hasLoadedCurrentTrack = true;
+      currentStreamNeedsRefresh = false;
       set({
         status: desiredPlaying ? 'playing' : 'paused',
         errorMessage: null,
@@ -220,6 +303,35 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         quality
       );
     } catch (err) {
+      if (loadToken !== activeLoadToken) return;
+      // 若命中过旧的缓存直链导致起播失败，立刻失效缓存拉取新直链重试 1 次
+      if (cachedMedia && desiredPlaying) {
+        try {
+          const freshRes = await fetchFreshSource(false);
+          if (loadToken !== activeLoadToken) return;
+          if (freshRes?.ok && freshRes.data) {
+            trackPrefetchCache.setCachedMedia(track, quality, freshRes.data);
+            await loadResolvedSource(freshRes.data);
+            if (loadToken !== activeLoadToken) return;
+            hasLoadedCurrentTrack = true;
+            currentStreamNeedsRefresh = false;
+            set({
+              status: desiredPlaying ? 'playing' : 'paused',
+              errorMessage: null,
+            });
+            syncAndroidMediaNotification({
+              track,
+              isPlaying: desiredPlaying,
+              positionMs: 0,
+              durationMs: get().durationMs || track.duration || 0,
+              force: true,
+            });
+            return;
+          }
+        } catch {
+          // 继续落入错误处理
+        }
+      }
       if (loadToken !== activeLoadToken) return;
       desiredPlaying = false;
       const message = err instanceof Error ? err.message : String(err);
@@ -244,7 +356,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     const loadToken = ++activeLoadToken;
     desiredPlaying = true;
     hasLoadedCurrentTrack = false;
-    recoveredErrorToken = -1;
+    currentStreamNeedsRefresh = false;
+    recoveryTokenId = loadToken;
+    recoveryCountForToken = 0;
+    lastRecoveryAtMs = 0;
 
     set({
       status: 'playing',
@@ -278,6 +393,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       }
 
       audioService.setLooping(get().playMode === 'loop');
+      currentStreamIsRemote = /^https?:\/\//i.test(mediaRes.data.url.trim());
       await audioService.load({
         track,
         source: mediaRes.data,
@@ -285,6 +401,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       });
       if (loadToken !== activeLoadToken) return true;
       hasLoadedCurrentTrack = true;
+      currentStreamNeedsRefresh = false;
       set({
         status: desiredPlaying ? 'playing' : 'paused',
         positionMs: 0,
@@ -333,6 +450,45 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     globalPlayerEvents.__TABLET_MUSIC_UNSUB_PROGRESS__?.();
     globalPlayerEvents.__TABLET_MUSIC_UNSUB_ERROR__?.();
     globalPlayerEvents.__TABLET_MUSIC_UNSUB_NOTIF__?.();
+    globalPlayerEvents.__TABLET_MUSIC_UNSUB_APPSTATE__?.();
+
+    // 监听前后台切换：后台静默超过 90 秒后回到前台，主动清空过期的预取直链并标记当前暂停流需换新直链
+    if (AppState && typeof AppState.addEventListener === 'function') {
+      const appStateSub = AppState.addEventListener(
+        'change',
+        (nextAppState: AppStateStatus) => {
+          if (nextAppState === 'background' || nextAppState === 'inactive') {
+            if (lastBackgroundAtMs === 0) {
+              lastBackgroundAtMs = Date.now();
+            }
+          } else if (nextAppState === 'active') {
+            const awayMs =
+              lastBackgroundAtMs > 0 ? Date.now() - lastBackgroundAtMs : 0;
+            lastBackgroundAtMs = 0;
+            if (awayMs >= BACKGROUND_CACHE_FLUSH_MS) {
+              trackPrefetchCache.clearMediaCache();
+              const cur = get();
+              if (cur.currentTrack && currentStreamIsRemote && cur.status !== 'playing') {
+                currentStreamNeedsRefresh = true;
+              }
+              if (cur.currentTrack) {
+                void useAccountVaultStore
+                  .getState()
+                  .ensureFreshCredential(cur.currentTrack.pluginId, false)
+                  .catch(() => false);
+              }
+            }
+          }
+        }
+      );
+      globalPlayerEvents.__TABLET_MUSIC_UNSUB_APPSTATE__ = () => {
+        try {
+          appStateSub.remove();
+        } catch {
+          // ignore
+        }
+      };
+    }
 
     globalPlayerEvents.__TABLET_MUSIC_UNSUB_NOTIF__ =
       subscribeAndroidMediaNotificationActions((event) => {
@@ -365,6 +521,16 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           case 'previous':
             void currentState.previous(true);
             break;
+          case 'cycleMode':
+            void currentState.cyclePlayMode();
+            break;
+          case 'dismiss':
+            desiredPlaying = false;
+            lastPausedAtMs = Date.now();
+            void audioService.pause();
+            set({ status: 'paused' });
+            clearAndroidMediaNotification();
+            break;
           case 'seek':
             void currentState.seekTo(event.positionMs);
             break;
@@ -386,6 +552,25 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         !snapshot.isBuffering
       ) {
         return;
+      }
+
+      // 监听外部音频焦点打断（如微信语音/短视频/B站抢占焦点导致底层播放自动暂停）：
+      // 排除曲目最后 1.2 秒自然结束过渡帧，避免误判导致 didJustFinish 无法自动切下一首
+      const nearTrackEnd =
+        nextDurationMs > 1500 && snapshot.positionMs >= nextDurationMs - 1200;
+      if (
+        desiredPlaying &&
+        state.status === 'playing' &&
+        !snapshot.isPlaying &&
+        !snapshot.isBuffering &&
+        !snapshot.didJustFinish &&
+        !nearTrackEnd
+      ) {
+        desiredPlaying = false;
+        lastPausedAtMs = Date.now();
+      } else if (!desiredPlaying && snapshot.isPlaying) {
+        // 外部蓝牙/系统重新唤起播放时同步恢复 desiredPlaying
+        desiredPlaying = true;
       }
 
       const nextStatus: PlaybackStatus = !desiredPlaying
@@ -427,7 +612,19 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         if (mode === 'loop') {
           void replayCurrentTrack();
         } else {
-          void get().next();
+          const { queue, currentIndex } = get();
+          if (queue.length > 0) {
+            let nextIndex: number;
+            if (mode === 'shuffle' && queue.length > 1) {
+              do {
+                nextIndex = Math.floor(Math.random() * queue.length);
+              } while (nextIndex === currentIndex);
+            } else {
+              nextIndex = (currentIndex + 1) % queue.length;
+            }
+            // 自然播完自动切下一首：启用受限曲目自动跳过（restrictedSkipDepth = 1）
+            void loadAndPlayIndex(queue, nextIndex, true, 1);
+          }
         }
       }
     });
@@ -437,10 +634,24 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const state = get();
       const track = state.currentTrack;
       const errToken = activeLoadToken;
+      const now = Date.now();
 
-      // 当 CDN 签名链接（如 QQ vkey / 网易云临时直链）暂停过久失效时，自动失效缓存并静默续签重连 1 次
-      if (track && desiredPlaying && recoveredErrorToken !== errToken) {
-        recoveredErrorToken = errToken;
+      if (recoveryTokenId !== errToken) {
+        recoveryTokenId = errToken;
+        recoveryCountForToken = 0;
+        lastRecoveryAtMs = 0;
+      }
+
+      // 允许单曲在多次后台静置断流后最多静默自愈 3 次（每次间隔 >= 3s 防止死循环），彻底避免二次暂停恢复直接报错
+      const canRecover =
+        Boolean(track) &&
+        desiredPlaying &&
+        recoveryCountForToken < 3 &&
+        now - lastRecoveryAtMs >= 3000;
+
+      if (track && canRecover) {
+        recoveryCountForToken += 1;
+        lastRecoveryAtMs = now;
         // 若报错发生在曲目临近结尾（如回绕瞬间），直接从 00:00 重播，避免 seek 回结尾再次崩溃
         const nearEnd =
           state.durationMs > 0 && state.positionMs >= state.durationMs - 3000;
@@ -453,7 +664,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
             trackPrefetchCache.invalidateMedia(track);
             await useAccountVaultStore
               .getState()
-              .ensureFreshCredential(track.pluginId)
+              .ensureFreshCredential(track.pluginId, recoveryCountForToken >= 2)
               .catch(() => false);
             if (errToken !== activeLoadToken || !desiredPlaying) return;
 
@@ -463,6 +674,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
             if (retryRes.ok && retryRes.data) {
               trackPrefetchCache.setCachedMedia(track, quality, retryRes.data);
+              currentStreamIsRemote = /^https?:\/\//i.test(retryRes.data.url.trim());
+              currentStreamNeedsRefresh = false;
               await audioService.load({
                 track,
                 source: retryRes.data,
@@ -621,6 +834,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         state.status === 'buffering'
       ) {
         desiredPlaying = false;
+        lastPausedAtMs = Date.now();
         await audioService.pause();
         set({ status: 'paused' });
         syncAndroidMediaNotification({
@@ -631,6 +845,23 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           force: true,
         });
       } else if (hasLoadedCurrentTrack) {
+        const pausedTooLong =
+          currentStreamIsRemote &&
+          (currentStreamNeedsRefresh ||
+            (lastPausedAtMs > 0 && Date.now() - lastPausedAtMs >= IDLE_STREAM_REFRESH_MS));
+
+        if (pausedTooLong) {
+          // 后台/暂停静置过久：直接原位换新签名直链并续播到原进度，避开已断流的老 TCP/过期 vkey
+          const resumePos = state.positionMs;
+          trackPrefetchCache.invalidateMedia(state.currentTrack);
+          await loadAndPlayIndex(state.queue, state.currentIndex, true);
+          if (resumePos > 1000 && get().status === 'playing') {
+            await audioService.seekTo(resumePos).catch(() => {});
+            set({ positionMs: resumePos });
+          }
+          return;
+        }
+
         desiredPlaying = true;
         await audioService.play();
         set({ status: 'playing' });
@@ -642,8 +873,14 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           force: true,
         });
       } else {
-        // 首次恢复队列或尚未加载过该曲目时，重新拉取音频源并起播
+        // 首次恢复队列、出错态重试或尚未加载过该曲目时，清掉可能过期的缓存直链并重新拉取起播
+        const resumePos = state.status === 'error' ? state.positionMs : 0;
+        trackPrefetchCache.invalidateMedia(state.currentTrack);
         await loadAndPlayIndex(state.queue, state.currentIndex, true);
+        if (resumePos > 1000 && get().status === 'playing') {
+          await audioService.seekTo(resumePos).catch(() => {});
+          set({ positionMs: resumePos });
+        }
       }
     },
 
@@ -733,7 +970,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         activeLoadToken += 1;
         desiredPlaying = false;
         hasLoadedCurrentTrack = false;
-        recoveredErrorToken = -1;
+        currentStreamNeedsRefresh = false;
+        recoveryTokenId = -1;
+        recoveryCountForToken = 0;
         trackPrefetchCache.cancelScheduledPrefetch();
         await audioService.stop();
         clearAndroidMediaNotification();

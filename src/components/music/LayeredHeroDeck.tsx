@@ -90,6 +90,7 @@ interface HeroDeckSlideItemProps {
   scrollX: Animated.Value;
   isDark: boolean;
   isPhone: boolean;
+  fontScale: number;
   isCurrent: boolean;
   isFocused: boolean;
   accentColor: string;
@@ -116,6 +117,7 @@ const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
   scrollX,
   isDark,
   isPhone,
+  fontScale,
   isCurrent,
   isFocused,
   accentColor,
@@ -244,6 +246,8 @@ const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
                   : isFocused
                     ? textPrimary
                     : textSecondary,
+                fontSize: scaledFont(isPhone ? 11 : 12, fontScale),
+                lineHeight: scaledFont(isPhone ? 15 : 17, fontScale),
               },
             ]}
             numberOfLines={1}
@@ -254,7 +258,11 @@ const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
             style={[
               styles.shelfTrackSub,
               isPhone && styles.shelfTrackSubCompact,
-              { color: textMuted },
+              {
+                color: textMuted,
+                fontSize: scaledFont(isPhone ? 10 : 11, fontScale),
+                lineHeight: scaledFont(isPhone ? 13 : 15, fontScale),
+              },
             ]}
             numberOfLines={1}
           >
@@ -310,28 +318,37 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
     : (activeShelf?.name ?? '自定义精选');
 
   const effectiveWidth = fanWidth || (isWide ? 540 : isPhone ? 364 : 660);
+  const isCompactLandscape = viewportW > viewportH && viewportH < 540;
   const centerSlotOffset = computeCenterSlotOffset(items.length);
 
-  // 统一为 5 张满宽贴左加载：scrollX = 0 时第 1 张紧贴最左边缘、第 5 张紧贴最右边缘、第 3 张居 C 位隆起
+  // 统一为 5 张满宽贴左加载：
+  // 依据真实可用宽度与横屏高度自适应封面尺寸，并限制步距不超过封面宽度的 78%，
+  // 确保手机横屏与平板均保持紧凑叠层层次感，绝不出现过宽缝隙
   const fanLayout = useMemo(() => {
     let cardSize: number;
 
     if (isWide) {
-      cardSize = Math.round(Math.min(152, Math.max(120, effectiveWidth * 0.27)));
+      cardSize = Math.round(Math.min(156, Math.max(122, effectiveWidth * 0.275)));
+    } else if (isCompactLandscape) {
+      const heightBudget = Math.max(118, Math.round(viewportH * 0.44));
+      cardSize = Math.round(
+        Math.min(168, heightBudget, Math.max(126, effectiveWidth * 0.255))
+      );
     } else if (!isPhone) {
-      cardSize = Math.round(Math.min(176, Math.max(138, effectiveWidth * 0.25)));
+      cardSize = Math.round(Math.min(180, Math.max(140, effectiveWidth * 0.255)));
     } else {
-      cardSize = Math.round(Math.min(116, Math.max(92, effectiveWidth * 0.29)));
+      cardSize = Math.round(Math.min(122, Math.max(96, effectiveWidth * 0.295)));
     }
 
-    const itemSpacing = Math.max(
-      54,
-      Math.floor((effectiveWidth - cardSize) / (VISIBLE_SLOTS - 1))
-    );
+    const fitStep = Math.floor((effectiveWidth - cardSize) / (VISIBLE_SLOTS - 1));
+    const maxLayeredStep = Math.round(cardSize * 0.78);
+    const itemSpacing = Math.max(54, Math.min(fitStep, maxLayeredStep));
     // 两侧仅保留卡片超出单元格步距的半宽，确保首张封面左边缘严格顶着最左边界
     const edgePad = Math.max(0, Math.ceil((cardSize - itemSpacing) / 2));
     const coverStageHeight = Math.round(cardSize + 24);
-    const labelBlockHeight = isPhone ? 46 : 52;
+    const labelBlockHeight = Math.round(
+      (isPhone && !isCompactLandscape ? 46 : 52) * Math.max(1, fontScale)
+    );
     const canvasHeight = coverStageHeight + labelBlockHeight + 12;
 
     return {
@@ -341,7 +358,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
       coverStageHeight,
       canvasHeight,
     };
-  }, [isWide, isPhone, effectiveWidth]);
+  }, [isWide, isPhone, isCompactLandscape, effectiveWidth, viewportH, fontScale]);
 
   // 与 AlbumCarousel 一致的按需分批懒加载：首屏仅渲染 10 张，滑动接近末尾时自动追加下 10 张，无 30 张上限
   const initialCenter = Math.floor(centerSlotOffset);
@@ -624,7 +641,8 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
           centerSlotOffset={centerSlotOffset}
           scrollX={scrollX}
           isDark={colors.isDark}
-          isPhone={isPhone}
+          isPhone={isPhone && !isCompactLandscape}
+          fontScale={fontScale}
           isCurrent={isItemActive(item)}
           isFocused={index === focusedIndex}
           accentColor={colors.accent}
@@ -650,6 +668,8 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
       colors.textSecondary,
       colors.textMuted,
       isPhone,
+      isCompactLandscape,
+      fontScale,
       isItemActive,
       handleCardPress,
     ]
@@ -684,53 +704,69 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
     <View style={[styles.row, !isWide && styles.rowStack]}>
       <View style={[styles.fanStage, isWide && styles.fanStageWide]}>
         <View style={styles.fanHeader}>
-          <View style={styles.fanTitleBlock}>
-            <Text style={[styles.fanEyebrow, { color: colors.accent }]}>
-              {headerEyebrow}
-            </Text>
-            <View style={styles.fanTitleRow}>
+          <View style={styles.fanHeaderTopRow}>
+            <View style={styles.fanTitleBlock}>
+              <Text
+                style={[
+                  styles.fanEyebrow,
+                  {
+                    color: colors.accent,
+                    fontSize: scaledFont(10, fontScale),
+                  },
+                ]}
+              >
+                {headerEyebrow}
+              </Text>
               <Text
                 style={[
                   styles.fanTitle,
                   {
                     color: colors.textPrimary,
                     fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                    lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
                   },
                 ]}
                 numberOfLines={1}
               >
                 {headerTitle}
               </Text>
-              {items.length > 1 ? (
-                <Text
-                  style={[styles.gestureHint, { color: colors.textMuted }]}
-                  numberOfLines={1}
-                >
-                  {focusedIndex + 1}/{items.length} · 滑动翻阅 · 双击放大
-                </Text>
+            </View>
+
+            <View style={styles.fanHeaderActions}>
+              {!isFavoriteMode ? (
+                <FramelessButton
+                  label="添加/管理"
+                  icon="add-outline"
+                  size="sm"
+                  active
+                  onPress={onOpenCustomManager}
+                />
+              ) : null}
+              {canBrowseCarousel ? (
+                <FramelessButton
+                  label={!isFavoriteMode ? '滚动浏览' : '专辑滚动浏览'}
+                  trailingIcon="arrow-forward"
+                  size="sm"
+                  onPress={onOpenBrowseCarousel}
+                />
               ) : null}
             </View>
           </View>
 
-          <View style={styles.fanHeaderActions}>
-            {!isFavoriteMode ? (
-              <FramelessButton
-                label="添加/管理"
-                icon="add-outline"
-                size="sm"
-                active
-                onPress={onOpenCustomManager}
-              />
-            ) : null}
-            {canBrowseCarousel ? (
-              <FramelessButton
-                label={!isFavoriteMode ? '滚动浏览' : '专辑滚动浏览'}
-                trailingIcon="arrow-forward"
-                size="sm"
-                onPress={onOpenBrowseCarousel}
-              />
-            ) : null}
-          </View>
+          {items.length > 1 ? (
+            <Text
+              style={[
+                styles.gestureHint,
+                {
+                  color: colors.textMuted,
+                  fontSize: scaledFont(11, fontScale),
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {focusedIndex + 1}/{items.length} · 滑动翻阅 · 双击放大
+            </Text>
+          ) : null}
         </View>
 
         {/* 无边框横向选项栏：「喜欢」 + 多个自定义分组 + 新建自定义按钮 */}
@@ -1198,21 +1234,19 @@ const styles = StyleSheet.create({
     minHeight: 300,
   },
   fanHeader: {
+    gap: 4,
+    zIndex: 10,
+  },
+  fanHeaderTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
-    zIndex: 10,
   },
   fanTitleBlock: {
     flex: 1,
     minWidth: 0,
-  },
-  fanTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    marginTop: 2,
+    gap: 2,
   },
   gestureHint: {
     fontSize: 11,

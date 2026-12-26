@@ -39,7 +39,7 @@ import { usePluginStore } from '@/store/pluginStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { THEME_PALETTES } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
-import { useAppTheme } from '@/theme/useAppTheme';
+import { scaledFont, useAppTheme } from '@/theme/useAppTheme';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
 
 const CATEGORY_SECTIONS: Array<{
@@ -56,7 +56,7 @@ export default function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height, isTablet, isPhone } = useResponsive();
-  const { paletteId, colors, setThemePalette } = useAppTheme();
+  const { paletteId, colors, fontScale, setThemePalette } = useAppTheme();
   const [localImportVisible, setLocalImportVisible] = useState(false);
   const [customManagerVisible, setCustomManagerVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -401,14 +401,41 @@ export default function LibraryScreen() {
           ) : null}
 
           <View style={styles.pageTitleRow}>
-            <Text style={[styles.pageTitle, { color: colors.textPrimary }]}>
+            <Text
+              style={[
+                styles.pageTitle,
+                {
+                  color: colors.textPrimary,
+                  fontSize: scaledFont(theme.typography.display.fontSize, fontScale),
+                  lineHeight: scaledFont(theme.typography.display.lineHeight, fontScale),
+                },
+              ]}
+            >
               我的音乐
             </Text>
-            <Text style={[styles.pageTitleEn, { color: colors.textPrimary }]}>
+            <Text
+              style={[
+                styles.pageTitleEn,
+                {
+                  color: colors.textPrimary,
+                  fontSize: scaledFont(27, fontScale),
+                  lineHeight: scaledFont(36, fontScale),
+                },
+              ]}
+            >
               MUSIC
             </Text>
           </View>
-          <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.pageSubtitle,
+              {
+                color: colors.textMuted,
+                fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                lineHeight: scaledFont(theme.typography.caption.lineHeight, fontScale),
+              },
+            ]}
+          >
             直读已启用音源插件 · 下拉刷新同步歌单
           </Text>
         </View>
@@ -529,10 +556,27 @@ export default function LibraryScreen() {
             <View style={styles.sectionBlock}>
               <View style={commonStyles.sectionHeader}>
                 <View style={styles.sectionTitleGroup}>
-                  <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+                  <Text
+                    style={[
+                      commonStyles.sectionTitle,
+                      {
+                        color: colors.textPrimary,
+                        fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                        lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+                      },
+                    ]}
+                  >
                     我喜欢
                   </Text>
-                  <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
+                  <Text
+                    style={[
+                      styles.sectionSubtitle,
+                      {
+                        color: colors.textMuted,
+                        fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                      },
+                    ]}
+                  >
                     直读账号收藏与喜欢曲库
                   </Text>
                 </View>
@@ -564,10 +608,27 @@ export default function LibraryScreen() {
             <View style={styles.sectionBlock}>
               <View style={commonStyles.sectionHeader}>
                 <View style={styles.sectionTitleGroup}>
-                  <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+                  <Text
+                    style={[
+                      commonStyles.sectionTitle,
+                      {
+                        color: colors.textPrimary,
+                        fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                        lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+                      },
+                    ]}
+                  >
                     自建歌单
                   </Text>
-                  <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
+                  <Text
+                    style={[
+                      styles.sectionSubtitle,
+                      {
+                        color: colors.textMuted,
+                        fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                      },
+                    ]}
+                  >
                     按情境整理的个人精选
                   </Text>
                 </View>
@@ -610,10 +671,27 @@ export default function LibraryScreen() {
           <View style={styles.sectionBlock}>
             <View style={commonStyles.sectionHeader}>
               <View style={styles.sectionTitleGroup}>
-                <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+                <Text
+                  style={[
+                    commonStyles.sectionTitle,
+                    {
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                      lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+                    },
+                  ]}
+                >
                   收藏歌单
                 </Text>
-                <Text style={[styles.sectionSubtitle, { color: colors.textMuted }]}>
+                <Text
+                  style={[
+                    styles.sectionSubtitle,
+                    {
+                      color: colors.textMuted,
+                      fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                    },
+                  ]}
+                >
                   来自已登录平台的全部收藏
                 </Text>
               </View>

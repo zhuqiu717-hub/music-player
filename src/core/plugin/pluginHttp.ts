@@ -208,18 +208,24 @@ export function createPluginHttpClient(
 
   return {
     async request(options: PluginHttpRequestOptions): Promise<PluginHttpResponse> {
-      const res = await executeOnce(options);
-      if (
-        options.retry &&
-        !options.signal?.aborted &&
-        !res.ok &&
-        isTransientStatus(res.status)
-      ) {
-        await new Promise((r) => setTimeout(r, 220 + Math.floor(Math.random() * 180)));
-        if (!options.signal?.aborted) {
-          return executeOnce(options);
+      const shouldRetry = options.retry !== false;
+      const maxRetries = shouldRetry ? 2 : 0;
+      let res = await executeOnce(options);
+
+      for (let attempt = 0; attempt < maxRetries; attempt += 1) {
+        if (options.signal?.aborted || res.ok || !isTransientStatus(res.status)) {
+          break;
         }
+        // 后台休眠唤醒后 OkHttp 连接池常残留半开 TCP 死连接，短退避重试可自动重建新连接
+        const backoffMs =
+          attempt === 0
+            ? 240 + Math.floor(Math.random() * 140)
+            : 600 + Math.floor(Math.random() * 200);
+        await new Promise((r) => setTimeout(r, backoffMs));
+        if (options.signal?.aborted) break;
+        res = await executeOnce(options);
       }
+
       return res;
     },
   };

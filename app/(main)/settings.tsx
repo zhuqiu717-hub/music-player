@@ -132,7 +132,16 @@ export default function SettingsScreen() {
 
       {/* 1. 外观与主题配色 */}
       <View style={styles.sectionBlock}>
-        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+        <Text
+          style={[
+            commonStyles.sectionTitle,
+            {
+              color: colors.textPrimary,
+              fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+              lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+            },
+          ]}
+        >
           外观与主题配色
         </Text>
         <ThemePickerSection />
@@ -140,7 +149,16 @@ export default function SettingsScreen() {
 
       {/* 1.5 多平台账号仓（扫码登录与凭证自动续签） */}
       <View style={styles.sectionBlock}>
-        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+        <Text
+          style={[
+            commonStyles.sectionTitle,
+            {
+              color: colors.textPrimary,
+              fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+              lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+            },
+          ]}
+        >
           多平台账号仓
         </Text>
         <AccountVaultSection />
@@ -148,7 +166,16 @@ export default function SettingsScreen() {
 
       {/* 2. 已安装音源插件 */}
       <View style={styles.sectionBlock}>
-        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+        <Text
+          style={[
+            commonStyles.sectionTitle,
+            {
+              color: colors.textPrimary,
+              fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+              lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+            },
+          ]}
+        >
           音源插件 · {plugins.length}
         </Text>
 
@@ -169,10 +196,26 @@ export default function SettingsScreen() {
             >
               <View style={styles.pluginHeader}>
                 <View style={styles.pluginInfo}>
-                  <Text style={[styles.pluginName, { color: colors.textPrimary }]}>
+                  <Text
+                    style={[
+                      styles.pluginName,
+                      {
+                        color: colors.textPrimary,
+                        fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale),
+                      },
+                    ]}
+                  >
                     {plugin.name}
                   </Text>
-                  <Text style={[styles.pluginMeta, { color: colors.textMuted }]}>
+                  <Text
+                    style={[
+                      styles.pluginMeta,
+                      {
+                        color: colors.textMuted,
+                        fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                      },
+                    ]}
+                  >
                     {originLabel} · v{plugin.version} · {plugin.id}
                   </Text>
                   {plugin.lastError ? (
@@ -261,16 +304,41 @@ export default function SettingsScreen() {
 
       {/* 3. 歌词与播放偏好 */}
       <View style={styles.sectionBlock}>
-        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+        <Text
+          style={[
+            commonStyles.sectionTitle,
+            {
+              color: colors.textPrimary,
+              fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+              lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+            },
+          ]}
+        >
           歌词与播放偏好
         </Text>
         <View style={[styles.prefCard, { backgroundColor: colors.surface }]}>
           <View style={styles.prefRow}>
             <View style={styles.prefText}>
-              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+              <Text
+                style={[
+                  styles.prefTitle,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(theme.typography.body.fontSize, fontScale),
+                  },
+                ]}
+              >
                 默认显示中文翻译 [译]
               </Text>
-              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+              <Text
+                style={[
+                  styles.prefDesc,
+                  {
+                    color: colors.textMuted,
+                    fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                  },
+                ]}
+              >
                 外语歌曲含翻译轨时自动展示，单曲播放页随时可切换
               </Text>
             </View>
@@ -286,10 +354,26 @@ export default function SettingsScreen() {
 
           <View style={styles.prefRow}>
             <View style={styles.prefText}>
-              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+              <Text
+                style={[
+                  styles.prefTitle,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(theme.typography.body.fontSize, fontScale),
+                  },
+                ]}
+              >
                 默认显示罗马音 / 音译 [音]
               </Text>
-              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+              <Text
+                style={[
+                  styles.prefDesc,
+                  {
+                    color: colors.textMuted,
+                    fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                  },
+                ]}
+              >
                 适配日语、韩语等三轨歌词曲目
               </Text>
             </View>

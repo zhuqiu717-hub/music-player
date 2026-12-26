@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
+import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
 
 const PAGE_SIZE = 10;
@@ -207,6 +208,7 @@ export function AlbumCarousel({
   onFocusChange,
   onSelectTrack,
 }: AlbumCarouselProps) {
+  const fontScale = useFontScale();
   const scrollX = useRef(new Animated.Value(0)).current;
   const listRef = useRef<React.ComponentRef<typeof Animated.FlatList<MusicItem>>>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -530,10 +532,22 @@ export function AlbumCarousel({
               style={styles.captionPress}
               onPress={() => onSelectTrack(focusedTrack, focusedIndex)}
             >
-              <Text style={styles.trackTitle} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.trackTitle,
+                  { fontSize: scaledFont(24, fontScale) },
+                ]}
+                numberOfLines={1}
+              >
                 {focusedTrack.title}
               </Text>
-              <Text style={styles.trackMeta} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.trackMeta,
+                  { fontSize: scaledFont(15, fontScale) },
+                ]}
+                numberOfLines={1}
+              >
                 {focusedTrack.artist}
                 {focusedTrack.album ? ` · ${focusedTrack.album}` : ''}
               </Text>

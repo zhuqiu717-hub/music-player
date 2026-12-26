@@ -100,7 +100,8 @@ export class ExpoAudioService implements IAudioService {
         playsInSilentMode: true,
         // Expo Go 未注入自定义前台媒体服务，仅在独立 APK / Development Build 下开启后台服务绑定
         shouldPlayInBackground: !isExpoGo,
-        interruptionMode: 'doNotMix',
+        // 使用持久音乐焦点（Android AUDIOFOCUS_GAIN），避免被其他应用打断后后台切歌丢失焦点
+        interruptionMode: 'doNotMixPersistent',
         allowsRecording: false,
         shouldRouteThroughEarpiece: false,
       });

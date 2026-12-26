@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.11-blue)
+![Version](https://img.shields.io/badge/version-1.2.2-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.11` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.11.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.11/TabletMusicPlayer-v1.2.11.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11)
-- **历史版本**：[Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.2` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.2.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.2/TabletMusicPlayer-v1.2.2.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2)
+- **历史版本**：[Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -233,6 +233,17 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.2.2` (2026-12-26)
+- **Android 媒体通知卡片升级（5 槽位居中对称）**
+  - 重构通知栏动作布局以适配 OriginOS 5 列媒体卡片：`循环模式` / `上一首` / `播放·暂停（居中）` / `下一首` / `关闭卡片`
+  - 新增 `ic_notif_mode.xml`、`ic_notif_close.xml` 与 `ACTION_CYCLE_MODE` / `ACTION_DISMISS` 广播动作，优化播放控制矢量图标比例
+- **后台休眠唤醒与播放稳定性增强**
+  - `pluginHttp` 默认启用最多 2 次短退避重试（240ms / 600ms），自动重建后台唤醒后残留的半开 TCP 死连接
+  - `prefetchCache` 音频直链缓存 TTL 缩短至 4 分钟；`playerStore` 增加暂停静置超 3 分钟自动换新直链、切后台超 90 秒清空短效预取直链、唤醒取链失败自动续签重试，以及版权/VIP 受限曲目连续跳过防死循环（最多 5 首）
+- **全局字体缩放与横屏紧凑布局适配**
+  - 首页、设置页、主题设置区、3D 轮播与叠层画廊全面接入 `fontScale` / `scaledFont` 实时同步缩放与缩放百分比预览
+  - `LayeredHeroDeck` 优化手机横屏自适应封面尺寸与紧凑叠层步距（≤78% 封面宽），消除宽屏下卡片间距过大问题
 
 ### `v1.2.11` (2026-12-26)
 - **Android 原生媒体通知栏与冷启动防白屏 Config Plugin**

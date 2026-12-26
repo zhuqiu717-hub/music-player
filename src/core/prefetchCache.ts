@@ -5,7 +5,7 @@ import type { ParsedLyric } from '@/types/lyric';
 import type { PlayMode } from '@/types/player';
 import type { LyricData, MediaSourceResult, MusicItem } from '@/types/plugin';
 
-const MEDIA_TTL_MS = 10 * 60 * 1000; // 10 分钟（防止 CDN 临时链接过期）
+const MEDIA_TTL_MS = 4 * 60 * 1000; // 4 分钟（避开 QQ/网易云短效 vkey 临时链接在后台过期）
 const LYRIC_TTL_MS = 30 * 60 * 1000; // 30 分钟
 const MAX_L1_ENTRIES = 60;
 const MAX_L2_LYRIC_ENTRIES = 28;
@@ -138,6 +138,11 @@ class TrackPrefetchCache {
 
   invalidateMedia(track: MusicItem): void {
     this.mediaL1.delete(buildTrackCacheKey(track));
+  }
+
+  /** App 长时间后台休眠唤醒时清空全部短效音频直链缓存，保留歌词缓存 */
+  clearMediaCache(): void {
+    this.mediaL1.clear();
   }
 
   getCachedLyric(track: MusicItem): ParsedLyric | null {
