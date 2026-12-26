@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.2.2-blue)
+![Version](https://img.shields.io/badge/version-1.2.21-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.2.2` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.2.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.2/TabletMusicPlayer-v1.2.2.apk)
-- **GitHub Release 发布页**：[Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2)
-- **历史版本**：[Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.2.21` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.2.21.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.2.21/TabletMusicPlayer-v1.2.21.apk)
+- **GitHub Release 发布页**：[Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21)
+- **历史版本**：[Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -233,6 +233,14 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.2.21` (2026-12-26)
+- **播放页屏幕常亮控制**
+  - 原生模块 `MediaNotificationModule` 新增 `setKeepScreenOn`（`FLAG_KEEP_SCREEN_ON`）并封装桥接方法
+  - 播放页在前台播放/缓冲或观看 MV 时自动保持屏幕常亮，暂停、切后台或退出播放页时自动恢复系统熄屏
+- **Android 媒体通知卡片极简居中与图标精修**
+  - 重构为极简居中三键布局（左右两槽采用全透明 `ic_notif_spacer.xml` 占位），让 `上一首 / 播放·暂停 / 下一首` 稳居正中央且无多余干扰按钮
+  - 重绘圆润精致的矢量播控图标（`ic_notif_prev` / `ic_notif_play` / `ic_notif_pause` / `ic_notif_next`）
 
 ### `v1.2.2` (2026-12-26)
 - **Android 媒体通知卡片升级（5 槽位居中对称）**

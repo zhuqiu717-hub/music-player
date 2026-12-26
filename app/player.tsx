@@ -21,7 +21,9 @@ import { LyricView } from '@/components/player/LyricView';
 import { MvPlayerModal } from '@/components/player/MvPlayerModal';
 import { ProgressSlider } from '@/components/player/ProgressSlider';
 import { QueueModal } from '@/components/player/QueueModal';
+import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useResponsive } from '@/hooks/useResponsive';
+import { setKeepScreenOn } from '@/services/audio/androidMediaNotification';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
@@ -54,6 +56,7 @@ function getPlayModeMeta(mode: PlayMode): {
 export default function FullScreenPlayer() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const isAppActive = useIsAppActive();
   const { width, height, isPlayerSplitLayout } = useResponsive();
   const fontScale = useFontScale();
   const [queueVisible, setQueueVisible] = useState(false);
@@ -109,6 +112,24 @@ export default function FullScreenPlayer() {
       setModeToast(null);
     }, 1500);
   }, [playMode, cyclePlayMode]);
+
+  const shouldKeepScreenOn =
+    isAppActive &&
+    Boolean(currentTrack) &&
+    (status === 'playing' ||
+      status === 'loading' ||
+      status === 'buffering' ||
+      mvVisible);
+
+  useEffect(() => {
+    setKeepScreenOn(shouldKeepScreenOn);
+  }, [shouldKeepScreenOn]);
+
+  useEffect(() => {
+    return () => {
+      setKeepScreenOn(false);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {

@@ -30,7 +30,10 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M3.5,3.5h3v17h-3V3.5zM8,12l12.5,8.5V3.5L8,12z" />
+    android:pathData="M5.8,5C6.52,5 7.1,5.58 7.1,6.3V17.7C7.1,18.42 6.52,19 5.8,19C5.08,19 4.5,18.42 4.5,17.7V6.3C4.5,5.58 5.08,5 5.8,5Z" />
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M19.2,6.92C19.2,5.56 17.68,4.74 16.54,5.48L9.32,10.56C8.36,11.24 8.36,12.76 9.32,13.44L16.54,18.52C17.68,19.26 19.2,18.44 19.2,17.08Z" />
 </vector>
 `,
   'ic_notif_play.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -41,7 +44,7 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M5.5,2.5v19l15,-9.5L5.5,2.5z" />
+    android:pathData="M6.5,6.12C6.5,4.52 8.26,3.55 9.62,4.39L18.78,10.27C20.03,11.07 20.03,12.93 18.78,13.73L9.62,19.61C8.26,20.45 6.5,19.48 6.5,17.88Z" />
 </vector>
 `,
   'ic_notif_pause.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -52,7 +55,10 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M4.5,2.5h5.2v19H4.5V2.5zM14.3,2.5h5.2v19h-5.2V2.5z" />
+    android:pathData="M7.7,4C8.86,4 9.8,4.94 9.8,6.1V17.9C9.8,19.06 8.86,20 7.7,20C6.54,20 5.6,19.06 5.6,17.9V6.1C5.6,4.94 6.54,4 7.7,4Z" />
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M16.3,4C17.46,4 18.4,4.94 18.4,6.1V17.9C18.4,19.06 17.46,20 16.3,20C15.14,20 14.2,19.06 14.2,17.9V6.1C14.2,4.94 15.14,4 16.3,4Z" />
 </vector>
 `,
   'ic_notif_next.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -63,29 +69,21 @@ const DRAWABLE_FILES = {
   android:viewportHeight="24">
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M3.5,20.5L16,12L3.5,3.5V20.5zM17.5,3.5v17h3v-17H17.5z" />
+    android:pathData="M4.8,6.92C4.8,5.56 6.32,4.74 7.46,5.48L14.68,10.56C15.64,11.24 15.64,12.76 14.68,13.44L7.46,18.52C6.32,19.26 4.8,18.44 4.8,17.08Z" />
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M18.2,5C18.92,5 19.5,5.58 19.5,6.3V17.7C19.5,18.42 18.92,19 18.2,19C17.48,19 16.9,18.42 16.9,17.7V6.3C16.9,5.58 17.48,5 18.2,5Z" />
 </vector>
 `,
-  'ic_notif_mode.xml': `<?xml version="1.0" encoding="utf-8"?>
+  'ic_notif_spacer.xml': `<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
   android:width="24dp"
   android:height="24dp"
   android:viewportWidth="24"
   android:viewportHeight="24">
   <path
-    android:fillColor="#FFFFFF"
-    android:pathData="M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v4z" />
-</vector>
-`,
-  'ic_notif_close.xml': `<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-  android:width="24dp"
-  android:height="24dp"
-  android:viewportWidth="24"
-  android:viewportHeight="24">
-  <path
-    android:fillColor="#FFFFFF"
-    android:pathData="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z" />
+    android:fillColor="#00000000"
+    android:pathData="M0,0h24v24h-24z" />
 </vector>
 `,
   'splash_black_icon.xml': `<?xml version="1.0" encoding="utf-8"?>
@@ -477,12 +475,11 @@ class MediaNotificationService : Service() {
       Notification.Builder(this)
     }
 
-    // 5 槽位居中对称布局（适配 OriginOS 5 列媒体卡片）：
-    // [0] 循环模式 | [1] 上一首 | [2] 播放/暂停（正中央）| [3] 下一首 | [4] 关闭卡片
-    val modeAction = Notification.Action.Builder(
-      Icon.createWithResource(this, R.drawable.ic_notif_mode),
-      "切换模式",
-      buildBroadcastActionIntent(ACTION_CYCLE_MODE, 200)
+    // 极简居中三键布局（左右两槽使用全透明占位，让播放/暂停稳居卡片正中央、上一首/下一首左右对称，无多余干扰按钮）
+    val leftSpacer = Notification.Action.Builder(
+      Icon.createWithResource(this, R.drawable.ic_notif_spacer),
+      "",
+      null
     ).build()
 
     val prevAction = Notification.Action.Builder(
@@ -506,10 +503,10 @@ class MediaNotificationService : Service() {
       buildBroadcastActionIntent(ACTION_NEXT, 203)
     ).build()
 
-    val closeAction = Notification.Action.Builder(
-      Icon.createWithResource(this, R.drawable.ic_notif_close),
-      "关闭",
-      buildBroadcastActionIntent(ACTION_DISMISS, 204)
+    val rightSpacer = Notification.Action.Builder(
+      Icon.createWithResource(this, R.drawable.ic_notif_spacer),
+      "",
+      null
     ).build()
 
     val style = Notification.MediaStyle()
@@ -528,11 +525,11 @@ class MediaNotificationService : Service() {
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setCategory(Notification.CATEGORY_TRANSPORT)
       .setContentIntent(buildContentIntent())
-      .addAction(modeAction)
+      .addAction(leftSpacer)
       .addAction(prevAction)
       .addAction(toggleAction)
       .addAction(nextAction)
-      .addAction(closeAction)
+      .addAction(rightSpacer)
       .setStyle(style)
 
     if (currentAlbum.isNotBlank()) {
@@ -693,6 +690,7 @@ const MEDIA_NOTIFICATION_MODULE_KT = `package ${PACKAGE_NAME}
 
 import android.content.Intent
 import android.os.Build
+import android.view.WindowManager
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -714,6 +712,7 @@ class MediaNotificationModule(
   override fun invalidate() {
     super.invalidate()
     MediaNotificationBridge.actionDispatcher = null
+    setKeepScreenOn(false)
   }
 
   private fun emitAction(action: String, positionMs: Long?) {
@@ -788,6 +787,21 @@ class MediaNotificationModule(
       }
       reactCtx.startService(intent)
     } catch (_: Exception) {
+    }
+  }
+
+  @ReactMethod
+  fun setKeepScreenOn(enabled: Boolean) {
+    val activity = reactCtx.currentActivity ?: return
+    activity.runOnUiThread {
+      try {
+        if (enabled) {
+          activity.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+          activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+      } catch (_: Exception) {
+      }
     }
   }
 

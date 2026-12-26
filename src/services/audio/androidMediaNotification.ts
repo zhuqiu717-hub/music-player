@@ -27,6 +27,7 @@ interface NativeAndroidMediaNotificationModule {
     durationMs: number
   ) => void;
   clearNotification: () => void;
+  setKeepScreenOn?: (enabled: boolean) => void;
   addListener?: (eventName: string) => void;
   removeListeners?: (count: number) => void;
 }
@@ -148,6 +149,25 @@ export function clearAndroidMediaNotification(): void {
     mod.clearNotification();
   } catch {
     // ignore
+  }
+}
+
+let lastKeepScreenOn: boolean | null = null;
+
+/**
+ * 控制 Android / Web 屏幕常亮（播放页正在播放音乐时保持常亮，暂停或离开播放页恢复自动熄屏）
+ */
+export function setKeepScreenOn(enabled: boolean): void {
+  if (lastKeepScreenOn === enabled) return;
+  lastKeepScreenOn = enabled;
+
+  const mod = getNativeModule();
+  if (mod && typeof mod.setKeepScreenOn === 'function') {
+    try {
+      mod.setKeepScreenOn(enabled);
+    } catch {
+      // ignore
+    }
   }
 }
 
