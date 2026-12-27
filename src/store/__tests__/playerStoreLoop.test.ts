@@ -63,11 +63,20 @@ jest.mock('@/services/audio/AudioService', () => ({
   },
 }));
 
-const mockSafeGetMediaSource = jest.fn(async (track: MusicItem) => ({
-  ok: true as const,
-  pluginId: track.pluginId,
-  data: { url: `https://cdn.example.com/${track.id}.mp3` },
-}));
+const mockSafeGetMediaSource = jest.fn(
+  async (
+    track: MusicItem,
+    quality?: string
+  ): Promise<{
+    ok: true;
+    pluginId: string;
+    data: { url: string; backupUrls?: string[] };
+  }> => ({
+    ok: true as const,
+    pluginId: track.pluginId,
+    data: { url: `https://cdn.example.com/${track.id}_${quality || 'high'}.mp3` },
+  })
+);
 
 const mockSafeGetLyric = jest.fn(async () => ({
   ok: true as const,
@@ -77,7 +86,8 @@ const mockSafeGetLyric = jest.fn(async () => ({
 
 jest.mock('@/core/plugin/PluginManager', () => ({
   pluginManager: {
-    safeGetMediaSource: (track: MusicItem) => mockSafeGetMediaSource(track),
+    safeGetMediaSource: (track: MusicItem, quality?: string) =>
+      mockSafeGetMediaSource(track, quality),
     safeGetLyric: () => mockSafeGetLyric(),
     getAllRecords: () => [],
     getAllConfigs: () => ({}),
@@ -190,5 +200,56 @@ describe('playerStore single-track loop playback', () => {
 
     expect(usePlayerStore.getState().currentIndex).toBe(1);
     expect(usePlayerStore.getState().currentTrack?.id).toBe('song-2');
+  });
+
+  it('播放触发 Source error 时应立即轮询备用 CDN 并降级音质自愈', async () => {
+    const track3: MusicItem = {
+      id: 'song-3-fallback',
+      pluginId: 'builtin-qq-direct',
+      title: '画',
+      artist: 'G.E.M.邓紫棋',
+      duration: 169_000,
+    };
+    mockSafeGetMediaSource.mockImplementation(async (track: MusicItem, quality?: string) => {
+      if (quality === 'standard') {
+        return {
+          ok: true as const,
+          pluginId: track.pluginId,
+          data: { url: `https://cdn-std.example.com/${track.id}.m4a` },
+        };
+      }
+      return {
+        ok: true as const,
+        pluginId: track.pluginId,
+        data: {
+          url: `https://cdn-bad-1.example.com/${track.id}.mp3`,
+          backupUrls: [`https://cdn-bad-2.example.com/${track.id}.mp3`],
+        },
+      };
+    });
+
+    await usePlayerStore.getState().playQueue([track3], 0);
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+    expect(mockLoad.mock.calls[0][0].source.url).toBe(
+      'https://cdn-bad-1.example.com/song-3-fallback.mp3'
+    );
+
+    // 第 1 次 Source error：立即切备用 CDN 节点（无 3s 冷却）
+    errorListeners.forEach((l) => l(new Error('Source error')));
+    await flushMicrotasks();
+    expect(mockLoad).toHaveBeenCalledTimes(2);
+    expect(mockLoad.mock.calls[1][0].source.url).toBe(
+      'https://cdn-bad-2.example.com/song-3-fallback.mp3'
+    );
+
+    // 第 2 次 Source error：备用节点耗尽后立即降级音质至 standard
+    errorListeners.forEach((l) => l(new Error('Source error')));
+    await flushMicrotasks();
+    expect(mockLoad).toHaveBeenCalledTimes(3);
+    expect(mockLoad.mock.calls[2][0].source.url).toBe(
+      'https://cdn-std.example.com/song-3-fallback.m4a'
+    );
+    expect(usePlayerStore.getState().status).toBe('playing');
+    expect(usePlayerStore.getState().errorMessage).toBeNull();
   });
 });

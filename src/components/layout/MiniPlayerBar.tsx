@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
@@ -73,7 +74,13 @@ const MiniPlayerProgressBar = React.memo(function MiniPlayerProgressBar({
   );
 });
 
-export const MiniPlayerBar = React.memo(function MiniPlayerBar() {
+interface MiniPlayerBarProps {
+  bottomOffset?: number;
+}
+
+export const MiniPlayerBar = React.memo(function MiniPlayerBar({
+  bottomOffset,
+}: MiniPlayerBarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const isAppActive = useIsAppActive();
@@ -89,6 +96,15 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar() {
   const isPlaying = status === 'playing';
   const progressPaused = pathname === '/player' || !isAppActive;
   const pressScale = useRef(new Animated.Value(1)).current;
+  const swipeX = useRef(new Animated.Value(0)).current;
+  const swipedAtRef = useRef(0);
+
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  const previousRef = useRef(previous);
+  previousRef.current = previous;
 
   const animatePress = (toValue: number) => {
     Animated.spring(pressScale, {
@@ -97,10 +113,110 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar() {
     }).start();
   };
 
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, g) =>
+        Boolean(currentTrackRef.current) &&
+        Math.abs(g.dx) > 10 &&
+        Math.abs(g.dx) > Math.abs(g.dy) * 1.25,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        swipeX.stopAnimation();
+        Animated.spring(pressScale, {
+          toValue: 1,
+          ...originMotion.tactileSpring,
+        }).start();
+      },
+      onPanResponderMove: (_evt, g) => {
+        const damped = Math.max(-110, Math.min(110, g.dx * 0.72));
+        swipeX.setValue(damped);
+      },
+      onPanResponderRelease: (_evt, g) => {
+        const swipedNext = g.dx < -44 || g.vx < -0.35;
+        const swipedPrev = g.dx > 44 || g.vx > 0.35;
+
+        if (swipedNext && currentTrackRef.current) {
+          swipedAtRef.current = Date.now();
+          void nextRef.current();
+          Animated.timing(swipeX, {
+            toValue: -64,
+            duration: 110,
+            useNativeDriver: true,
+          }).start(() => {
+            swipeX.setValue(40);
+            Animated.spring(swipeX, {
+              toValue: 0,
+              stiffness: 240,
+              damping: 22,
+              mass: 0.9,
+              useNativeDriver: true,
+            }).start();
+          });
+          return;
+        }
+
+        if (swipedPrev && currentTrackRef.current) {
+          swipedAtRef.current = Date.now();
+          void previousRef.current();
+          Animated.timing(swipeX, {
+            toValue: 64,
+            duration: 110,
+            useNativeDriver: true,
+          }).start(() => {
+            swipeX.setValue(-40);
+            Animated.spring(swipeX, {
+              toValue: 0,
+              stiffness: 240,
+              damping: 22,
+              mass: 0.9,
+              useNativeDriver: true,
+            }).start();
+          });
+          return;
+        }
+
+        Animated.spring(swipeX, {
+          toValue: 0,
+          stiffness: 260,
+          damping: 22,
+          mass: 0.85,
+          useNativeDriver: true,
+        }).start();
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(swipeX, {
+          toValue: 0,
+          stiffness: 260,
+          damping: 22,
+          mass: 0.85,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
+
+  const swipeOpacity = swipeX.interpolate({
+    inputRange: [-110, 0, 110],
+    outputRange: [0.68, 1, 0.68],
+    extrapolate: 'clamp',
+  });
+
   return (
-    <View style={styles.outerWrap} pointerEvents="box-none">
+    <View
+      style={[
+        styles.outerWrap,
+        bottomOffset !== undefined ? { bottom: bottomOffset } : null,
+      ]}
+      pointerEvents="box-none"
+    >
       <Animated.View
-        style={{ width: '100%', maxWidth: 960, transform: [{ scale: pressScale }] }}
+        {...panResponder.panHandlers}
+        style={{
+          width: '100%',
+          maxWidth: 960,
+          opacity: swipeOpacity,
+          transform: [{ translateX: swipeX }, { scale: pressScale }],
+        }}
       >
         <Pressable
           style={[
@@ -111,9 +227,12 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar() {
           ]}
           onPressIn={() => animatePress(0.98)}
           onPressOut={() => animatePress(1)}
-          onPress={() => router.push('/player')}
+          onPress={() => {
+            if (Date.now() - swipedAtRef.current < 260) return;
+            router.push('/player');
+          }}
           accessibilityRole="button"
-          accessibilityLabel="打开全屏播放页"
+          accessibilityLabel="打开全屏播放页，左右滑动可切换歌曲"
         >
           {/* 顶部 1.5px 极细播放进度微光丝（独立订阅零重绘） */}
           <MiniPlayerProgressBar

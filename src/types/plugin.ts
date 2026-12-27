@@ -45,6 +45,8 @@ export interface PluginConfigField {
 
 export interface MediaSourceResult {
   url: string;
+  /** 同一音质下的备用 CDN 直链，主节点播放报 Source error 时自动轮询切换 */
+  backupUrls?: string[];
   headers?: Record<string, string>;
 }
 

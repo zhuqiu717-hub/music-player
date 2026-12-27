@@ -50,6 +50,8 @@ export function ThemePickerSection() {
   } = useAppTheme();
   const [hexDraft, setHexDraft] = useState(customAccentHex ?? colors.accent);
   const [textHexDraft, setTextHexDraft] = useState(customTextColor ?? colors.textPrimary);
+  const [accentSwatchExpanded, setAccentSwatchExpanded] = useState(false);
+  const [textColorExpanded, setTextColorExpanded] = useState(false);
   const [glowPreview, setGlowPreview] = useState(ambientEdgeIntensity);
   const [blurPreview, setBlurPreview] = useState(backgroundBlur);
   const [opacityPreview, setOpacityPreview] = useState(backgroundOpacity);
@@ -256,106 +258,137 @@ export function ThemePickerSection() {
       </View>
 
       <View style={styles.accentBlock}>
-        <View style={styles.blockHeader}>
-          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
-            自由取色卡
-          </Text>
-          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
-            点选任意色块或输入自定义 #HEX 色值，实时全局生效
-          </Text>
-        </View>
+        <Pressable
+          onPress={() => setAccentSwatchExpanded((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel={accentSwatchExpanded ? '收起自由取色卡' : '展开自由取色卡'}
+          style={({ pressed }) => [
+            styles.collapsibleHeaderRow,
+            { backgroundColor: colors.surfaceMuted },
+            pressed && { opacity: 0.84 },
+          ]}
+        >
+          <View style={styles.collapsibleHeaderText}>
+            <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+              自由取色卡
+            </Text>
+            <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+              点选 36 色块或输入 #HEX 色值，实时全局生效
+            </Text>
+          </View>
+          <View style={styles.collapsibleHeaderRight}>
+            <View
+              style={[
+                styles.collapsibleSwatchDot,
+                { backgroundColor: colors.accent },
+              ]}
+            />
+            <Text style={[styles.collapsibleToggleText, { color: colors.textSecondary }]}>
+              {accentSwatchExpanded ? '收起' : '展开选色卡'}
+            </Text>
+            <Ionicons
+              name={accentSwatchExpanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          </View>
+        </Pressable>
 
-        <View style={styles.accentRow}>
-          {ACCENT_TONES.map((tone) => {
-            const active = !customAccentHex && tone.id === accentTone;
-            const swatchColor =
-              tone.id === 'default'
-                ? THEME_PALETTES.find((p) => p.id === paletteId)?.previewAccent ??
-                  tone.darkHex
-                : colors.isDark
-                  ? tone.darkHex
-                  : tone.lightHex;
+        {accentSwatchExpanded ? (
+          <>
+            <View style={styles.accentRow}>
+              {ACCENT_TONES.map((tone) => {
+                const active = !customAccentHex && tone.id === accentTone;
+                const swatchColor =
+                  tone.id === 'default'
+                    ? THEME_PALETTES.find((p) => p.id === paletteId)?.previewAccent ??
+                      tone.darkHex
+                    : colors.isDark
+                      ? tone.darkHex
+                      : tone.lightHex;
 
-            return (
-              <FramelessButton
-                key={tone.id}
-                label={tone.name}
-                dotColor={swatchColor}
-                size="sm"
-                active={active}
-                onPress={() => {
-                  setHexDraft(swatchColor);
-                  void setAccentTone(tone.id as AccentToneId);
-                }}
-              />
-            );
-          })}
-        </View>
-
-        <View style={styles.swatchCard}>
-          {SWATCH_ROWS.map((row, rowIdx) => (
-            <View key={rowIdx} style={styles.swatchRow}>
-              {row.map((hex) => {
-                const selected =
-                  (customAccentHex || colors.accent).toUpperCase() === hex.toUpperCase();
                 return (
-                  <Pressable
-                    key={hex}
+                  <FramelessButton
+                    key={tone.id}
+                    label={tone.name}
+                    dotColor={swatchColor}
+                    size="sm"
+                    active={active}
                     onPress={() => {
-                      setHexDraft(hex);
-                      void setCustomAccentHex(hex);
+                      setHexDraft(swatchColor);
+                      void setAccentTone(tone.id as AccentToneId);
                     }}
-                    style={[
-                      styles.swatchCell,
-                      { backgroundColor: hex },
-                      selected && styles.swatchCellSelected,
-                    ]}
-                    accessibilityLabel={`选择颜色 ${hex}`}
-                  >
-                    {selected ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={14}
-                        color={contrastForegroundForHex(hex)}
-                      />
-                    ) : null}
-                  </Pressable>
+                  />
                 );
               })}
             </View>
-          ))}
-        </View>
 
-        <View style={styles.customHexRow}>
-          <View
-            style={[styles.customHexPreview, { backgroundColor: colors.accent }]}
-          />
-          <TextInput
-            value={hexDraft}
-            onChangeText={applyHexDraft}
-            placeholder="#C4B5FD"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            maxLength={7}
-            style={[
-              styles.customHexInput,
-              {
-                backgroundColor: colors.surfaceMuted,
-                color: colors.textPrimary,
-              },
-            ]}
-          />
-          {customAccentHex ? (
-            <FramelessButton
-              label="恢复默认"
-              size="sm"
-              onPress={() => {
-                void setCustomAccentHex(undefined);
-              }}
-            />
-          ) : null}
-        </View>
+            <View style={styles.swatchCard}>
+              {SWATCH_ROWS.map((row, rowIdx) => (
+                <View key={rowIdx} style={styles.swatchRow}>
+                  {row.map((hex) => {
+                    const selected =
+                      (customAccentHex || colors.accent).toUpperCase() === hex.toUpperCase();
+                    return (
+                      <Pressable
+                        key={hex}
+                        onPress={() => {
+                          setHexDraft(hex);
+                          void setCustomAccentHex(hex);
+                        }}
+                        style={[
+                          styles.swatchCell,
+                          { backgroundColor: hex },
+                          selected && styles.swatchCellSelected,
+                        ]}
+                        accessibilityLabel={`选择颜色 ${hex}`}
+                      >
+                        {selected ? (
+                          <Ionicons
+                            name="checkmark"
+                            size={14}
+                            color={contrastForegroundForHex(hex)}
+                          />
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.customHexRow}>
+              <View
+                style={[styles.customHexPreview, { backgroundColor: colors.accent }]}
+              />
+              <TextInput
+                value={hexDraft}
+                onChangeText={applyHexDraft}
+                placeholder="#C4B5FD"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={7}
+                style={[
+                  styles.customHexInput,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+              {customAccentHex ? (
+                <FramelessButton
+                  label="恢复默认"
+                  size="sm"
+                  onPress={() => {
+                    void setCustomAccentHex(undefined);
+                  }}
+                />
+              ) : null}
+            </View>
+          </>
+        ) : null}
       </View>
 
       {/* 自定义背景图片 + 磨砂度与不透明度实时调节 */}
@@ -547,57 +580,89 @@ export function ThemePickerSection() {
         </View>
 
         <View style={styles.sliderControlBlock}>
-          <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
-            全局文字颜色
-          </Text>
-          <View style={styles.accentRow}>
-            {[
-              { label: '跟随主题', hex: undefined },
-              { label: '纯白', hex: '#FFFFFF' },
-              { label: '雾银', hex: '#E2E8F0' },
-              { label: '暖米白', hex: '#FEF3C7' },
-              { label: '薰衣草白', hex: '#EDE9FE' },
-              { label: '深墨黑', hex: '#0F172A' },
-            ].map((opt) => {
-              const active = opt.hex
-                ? customTextColor?.toUpperCase() === opt.hex
-                : !customTextColor;
-              return (
-                <FramelessButton
-                  key={opt.label}
-                  label={opt.label}
-                  dotColor={opt.hex ?? colors.textPrimary}
-                  size="sm"
-                  active={active}
-                  onPress={() => {
-                    setTextHexDraft(opt.hex ?? colors.textPrimary);
-                    void setCustomTextColor(opt.hex);
-                  }}
+          <Pressable
+            onPress={() => setTextColorExpanded((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={textColorExpanded ? '收起全局文字颜色' : '展开全局文字颜色'}
+            style={({ pressed }) => [
+              styles.collapsibleHeaderRow,
+              { backgroundColor: colors.surfaceMuted },
+              pressed && { opacity: 0.84 },
+            ]}
+          >
+            <Text style={[styles.sliderLabel, { color: colors.textSecondary }]}>
+              全局文字颜色
+            </Text>
+            <View style={styles.collapsibleHeaderRight}>
+              <View
+                style={[
+                  styles.collapsibleSwatchDot,
+                  { backgroundColor: colors.textPrimary },
+                ]}
+              />
+              <Text style={[styles.collapsibleToggleText, { color: colors.textSecondary }]}>
+                {textColorExpanded ? '收起' : '展开选色'}
+              </Text>
+              <Ionicons
+                name={textColorExpanded ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={colors.textMuted}
+              />
+            </View>
+          </Pressable>
+
+          {textColorExpanded ? (
+            <>
+              <View style={styles.accentRow}>
+                {[
+                  { label: '跟随主题', hex: undefined },
+                  { label: '纯白', hex: '#FFFFFF' },
+                  { label: '雾银', hex: '#E2E8F0' },
+                  { label: '暖米白', hex: '#FEF3C7' },
+                  { label: '薰衣草白', hex: '#EDE9FE' },
+                  { label: '深墨黑', hex: '#0F172A' },
+                ].map((opt) => {
+                  const active = opt.hex
+                    ? customTextColor?.toUpperCase() === opt.hex
+                    : !customTextColor;
+                  return (
+                    <FramelessButton
+                      key={opt.label}
+                      label={opt.label}
+                      dotColor={opt.hex ?? colors.textPrimary}
+                      size="sm"
+                      active={active}
+                      onPress={() => {
+                        setTextHexDraft(opt.hex ?? colors.textPrimary);
+                        void setCustomTextColor(opt.hex);
+                      }}
+                    />
+                  );
+                })}
+              </View>
+              <View style={styles.customHexRow}>
+                <View
+                  style={[styles.customHexPreview, { backgroundColor: colors.textPrimary }]}
                 />
-              );
-            })}
-          </View>
-          <View style={styles.customHexRow}>
-            <View
-              style={[styles.customHexPreview, { backgroundColor: colors.textPrimary }]}
-            />
-            <TextInput
-              value={textHexDraft}
-              onChangeText={applyTextHexDraft}
-              placeholder="#FFFFFF"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={7}
-              style={[
-                styles.customHexInput,
-                {
-                  backgroundColor: colors.surfaceMuted,
-                  color: colors.textPrimary,
-                },
-              ]}
-            />
-          </View>
+                <TextInput
+                  value={textHexDraft}
+                  onChangeText={applyTextHexDraft}
+                  placeholder="#FFFFFF"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={7}
+                  style={[
+                    styles.customHexInput,
+                    {
+                      backgroundColor: colors.surfaceMuted,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+            </>
+          ) : null}
         </View>
       </View>
 
@@ -754,6 +819,34 @@ const styles = StyleSheet.create({
   },
   accentBlock: {
     gap: theme.spacing.sm,
+  },
+  collapsibleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: theme.radius.md,
+  },
+  collapsibleHeaderText: {
+    flex: 1,
+    gap: 2,
+  },
+  collapsibleHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  collapsibleSwatchDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+  },
+  collapsibleToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   accentRow: {
     flexDirection: 'row',

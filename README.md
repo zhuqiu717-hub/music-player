@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.2-blue)
+![Version](https://img.shields.io/badge/version-1.3.3-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.2` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.2.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.2/TabletMusicPlayer-v1.3.2.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2)
-- **历史版本**：[Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.3` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.3.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.3/TabletMusicPlayer-v1.3.3.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3)
+- **历史版本**：[Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -117,6 +117,7 @@
 
 点击导航栏 **放大镜图标** 进入搜索页：
 - 支持跨已启用音源（QQ 音乐 / 网易云音乐 / 酷狗音乐 / 本地曲库）一键检索歌曲、歌手与专辑；
+- 默认仅聚合检索 **已登录的流媒体平台 + 本地曲库 / 自定义插件**（避免未登录平台混入结果点击报错；未登录任何平台时保留全部音源方便首次试用）；
 - 提供快速试搜标签（`Yellow`、`Young`、`晴天`、`卢广仲`、`Memories...Do Not Open`），点击即搜；
 - 支持按音源筛选结果，点击单曲立即播放或加入待播队列。
 
@@ -243,6 +244,19 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.3` (2026-12-28)
+- **播放容错与多级自愈阶梯**
+  - `playerStore` 新增最多 6 次无冷却自愈阶梯：遇 `Source error` 依次立即切换同音质备用 CDN 节点（`backupUrls`）→ 自动阶梯降级音质（`lossless → high → standard`）→ 续签登录凭据重取直链，并友好格式化播放失败提示
+  - **QQ 音乐**过滤加密格式（`.mgg` / `.mflac` / `.qmc*`），收集全部 `sip` 作为 HTTPS 备用节点并携带 `Referer`，修复 `DoSearchForQQMusicDesktop` 偶发 `code=2001`
+  - **酷狗音乐**过滤加密格式（`.kgm` / `.kgma` / `.vpr`）并收集备用 HTTPS 节点
+  - 新增备用 CDN 轮询与音质降级自愈单元测试（**19 套 / 69 项全部通过**，`typecheck` 0 错误）
+- **聚合搜索智能过滤**
+  - `search.tsx` 默认仅检索已登录流媒体平台与本地曲库 / 自定义插件，避免未登录平台结果点击报错；未登录任何平台时保留全部启用音源供首次试用
+- **迷你播放条手势切歌与界面收纳优化**
+  - `MiniPlayerBar` 支持左右滑动手势直接切换上/下一首
+  - 首页新增「我的与账号登录」快捷入口；设置页与 `ThemePickerSection` 支持折叠/展开「个性化外观与主题」「自由取色卡」「全局文字颜色」
+  - 优化 `ResponsiveShell`、`PlaylistCard` 与歌单详情页排版与无障碍标签
 
 ### `v1.3.2` (2026-12-27)
 - **全新接入酷狗音乐端侧直连插件（`kugouDirectPlugin.ts`）**

@@ -62,6 +62,7 @@ export default function SettingsScreen() {
 
   const [importVisible, setImportVisible] = useState(false);
   const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
+  const [appearanceExpanded, setAppearanceExpanded] = useState(false);
 
   const handleUninstall = (pluginId: string, name: string) => {
     const runUninstall = () => {
@@ -90,7 +91,7 @@ export default function SettingsScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.pageHeader}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text
             style={[
               styles.pageTitle,
@@ -100,7 +101,7 @@ export default function SettingsScreen() {
               },
             ]}
           >
-            插件与设置
+            我的
           </Text>
           <Text
             style={[
@@ -111,7 +112,7 @@ export default function SettingsScreen() {
               },
             ]}
           >
-            黑曜棱镜多主题外观、外部音源脚本管理与歌词默认偏好
+            多平台账号登录、个性化外观设置与音源歌词管理
           </Text>
         </View>
         <FramelessButton
@@ -133,7 +134,7 @@ export default function SettingsScreen() {
         </View>
       ) : null}
 
-      {/* 1. 外观与主题配色 */}
+      {/* 1. 账号登录（置顶，方便首次使用快速扫码连接各音乐平台） */}
       <View style={styles.sectionBlock}>
         <Text
           style={[
@@ -145,26 +146,80 @@ export default function SettingsScreen() {
             },
           ]}
         >
-          外观与主题配色
-        </Text>
-        <ThemePickerSection />
-      </View>
-
-      {/* 1.5 多平台账号仓（扫码登录与凭证自动续签） */}
-      <View style={styles.sectionBlock}>
-        <Text
-          style={[
-            commonStyles.sectionTitle,
-            {
-              color: colors.textPrimary,
-              fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
-              lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
-            },
-          ]}
-        >
-          多平台账号仓
+          账号登录 · 多平台账号仓
         </Text>
         <AccountVaultSection />
+      </View>
+
+      {/* 2. 个性化外观与主题配色（默认折叠收起，点击展开） */}
+      <View style={styles.sectionBlock}>
+        <Pressable
+          onPress={() => setAppearanceExpanded((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel={appearanceExpanded ? '收起个性化外观与主题' : '展开个性化外观与主题'}
+          style={({ pressed }) => [
+            styles.collapsibleSectionCard,
+            { backgroundColor: colors.surface },
+            pressed && { opacity: 0.86 },
+          ]}
+        >
+          <View style={styles.collapsibleSectionLeft}>
+            <View
+              style={[
+                styles.collapsibleSectionIcon,
+                { backgroundColor: colors.accentSoft },
+              ]}
+            >
+              <Ionicons
+                name="color-palette-outline"
+                size={20}
+                color={colors.accent}
+              />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                style={[
+                  styles.pluginName,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale),
+                  },
+                ]}
+              >
+                个性化外观与主题
+              </Text>
+              <Text
+                style={[
+                  styles.pluginMeta,
+                  {
+                    color: colors.textMuted,
+                    fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                  },
+                ]}
+              >
+                基础色板、选色卡、背景磨砂、字体大小与边缘氛围灯
+              </Text>
+            </View>
+          </View>
+          <View style={styles.collapsibleSectionRight}>
+            <View
+              style={[
+                styles.collapsibleAccentDot,
+                { backgroundColor: colors.accent },
+              ]}
+            />
+            <Text style={[styles.collapsibleToggleLabel, { color: colors.textSecondary }]}>
+              {appearanceExpanded ? '收起' : '展开'}
+            </Text>
+            <Ionicons
+              name={appearanceExpanded ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={colors.textMuted}
+            />
+          </View>
+        </Pressable>
+
+        {appearanceExpanded ? <ThemePickerSection /> : null}
       </View>
 
       {/* 2. 已安装音源插件 */}
@@ -524,6 +579,43 @@ const styles = StyleSheet.create({
   },
   sectionBlock: {
     gap: theme.spacing.md,
+  },
+  collapsibleSectionCard: {
+    padding: theme.spacing.lg,
+    borderRadius: theme.radius.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    ...theme.shadows.soft,
+  },
+  collapsibleSectionLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  collapsibleSectionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collapsibleSectionRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  collapsibleAccentDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  collapsibleToggleLabel: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   pluginCard: {
     padding: theme.spacing.lg,

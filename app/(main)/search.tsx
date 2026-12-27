@@ -17,8 +17,12 @@ import { FramelessButton } from '@/components/common/FramelessButton';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
 import { TrackRow } from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
+import { KUGOU_DIRECT_PLUGIN_ID } from '@/core/plugin/kugouDirectPlugin';
+import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
+import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useAccountVaultStore } from '@/store/accountVaultStore';
 import {
   buildPlaylistKey,
   buildTrackFavoriteKey,
@@ -31,6 +35,12 @@ import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
+
+const STREAMING_PLUGIN_IDS = new Set<string>([
+  QQ_DIRECT_PLUGIN_ID,
+  NETEASE_DIRECT_PLUGIN_ID,
+  KUGOU_DIRECT_PLUGIN_ID,
+]);
 import {
   sortTracks,
   type TrackSortDirection,
@@ -95,15 +105,56 @@ export default function SearchScreen() {
     [toggleTrackFavorite]
   );
 
+  const accountSlots = useAccountVaultStore((s) => s.slots);
+
+  const connectedStreamingSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const id of STREAMING_PLUGIN_IDS) {
+      if (accountSlots[id]?.loggedIn || playlists.some((pl) => pl.pluginId === id)) {
+        set.add(id);
+      }
+    }
+    return set;
+  }, [accountSlots, playlists]);
+
   const enabledPlugins = useMemo(
     () => plugins.filter((p) => p.enabled),
     [plugins]
   );
 
+  // 聚合搜索默认只检索「已登录的流媒体平台 + 本地曲库/自定义插件」，避免未登录平台（如未登录网易云）混入结果点播放报错；
+  // 若尚未登录任何流媒体平台，则保留全部已启用音源方便首次试用检索。
+  const aggregatePluginIds = useMemo(() => {
+    const hasLoggedInStreaming = connectedStreamingSet.size > 0;
+    const filtered = enabledPlugins.filter((p) => {
+      if (!STREAMING_PLUGIN_IDS.has(p.id)) return true;
+      return !hasLoggedInStreaming || connectedStreamingSet.has(p.id);
+    });
+    return filtered.sort((a, b) => {
+      const aConn = connectedStreamingSet.has(a.id) ? 0 : 1;
+      const bConn = connectedStreamingSet.has(b.id) ? 0 : 1;
+      return aConn - bConn;
+    }).map((p) => p.id);
+  }, [enabledPlugins, connectedStreamingSet]);
+
+  const orderedFilterPlugins = useMemo(() => {
+    return [...enabledPlugins].sort((a, b) => {
+      const rank = (id: string) => {
+        if (connectedStreamingSet.has(id)) return 0;
+        if (!STREAMING_PLUGIN_IDS.has(id)) return 1;
+        return 2;
+      };
+      return rank(a.id) - rank(b.id);
+    });
+  }, [enabledPlugins, connectedStreamingSet]);
+
   const pluginNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     plugins.forEach((p) => {
-      map[p.id] = p.name;
+      if (p.id === QQ_DIRECT_PLUGIN_ID) map[p.id] = 'QQ 音乐';
+      else if (p.id === NETEASE_DIRECT_PLUGIN_ID) map[p.id] = '网易云音乐';
+      else if (p.id === KUGOU_DIRECT_PLUGIN_ID) map[p.id] = '酷狗音乐';
+      else map[p.id] = p.name;
     });
     return map;
   }, [plugins]);
@@ -145,7 +196,11 @@ export default function SearchScreen() {
 
     if (targetMode === 'album') {
       if (targetPlugin === 'all') {
-        const { items, errors } = await pluginManager.searchAllEnabledAlbums(keyword);
+        const { items, errors } = await pluginManager.searchAllEnabledAlbums(
+          keyword,
+          1,
+          aggregatePluginIds
+        );
         syncFromManager();
         if (seq !== searchSeqRef.current) return;
         setAlbumResults(items);
@@ -164,7 +219,11 @@ export default function SearchScreen() {
     }
 
     if (targetPlugin === 'all') {
-      const { items, errors } = await pluginManager.searchAllEnabled(keyword);
+      const { items, errors } = await pluginManager.searchAllEnabled(
+        keyword,
+        1,
+        aggregatePluginIds
+      );
       syncFromManager();
       if (seq !== searchSeqRef.current) return;
       setResults(items);
@@ -319,7 +378,11 @@ export default function SearchScreen() {
           contentContainerStyle={styles.filterRow}
         >
           <FramelessButton
-            label={`聚合搜索 (${enabledPlugins.length})`}
+            label={
+              connectedStreamingSet.size > 0
+                ? `已登录聚合 (${aggregatePluginIds.length})`
+                : `聚合搜索 (${aggregatePluginIds.length})`
+            }
             active={selectedPluginId === 'all'}
             onPress={() => {
               setSelectedPluginId('all');
@@ -327,17 +390,25 @@ export default function SearchScreen() {
             }}
           />
 
-          {enabledPlugins.map((plugin) => (
-            <FramelessButton
-              key={plugin.id}
-              label={plugin.name}
-              active={selectedPluginId === plugin.id}
-              onPress={() => {
-                setSelectedPluginId(plugin.id);
-                if (hasSearched) void runSearch(query, plugin.id, searchMode);
-              }}
-            />
-          ))}
+          {orderedFilterPlugins.map((plugin) => {
+            const unloggedStreaming =
+              STREAMING_PLUGIN_IDS.has(plugin.id) &&
+              !connectedStreamingSet.has(plugin.id);
+            const displayLabel = unloggedStreaming
+              ? `${pluginNameMap[plugin.id] ?? plugin.name} (未登录)`
+              : (pluginNameMap[plugin.id] ?? plugin.name);
+            return (
+              <FramelessButton
+                key={plugin.id}
+                label={displayLabel}
+                active={selectedPluginId === plugin.id}
+                onPress={() => {
+                  setSelectedPluginId(plugin.id);
+                  if (hasSearched) void runSearch(query, plugin.id, searchMode);
+                }}
+              />
+            );
+          })}
         </ScrollView>
 
         <View

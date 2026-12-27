@@ -67,6 +67,11 @@ let lastBackgroundAtMs = 0;
 let recoveryCountForToken = 0;
 let recoveryTokenId = -1;
 let lastRecoveryAtMs = 0;
+let activeQualityTier: 'lossless' | 'high' | 'standard' = 'high';
+let activeBackupUrls: string[] = [];
+let activeBackupHeaders: Record<string, string> | undefined;
+let triedBackupCursor = 0;
+let triedCredentialRefresh = false;
 let playerHydratePromise: Promise<void> | null = null;
 let queueSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let queueWriteChain: Promise<void> = Promise.resolve();
@@ -74,6 +79,22 @@ let queueWriteChain: Promise<void> = Promise.resolve();
 const IDLE_STREAM_REFRESH_MS = 3 * 60 * 1000; // 暂停静置超过 3 分钟恢复播放时自动换新直链
 const BACKGROUND_CACHE_FLUSH_MS = 90 * 1000; // 切后台超过 90 秒回前台时清空预取短效直链
 const MAX_CONSECUTIVE_RESTRICTED_SKIPS = 5; // 自动切歌遇版权/VIP 受限曲目最多连续跳过 5 首防死循环
+const MAX_RECOVERY_ATTEMPTS = 6; // 单曲播放异常时（备用节点轮询 + 音质阶梯降级 + 凭据续签）最大自愈次数
+
+function getNextLowerQuality(
+  quality: 'lossless' | 'high' | 'standard'
+): 'high' | 'standard' | null {
+  if (quality === 'lossless') return 'high';
+  if (quality === 'high') return 'standard';
+  return null;
+}
+
+function formatPlaybackFailureMessage(rawMessage: string, isRemote: boolean): string {
+  if (isRemote && /source error/i.test(rawMessage)) {
+    return '此歌曲暂时无法播放：已自动尝试切换备用节点并降至标准音质仍失败，可能是平台会员/数字专辑/版权加密限制或网络异常';
+  }
+  return `音频播放异常: ${rawMessage}`;
+}
 
 function isRestrictedTrackError(msg?: string): boolean {
   if (!msg) return false;
@@ -147,12 +168,17 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     recoveryTokenId = loadToken;
     recoveryCountForToken = 0;
     lastRecoveryAtMs = 0;
+    activeBackupUrls = [];
+    activeBackupHeaders = undefined;
+    triedBackupCursor = 0;
+    triedCredentialRefresh = false;
     if (!autoPlay) {
       lastPausedAtMs = Date.now();
     }
     trackPrefetchCache.cancelScheduledPrefetch();
 
     const quality = useSettingsStore.getState().preferredQuality;
+    activeQualityTier = quality;
     const cachedLyric = trackPrefetchCache.getCachedLyric(track);
 
     // 同步推进 currentIndex 与曲目状态（先于异步 stop），防止快速连点下一首被吞掉
@@ -280,6 +306,11 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     const loadResolvedSource = async (source: typeof mediaRes.data) => {
       audioService.setLooping(get().playMode === 'loop');
       currentStreamIsRemote = /^https?:\/\//i.test(source.url.trim());
+      activeBackupUrls = Array.isArray(source.backupUrls)
+        ? source.backupUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        : [];
+      activeBackupHeaders = source.headers;
+      triedBackupCursor = 0;
       await audioService.load({
         track,
         source,
@@ -657,44 +688,100 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         recoveryTokenId = errToken;
         recoveryCountForToken = 0;
         lastRecoveryAtMs = 0;
+        triedBackupCursor = 0;
+        triedCredentialRefresh = false;
       }
 
-      // 允许单曲在多次后台静置断流后最多静默自愈 3 次（每次间隔 >= 3s 防止死循环），彻底避免二次暂停恢复直接报错
+      const hasBackupNode = triedBackupCursor < activeBackupUrls.length;
+      const nextLowerQuality = getNextLowerQuality(activeQualityTier);
+      const canCredentialRetry =
+        !triedCredentialRefresh || now - lastRecoveryAtMs >= 3000;
+
+      // 自愈阶梯（最多 6 次）：
+      // 1) 优先立即切换同一音质下的备用 CDN 节点（无 3s 冷却）
+      // 2) 备用节点耗尽后立即降级音质（lossless -> high -> standard，无 3s 冷却）
+      // 3) 降至 standard 后再尝试续签凭据并重取直链（兼顾后台久置断流恢复）
       const canRecover =
         Boolean(track) &&
         desiredPlaying &&
-        recoveryCountForToken < 3 &&
-        now - lastRecoveryAtMs >= 3000;
+        recoveryCountForToken < MAX_RECOVERY_ATTEMPTS &&
+        (hasBackupNode || Boolean(nextLowerQuality) || canCredentialRetry);
 
       if (track && canRecover) {
         recoveryCountForToken += 1;
-        lastRecoveryAtMs = now;
         const clockNow = getPlaybackClock();
         const curDur = clockNow.durationMs > 0 ? clockNow.durationMs : state.durationMs;
         const curPos = clockNow.positionMs > 0 ? clockNow.positionMs : state.positionMs;
         // 若报错发生在曲目临近结尾（如回绕瞬间），直接从 00:00 重播，避免 seek 回结尾再次崩溃
         const nearEnd = curDur > 0 && curPos >= curDur - 3000;
         const resumePositionMs = nearEnd ? 0 : curPos;
-        const quality = useSettingsStore.getState().preferredQuality;
         set({ status: 'buffering', errorMessage: null });
 
         void (async () => {
           try {
+            // 阶梯 1：切换备用 CDN 节点
+            if (hasBackupNode) {
+              const nextUrl = activeBackupUrls[triedBackupCursor];
+              triedBackupCursor += 1;
+              if (nextUrl && errToken === activeLoadToken && desiredPlaying) {
+                currentStreamIsRemote = /^https?:\/\//i.test(nextUrl.trim());
+                currentStreamNeedsRefresh = false;
+                await audioService.load({
+                  track,
+                  source: { url: nextUrl, headers: activeBackupHeaders },
+                  autoPlay: true,
+                });
+                if (errToken !== activeLoadToken) return;
+                if (resumePositionMs > 1000) {
+                  await audioService.seekTo(resumePositionMs).catch(() => {});
+                }
+                if (errToken !== activeLoadToken) return;
+                hasLoadedCurrentTrack = true;
+                set({
+                  status: desiredPlaying ? 'playing' : 'paused',
+                  errorMessage: null,
+                });
+                return;
+              }
+            }
+
+            // 阶梯 2：自动降低音质重取直链（lossless -> high -> standard）
+            let targetQuality: 'lossless' | 'high' | 'standard' = activeQualityTier;
+            let forceRefreshCred = false;
+            if (nextLowerQuality) {
+              targetQuality = nextLowerQuality;
+              activeQualityTier = nextLowerQuality;
+              activeBackupUrls = [];
+              triedBackupCursor = 0;
+            } else {
+              // 阶梯 3：刷新登录凭据后重取当前（standard）直链
+              triedCredentialRefresh = true;
+              lastRecoveryAtMs = now;
+              forceRefreshCred = true;
+            }
+
             trackPrefetchCache.invalidateMedia(track);
             await useAccountVaultStore
               .getState()
-              .ensureFreshCredential(track.pluginId, recoveryCountForToken >= 2)
+              .ensureFreshCredential(track.pluginId, forceRefreshCred)
               .catch(() => false);
             if (errToken !== activeLoadToken || !desiredPlaying) return;
 
-            const retryRes = await pluginManager.safeGetMediaSource(track, quality);
+            const retryRes = await pluginManager.safeGetMediaSource(track, targetQuality);
             usePluginStore.getState().syncFromManager();
             if (errToken !== activeLoadToken || !desiredPlaying) return;
 
             if (retryRes.ok && retryRes.data) {
-              trackPrefetchCache.setCachedMedia(track, quality, retryRes.data);
+              trackPrefetchCache.setCachedMedia(track, targetQuality, retryRes.data);
               currentStreamIsRemote = /^https?:\/\//i.test(retryRes.data.url.trim());
               currentStreamNeedsRefresh = false;
+              activeBackupUrls = Array.isArray(retryRes.data.backupUrls)
+                ? retryRes.data.backupUrls.filter(
+                    (u): u is string => typeof u === 'string' && u.trim().length > 0
+                  )
+                : [];
+              activeBackupHeaders = retryRes.data.headers;
+              triedBackupCursor = 0;
               await audioService.load({
                 track,
                 source: retryRes.data,
@@ -719,7 +806,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           desiredPlaying = false;
           set({
             status: 'error',
-            errorMessage: `音频播放异常: ${error.message}`,
+            errorMessage: formatPlaybackFailureMessage(
+              error.message,
+              currentStreamIsRemote
+            ),
           });
         })();
         return;
@@ -728,7 +818,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       desiredPlaying = false;
       set({
         status: 'error',
-        errorMessage: `音频播放异常: ${error.message}`,
+        errorMessage: formatPlaybackFailureMessage(
+          error.message,
+          currentStreamIsRemote
+        ),
       });
     });
   };

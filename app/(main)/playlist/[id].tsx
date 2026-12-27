@@ -23,12 +23,19 @@ import {
 } from '@/components/music/AlbumCarousel';
 import { TrackRow } from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
-import { KUGOU_DAILY_30_PLAYLIST_ID } from '@/core/plugin/kugouDirectPlugin';
+import {
+  KUGOU_DAILY_30_PLAYLIST_ID,
+  KUGOU_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/kugouDirectPlugin';
 import {
   NETEASE_DAILY_30_PLAYLIST_ID,
+  NETEASE_DIRECT_PLUGIN_ID,
   NETEASE_HEART_PLAYLIST_ID,
 } from '@/core/plugin/neteaseDirectPlugin';
-import { QQ_DAILY_30_PLAYLIST_ID } from '@/core/plugin/qqMusicDirectPlugin';
+import {
+  QQ_DAILY_30_PLAYLIST_ID,
+  QQ_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
 import {
   CUSTOM_HERO_PLUGIN_ID,
@@ -545,19 +552,27 @@ export default function PlaylistDetailScreen() {
               >
                 {title}
               </Text>
-              {isTablet ? (
-                <Text style={styles.playlistCount} numberOfLines={1}>
-                  {isRecentPlayedPlaylist
-                    ? `最近播放 ${tracks.length} / ${MAX_RECENT_PLAYED} 首`
-                    : `${tracks.length} 首曲目`}{' '}
-                  ·{' '}
-                  {viewMode === 'carousel'
-                    ? perspectiveMode === 'inside'
-                      ? '圆柱内环抱视角'
-                      : '圆柱外环绕视角'
-                    : '列表模式'}
-                </Text>
-              ) : null}
+              <Text style={styles.playlistCount} numberOfLines={1}>
+                {pluginId === QQ_DIRECT_PLUGIN_ID
+                  ? 'QQ 音乐 · '
+                  : pluginId === NETEASE_DIRECT_PLUGIN_ID
+                    ? '网易云音乐 · '
+                    : pluginId === KUGOU_DIRECT_PLUGIN_ID
+                      ? '酷狗音乐 · '
+                      : ''}
+                {isRecentPlayedPlaylist
+                  ? `最近播放 ${tracks.length} / ${MAX_RECENT_PLAYED} 首`
+                  : `${tracks.length} 首曲目`}
+                {isTablet
+                  ? ` · ${
+                      viewMode === 'carousel'
+                        ? perspectiveMode === 'inside'
+                          ? '圆柱内环抱视角'
+                          : '圆柱外环绕视角'
+                        : '列表模式'
+                    }`
+                  : ''}
+              </Text>
             </View>
           </View>
 

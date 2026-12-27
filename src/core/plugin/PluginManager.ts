@@ -357,11 +357,18 @@ export class PluginManager {
 
   async searchAllEnabled(
     query: string,
-    page = 1
+    page = 1,
+    pluginIds?: string[]
   ): Promise<{ items: MusicItem[]; errors: Array<{ pluginId: string; error: string }> }> {
     const enabled = this.getEnabledRecords();
+    const targets =
+      Array.isArray(pluginIds) && pluginIds.length > 0
+        ? pluginIds
+            .map((id) => enabled.find((r) => r.id === id))
+            .filter((r): r is InstalledPluginRecord => Boolean(r))
+        : enabled;
     const results = await Promise.all(
-      enabled.map((record) => this.safeSearch(record.id, query, page))
+      targets.map((record) => this.safeSearch(record.id, query, page))
     );
 
     const items: MusicItem[] = [];
@@ -393,11 +400,18 @@ export class PluginManager {
 
   async searchAllEnabledAlbums(
     query: string,
-    page = 1
+    page = 1,
+    pluginIds?: string[]
   ): Promise<{ items: PlaylistItem[]; errors: Array<{ pluginId: string; error: string }> }> {
     const enabled = this.getEnabledRecords();
+    const targets =
+      Array.isArray(pluginIds) && pluginIds.length > 0
+        ? pluginIds
+            .map((id) => enabled.find((r) => r.id === id))
+            .filter((r): r is InstalledPluginRecord => Boolean(r))
+        : enabled;
     const results = await Promise.all(
-      enabled.map((record) => this.safeSearchAlbums(record.id, query, page))
+      targets.map((record) => this.safeSearchAlbums(record.id, query, page))
     );
 
     const items: PlaylistItem[] = [];

@@ -439,26 +439,31 @@ export function createQQMusicDirectPlugin(
       headers.Cookie = cookieHeader;
     }
 
+    const comm: Record<string, unknown> = {
+      cv: 13020508,
+      v: 13020508,
+      ct: '11',
+      tmeAppID: 'qqmusic',
+      format: 'json',
+      inCharset: 'utf-8',
+      outCharset: 'utf-8',
+      uid: cred?.musicid || '0',
+      ...(cred?.musickey
+        ? {
+            qq: cred.musicid,
+            authst: cred.musickey,
+            tmeLoginType: cred.loginType,
+            loginUin: cred.musicid,
+          }
+        : {}),
+      ...extraComm,
+    };
+    if ('v' in extraComm && extraComm.v === undefined) {
+      delete comm.v;
+    }
+
     const body = JSON.stringify({
-      comm: {
-        cv: 13020508,
-        v: 13020508,
-        ct: '11',
-        tmeAppID: 'qqmusic',
-        format: 'json',
-        inCharset: 'utf-8',
-        outCharset: 'utf-8',
-        uid: cred?.musicid || '0',
-        ...(cred?.musickey
-          ? {
-              qq: cred.musicid,
-              authst: cred.musickey,
-              tmeLoginType: cred.loginType,
-              loginUin: cred.musicid,
-            }
-          : {}),
-        ...extraComm,
-      },
+      comm,
       req: {
         module,
         method,
@@ -803,45 +808,76 @@ export function createQQMusicDirectPlugin(
       const keyword = (query || '').trim();
       if (!keyword) return [];
       const cred = readCredential();
-      const data = await requestMusicu(
-        'music.search.SearchCgiService',
-        'DoSearchForQQMusicDesktop',
-        {
-          grp: 1,
-          query: keyword,
-          page_num: page,
-          num_per_page: 24,
-          search_type: 2,
-        },
-        cred,
-        { ct: '19', cv: '1859' }
-      );
-      const list = data?.body?.album?.list || data?.album?.list;
-      if (!Array.isArray(list)) return [];
-      const results: PlaylistItem[] = [];
-      const seen = new Set<string>();
-      for (const alb of list) {
-        const albumMid = String(alb?.albumMID || alb?.albummid || '').trim();
-        const albumId = String(alb?.albumID || alb?.albumid || '').trim();
-        const key = albumMid || albumId;
-        if (!key) continue;
-        const itemId = `album_${key}`;
-        if (seen.has(itemId)) continue;
-        seen.add(itemId);
-        const name = decodeHtmlEntities(String(alb?.albumName || alb?.albumname || 'QQ 音乐专辑'));
-        const singer = decodeHtmlEntities(String(alb?.singerName || alb?.singername || ''));
-        const pubTime = String(alb?.publicTime || '').trim();
-        results.push({
-          id: itemId,
-          pluginId: QQ_DIRECT_PLUGIN_ID,
-          name,
-          coverUrl: toHttpsCover(alb?.albumPic) || buildCoverUrl(albumMid) || undefined,
-          trackCount: Number(alb?.song_count ?? alb?.songnum ?? 0) || undefined,
-          category: 'album',
-          description: [singer, pubTime].filter(Boolean).join(' · ') || undefined,
-        });
+      const desktopParam = {
+        grp: 1,
+        query: keyword,
+        page_num: page,
+        num_per_page: 24,
+        search_type: 2,
+      };
+      // 不带冲突的安卓端 comm.v 字段，避免 DoSearchForQQMusicDesktop 偶发返回 code=2001；并保留多通道回退
+      const attempts: Array<() => Promise<any>> = [
+        () =>
+          requestMusicu(
+            'music.search.SearchCgiService',
+            'DoSearchForQQMusicDesktop',
+            desktopParam,
+            cred,
+            { ct: '19', cv: '1859', v: undefined }
+          ),
+        () =>
+          requestMusicu(
+            'music.search.SearchCgiService',
+            'DoSearchForQQMusicDesktop',
+            desktopParam,
+            cred,
+            { ct: '19', cv: '1859' }
+          ),
+        () =>
+          requestMusicu(
+            'music.search.SearchCgiService',
+            'DoSearchForQQMusicDesktop',
+            desktopParam,
+            cred
+          ),
+      ];
+
+      let lastErr: unknown;
+      for (const run of attempts) {
+        try {
+          const data = await run();
+          const list = data?.body?.album?.list || data?.album?.list;
+          if (!Array.isArray(list) || list.length === 0) continue;
+          const results: PlaylistItem[] = [];
+          const seen = new Set<string>();
+          for (const alb of list) {
+            const albumMid = String(alb?.albumMID || alb?.albummid || '').trim();
+            const albumId = String(alb?.albumID || alb?.albumid || '').trim();
+            const key = albumMid || albumId;
+            if (!key) continue;
+            const itemId = `album_${key}`;
+            if (seen.has(itemId)) continue;
+            seen.add(itemId);
+            const name = decodeHtmlEntities(String(alb?.albumName || alb?.albumname || 'QQ 音乐专辑'));
+            const singer = decodeHtmlEntities(String(alb?.singerName || alb?.singername || ''));
+            const pubTime = String(alb?.publicTime || '').trim();
+            results.push({
+              id: itemId,
+              pluginId: QQ_DIRECT_PLUGIN_ID,
+              name,
+              coverUrl: toHttpsCover(alb?.albumPic) || buildCoverUrl(albumMid) || undefined,
+              trackCount: Number(alb?.song_count ?? alb?.songnum ?? 0) || undefined,
+              category: 'album',
+              description: [singer, pubTime].filter(Boolean).join(' · ') || undefined,
+            });
+          }
+          if (results.length > 0) return results;
+        } catch (err) {
+          lastErr = err;
+        }
       }
-      return results;
+      if (lastErr instanceof Error) throw lastErr;
+      return [];
     },
 
     async getMediaSource(item: MusicItem, quality?: string): Promise<MediaSourceResult> {
@@ -860,7 +896,10 @@ export function createQQMusicDirectPlugin(
           ? [`F000${mediaMid}.flac`, `M800${mediaMid}.mp3`, `M500${mediaMid}.mp3`, undefined]
           : quality === 'high'
             ? [`M800${mediaMid}.mp3`, `M500${mediaMid}.mp3`, undefined]
-            : [undefined];
+            : [undefined, `M500${mediaMid}.mp3`];
+
+      const isEncryptedAudio = (nameOrUrl: string): boolean =>
+        /\.(mgg|mflac|qmc\d?)(\?|$)/i.test(nameOrUrl);
 
       let sawRestricted = false;
       for (const filename of filenameCandidates) {
@@ -880,6 +919,7 @@ export function createQQMusicDirectPlugin(
         const infoFilename = String(info?.filename || '');
         if (
           infoFilename.startsWith('RS02') ||
+          isEncryptedAudio(infoFilename) ||
           info?.result === 104003 ||
           (info && !info.purl && info.result && info.result !== 0)
         ) {
@@ -887,28 +927,60 @@ export function createQQMusicDirectPlugin(
           continue;
         }
         const purl = String(info?.purl || '').trim();
-        if (!purl) continue;
+        if (!purl || isEncryptedAudio(purl)) {
+          if (purl && isEncryptedAudio(purl)) sawRestricted = true;
+          continue;
+        }
 
-        const sipList: string[] = Array.isArray(data?.sip) ? data.sip : [];
-        const base =
-          sipList.find((u) => typeof u === 'string' && u.startsWith('https://')) ||
-          sipList[0] ||
-          'https://dl.stream.qqmusic.qq.com/';
-
-        const normalizedBase = base.replace(/^http:\/\//i, 'https://');
-        const safeBase = normalizedBase.endsWith('/') ? normalizedBase : `${normalizedBase}/`;
-        const rawFinalUrl = /^https?:\/\//i.test(purl)
-          ? purl
-          : `${safeBase}${purl.replace(/^\/+/, '')}`;
-        const finalUrl = rawFinalUrl.replace(/^http:\/\//i, 'https://');
-
-        return {
-          url: finalUrl,
-          headers: {
-            Referer: 'https://y.qq.com/',
-            'User-Agent': DESKTOP_UA,
-          },
+        const sipList: string[] = Array.isArray(data?.sip)
+          ? data.sip.filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0)
+          : [];
+        // 优先保留原生 https 节点和稳定主节点，同时收集全部 sip 作为备用轮询地址
+        const orderedBases: string[] = [];
+        const seenBases = new Set<string>();
+        const pushBase = (rawBase: string) => {
+          const normalized = rawBase.trim().replace(/^http:\/\//i, 'https://');
+          const safe = normalized.endsWith('/') ? normalized : `${normalized}/`;
+          if (!seenBases.has(safe)) {
+            seenBases.add(safe);
+            orderedBases.push(safe);
+          }
         };
+        for (const sip of sipList) {
+          if (/^https:\/\//i.test(sip.trim())) pushBase(sip);
+        }
+        pushBase('https://dl.stream.qqmusic.qq.com/');
+        for (const sip of sipList) {
+          pushBase(sip);
+        }
+
+        const candidateUrls: string[] = [];
+        const seenUrls = new Set<string>();
+        if (/^https?:\/\//i.test(purl)) {
+          const httpsPurl = purl.replace(/^http:\/\//i, 'https://');
+          seenUrls.add(httpsPurl);
+          candidateUrls.push(httpsPurl);
+        } else {
+          const cleanPurl = purl.replace(/^\/+/, '');
+          for (const base of orderedBases) {
+            const full = `${base}${cleanPurl}`;
+            if (!seenUrls.has(full)) {
+              seenUrls.add(full);
+              candidateUrls.push(full);
+            }
+          }
+        }
+
+        if (candidateUrls.length > 0) {
+          return {
+            url: candidateUrls[0],
+            ...(candidateUrls.length > 1 ? { backupUrls: candidateUrls.slice(1) } : {}),
+            headers: {
+              Referer: 'https://y.qq.com/',
+              'User-Agent': DESKTOP_UA,
+            },
+          };
+        }
       }
 
       if (sawRestricted) {

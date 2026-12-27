@@ -28,13 +28,8 @@ export const PlaylistCard = React.memo(function PlaylistCard({
   const [hovered, setHovered] = useState(false);
   const artSize = compact ? 74 : 96;
 
-  const metaParts: string[] = [];
-  if (playlist.trackCount !== undefined) {
-    metaParts.push(`${playlist.trackCount} 首曲目`);
-  }
-  if (pluginName) {
-    metaParts.push(pluginName);
-  }
+  const trackCountLabel =
+    playlist.trackCount !== undefined ? `${playlist.trackCount} 首曲目` : null;
 
   return (
     <Pressable
@@ -109,16 +104,35 @@ export const PlaylistCard = React.memo(function PlaylistCard({
           </Text>
         ) : null}
 
-        {metaParts.length > 0 ? (
-          <Text
-            style={[
-              styles.metaText,
-              { color: colors.textMuted, fontSize: Math.round(12 * fontScale) },
-            ]}
-            numberOfLines={1}
-          >
-            {metaParts.join(' · ')}
-          </Text>
+        {pluginName || trackCountLabel ? (
+          <View style={styles.metaRow}>
+            {pluginName ? (
+              <View
+                style={[
+                  styles.platformBadge,
+                  { backgroundColor: colors.accentSoft },
+                ]}
+              >
+                <Text
+                  style={[styles.platformBadgeText, { color: colors.accent }]}
+                  numberOfLines={1}
+                >
+                  {pluginName}
+                </Text>
+              </View>
+            ) : null}
+            {trackCountLabel ? (
+              <Text
+                style={[
+                  styles.metaText,
+                  { color: colors.textMuted, fontSize: Math.round(12 * fontScale) },
+                ]}
+                numberOfLines={1}
+              >
+                {trackCountLabel}
+              </Text>
+            ) : null}
+          </View>
         ) : null}
       </View>
 
@@ -176,8 +190,23 @@ const styles = StyleSheet.create({
     ...theme.typography.caption,
     lineHeight: 19,
   },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 3,
+    flexWrap: 'wrap',
+  },
+  platformBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  platformBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   metaText: {
     ...theme.typography.micro,
-    marginTop: 2,
   },
 });

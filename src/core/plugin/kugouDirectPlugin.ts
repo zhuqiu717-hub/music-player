@@ -709,14 +709,36 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
           },
         });
 
-        const urls: string[] = [
+        const rawUrls: string[] = [
           ...(Array.isArray(body?.url) ? body.url : []),
           ...(Array.isArray(body?.backupUrl) ? body.backupUrl : []),
-        ].filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u));
+        ].filter(
+          (u): u is string =>
+            typeof u === 'string' &&
+            /^https?:\/\//i.test(u) &&
+            !/\.(kgm|kgma|vpr)(\?|$)/i.test(u)
+        );
 
-        if (urls.length > 0 && Number(body?.priv_status ?? 1) !== 0) {
+        const orderedUrls: string[] = [];
+        const seenUrls = new Set<string>();
+        const pushCandidate = (u: string) => {
+          const normalized = toHttpsUrl(u) || u;
+          if (!seenUrls.has(normalized)) {
+            seenUrls.add(normalized);
+            orderedUrls.push(normalized);
+          }
+        };
+        for (const u of rawUrls) {
+          if (/^https:\/\//i.test(u)) pushCandidate(u);
+        }
+        for (const u of rawUrls) {
+          pushCandidate(u);
+        }
+
+        if (orderedUrls.length > 0 && Number(body?.priv_status ?? 1) !== 0) {
           return {
-            url: toHttpsUrl(urls[0]) || urls[0],
+            url: orderedUrls[0],
+            ...(orderedUrls.length > 1 ? { backupUrls: orderedUrls.slice(1) } : {}),
             headers: {
               Referer: 'https://www.kugou.com/',
               'User-Agent': KUGOU_ANDROID_UA,

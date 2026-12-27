@@ -56,7 +56,6 @@ import {
   useRecentPlayedStore,
 } from '@/store/recentPlayedStore';
 import { commonStyles } from '@/theme/commonStyles';
-import { THEME_PALETTES } from '@/theme/palettes';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useAppTheme } from '@/theme/useAppTheme';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
@@ -76,7 +75,7 @@ export default function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height, isTablet, isPhone } = useResponsive();
-  const { paletteId, colors, fontScale, setThemePalette } = useAppTheme();
+  const { colors, fontScale } = useAppTheme();
   const [localImportVisible, setLocalImportVisible] = useState(false);
   const [customManagerVisible, setCustomManagerVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -310,7 +309,6 @@ export default function LibraryScreen() {
   }, [plugins]);
 
   const useTwoColumns = isTablet && width >= 840;
-  const activePaletteMeta = THEME_PALETTES.find((p) => p.id === paletteId);
 
   const openMenu = () => {
     setMenuOpen(true);
@@ -334,12 +332,6 @@ export default function LibraryScreen() {
       setMenuOpen(false);
       afterClose?.();
     });
-  };
-
-  const cyclePalette = () => {
-    const idx = THEME_PALETTES.findIndex((p) => p.id === paletteId);
-    const next = THEME_PALETTES[(idx + 1) % THEME_PALETTES.length];
-    void setThemePalette(next.id);
   };
 
   const openPlaylist = (playlist: PlaylistItem) => {
@@ -572,15 +564,6 @@ export default function LibraryScreen() {
       onPress: () => closeMenu(() => setLocalImportVisible(true)),
     },
     {
-      key: 'theme',
-      label: '切换主题',
-      hint: activePaletteMeta?.name,
-      dotColor: colors.accent,
-      onPress: () => {
-        cyclePalette();
-      },
-    },
-    {
       key: 'search',
       label: '搜索音乐',
       icon: 'search-outline',
@@ -610,7 +593,7 @@ export default function LibraryScreen() {
         />
       }
     >
-      <View style={styles.pageHeader}>
+      <View style={[styles.pageHeader, !isTablet && styles.pageHeaderCompact]}>
         <View style={styles.titleBlock}>
           {showPlatformSwitcher ? (
             <View
@@ -690,45 +673,172 @@ export default function LibraryScreen() {
           </Text>
         </View>
 
-        {/* 右上角：一键进入动态专辑墙 + 更多功能收纳按钮 */}
-        <View style={styles.headerRightActions}>
-          <Pressable
-            onPress={() => router.push('/album-wall')}
-            accessibilityLabel="打开动态专辑墙"
-            style={({ pressed }) => [
-              styles.menuTrigger,
-              pressed && {
-                backgroundColor: colors.accentSoft,
-              },
-              pressed && styles.menuTriggerPressed,
-            ]}
-          >
-            <Ionicons
-              name="grid-outline"
-              size={20}
-              color={colors.textSecondary}
-            />
-          </Pressable>
+        {/* 右上角：平板单行排布；手机端「我的」置顶、专辑墙与更多按钮放「我的」下方，避免挤压标题 */}
+        <View
+          style={[
+            styles.headerRightActions,
+            !isTablet && styles.headerRightActionsCompact,
+          ]}
+        >
+          {isTablet ? (
+            <>
+              <Pressable
+                onPress={() => router.push('/album-wall')}
+                accessibilityLabel="打开动态专辑墙"
+                style={({ pressed }) => [
+                  styles.menuTrigger,
+                  pressed && {
+                    backgroundColor: colors.accentSoft,
+                  },
+                  pressed && styles.menuTriggerPressed,
+                ]}
+              >
+                <Ionicons
+                  name="grid-outline"
+                  size={20}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
 
-          <Pressable
-            onHoverIn={() => setMenuHovered(true)}
-            onHoverOut={() => setMenuHovered(false)}
-            onPress={() => (menuOpen ? closeMenu() : openMenu())}
-            accessibilityLabel="更多功能"
-            style={({ pressed }) => [
-              styles.menuTrigger,
-              (menuOpen || menuHovered || pressed) && {
-                backgroundColor: colors.accentSoft,
-              },
-              pressed && styles.menuTriggerPressed,
-            ]}
-          >
-            <Ionicons
-              name="ellipsis-horizontal"
-              size={22}
-              color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
-            />
-          </Pressable>
+              <Pressable
+                onHoverIn={() => setMenuHovered(true)}
+                onHoverOut={() => setMenuHovered(false)}
+                onPress={() => (menuOpen ? closeMenu() : openMenu())}
+                accessibilityLabel="更多功能"
+                style={({ pressed }) => [
+                  styles.menuTrigger,
+                  (menuOpen || menuHovered || pressed) && {
+                    backgroundColor: colors.accentSoft,
+                  },
+                  pressed && styles.menuTriggerPressed,
+                ]}
+              >
+                <Ionicons
+                  name="ellipsis-horizontal"
+                  size={22}
+                  color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push('/settings')}
+                accessibilityLabel="我的与账号登录"
+                style={({ pressed }) => [
+                  styles.mineEntryPill,
+                  {
+                    backgroundColor:
+                      connectedPlatforms.length === 0
+                        ? colors.accentSoft
+                        : colors.surfaceMuted,
+                  },
+                  pressed && styles.menuTriggerPressed,
+                ]}
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={18}
+                  color={
+                    connectedPlatforms.length === 0
+                      ? colors.accent
+                      : colors.textPrimary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.mineEntryText,
+                    {
+                      color:
+                        connectedPlatforms.length === 0
+                          ? colors.accent
+                          : colors.textPrimary,
+                    },
+                  ]}
+                >
+                  我的
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable
+                onPress={() => router.push('/settings')}
+                accessibilityLabel="我的与账号登录"
+                style={({ pressed }) => [
+                  styles.mineEntryPill,
+                  {
+                    backgroundColor:
+                      connectedPlatforms.length === 0
+                        ? colors.accentSoft
+                        : colors.surfaceMuted,
+                  },
+                  pressed && styles.menuTriggerPressed,
+                ]}
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={18}
+                  color={
+                    connectedPlatforms.length === 0
+                      ? colors.accent
+                      : colors.textPrimary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.mineEntryText,
+                    {
+                      color:
+                        connectedPlatforms.length === 0
+                          ? colors.accent
+                          : colors.textPrimary,
+                    },
+                  ]}
+                >
+                  我的
+                </Text>
+              </Pressable>
+
+              <View style={styles.headerSubActions}>
+                <Pressable
+                  onPress={() => router.push('/album-wall')}
+                  accessibilityLabel="打开动态专辑墙"
+                  style={({ pressed }) => [
+                    styles.menuTriggerCompact,
+                    pressed && {
+                      backgroundColor: colors.accentSoft,
+                    },
+                    pressed && styles.menuTriggerPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="grid-outline"
+                    size={19}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
+
+                <Pressable
+                  onHoverIn={() => setMenuHovered(true)}
+                  onHoverOut={() => setMenuHovered(false)}
+                  onPress={() => (menuOpen ? closeMenu() : openMenu())}
+                  accessibilityLabel="更多功能"
+                  style={({ pressed }) => [
+                    styles.menuTriggerCompact,
+                    (menuOpen || menuHovered || pressed) && {
+                      backgroundColor: colors.accentSoft,
+                    },
+                    pressed && styles.menuTriggerPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={20}
+                    color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
+                  />
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
       </View>
 
@@ -1265,8 +1375,8 @@ export default function LibraryScreen() {
             style={[
               styles.menuPopover,
               {
-                top: insets.top + 68,
-                right: insets.right + theme.spacing.xl,
+                top: insets.top + (isTablet ? 68 : 102),
+                right: insets.right + (isTablet ? theme.spacing.xl : 16),
                 backgroundColor: colors.surfaceElevated,
                 opacity: menuAnim,
                 transform: [
@@ -1373,11 +1483,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: theme.spacing.md,
   },
+  pageHeaderCompact: {
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
   titleBlock: {
+    flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   pageTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'baseline',
     gap: 10,
   },
@@ -1396,14 +1513,44 @@ const styles = StyleSheet.create({
   headerRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+    flexShrink: 0,
+  },
+  headerRightActionsCompact: {
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  headerSubActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   menuTrigger: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  menuTriggerCompact: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mineEntryPill: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  mineEntryText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   menuTriggerPressed: {
     transform: [{ scale: 0.94 }],

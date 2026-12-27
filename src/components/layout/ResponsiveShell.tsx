@@ -21,7 +21,6 @@ import {
 import { MiniPlayerBar } from '@/components/layout/MiniPlayerBar';
 import { useResponsive } from '@/hooks/useResponsive';
 import { usePlayerStore } from '@/store/playerStore';
-import { THEME_PALETTES } from '@/theme/palettes';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -56,10 +55,10 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'settings',
-    label: '设置',
+    label: '我的',
     href: '/settings',
-    icon: 'extension-puzzle-outline',
-    activeIcon: 'extension-puzzle',
+    icon: 'person-outline',
+    activeIcon: 'person',
   },
 ];
 
@@ -98,7 +97,6 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     backgroundBlur,
     backgroundOpacity,
     colors,
-    setThemePalette,
   } = useAppTheme();
   const currentTrackCover = usePlayerStore((s) => s.currentTrack?.coverUrl);
 
@@ -350,13 +348,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     ]).start();
   }, [activeNavIndex, slotXs, bottomMainX, bottomScaleX, bottomScaleY]);
 
-  const cyclePalette = () => {
-    const idx = THEME_PALETTES.findIndex((p) => p.id === paletteId);
-    const next = THEME_PALETTES[(idx + 1) % THEME_PALETTES.length];
-    void setThemePalette(next.id);
-  };
-  const currentPaletteMeta =
-    THEME_PALETTES.find((p) => p.id === paletteId) ?? THEME_PALETTES[0];
+  const playlistMiniPlayerBottom = Math.max(insets.bottom + 14, 22);
 
   const prevPathRef = useRef<string>(effectiveMainPath);
   const motionPreset: MotionPreset = useMemo(() => {
@@ -486,38 +478,6 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
                 );
               })}
             </View>
-
-            {/* 底部 2x2 黑曜棱镜快捷色点 */}
-            <View style={styles.quickPaletteGrid}>
-              {THEME_PALETTES.map((p) => {
-                const selected = p.id === paletteId;
-                return (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => void setThemePalette(p.id)}
-                    accessibilityLabel={`切换主题：${p.name}`}
-                    style={[
-                      styles.quickDotOuter,
-                      selected && { backgroundColor: colors.accentSoft },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.quickDotInner,
-                        { backgroundColor: p.previewCanvas },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.quickDotAccent,
-                          { backgroundColor: p.previewAccent },
-                        ]}
-                      />
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
           </View>
         </View>
 
@@ -539,7 +499,9 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
               {children}
             </OriginMotionView>
           </View>
-          <MiniPlayerBar />
+          <MiniPlayerBar
+            bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
+          />
         </Animated.View>
       </LinearGradient>
     );
@@ -568,106 +530,84 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         <OriginMotionView motionKey={effectiveMainPath} preset={motionPreset}>
           {children}
         </OriginMotionView>
-        <MiniPlayerBar />
+        <MiniPlayerBar
+          bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
+        />
       </Animated.View>
 
-      {/* 手机底部悬浮半透明圆角卡片导轨：与底部播放条同款柔和玻璃质感 + 单一液态圆水平果冻滑移 */}
-      <View
-        pointerEvents="box-none"
-        style={[
-          styles.bottomRailOuter,
-          {
-            paddingBottom: Math.max(insets.bottom, 8) + 6,
-          },
-        ]}
-      >
+      {/* 歌单页底部仅保留悬空音乐播放卡片；其余页面显示手机底部悬浮导轨 */}
+      {!isPlaylistImmersion ? (
         <View
+          pointerEvents="box-none"
           style={[
-            styles.bottomRailCard,
-            { backgroundColor: floatingNavBg },
+            styles.bottomRailOuter,
+            {
+              paddingBottom: Math.max(insets.bottom, 8) + 6,
+            },
           ]}
         >
-          <LinearGradient
-            pointerEvents="none"
-            colors={floatingNavEdgeColors}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={styles.bottomRailSpacer} />
+          <View
+            style={[
+              styles.bottomRailCard,
+              { backgroundColor: floatingNavBg },
+            ]}
+          >
+            <LinearGradient
+              pointerEvents="none"
+              colors={floatingNavEdgeColors}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
 
-          <View style={styles.bottomRailNavList}>
-            {slotXs[activeNavIndex] !== undefined ? (
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.bottomDropletMain,
-                  {
-                    backgroundColor: colors.sidebarActiveBg,
-                    transform: [
-                      { translateX: bottomMainX },
-                      { scaleX: bottomScaleX },
-                      { scaleY: bottomScaleY },
-                    ],
-                  },
-                ]}
-              />
-            ) : null}
-
-            {NAV_ITEMS.map((item, idx) => {
-              const active = activeKey === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  onLayout={(e) => {
-                    const x = e.nativeEvent.layout.x;
-                    setSlotXs((prev) =>
-                      prev[idx] === x ? prev : { ...prev, [idx]: x }
-                    );
-                  }}
-                  style={({ pressed }) => [
-                    styles.bottomRailItem,
-                    pressed && !active && { backgroundColor: colors.surfaceSubtle },
-                  ]}
-                  onPress={() => navigate(item.href)}
-                  accessibilityLabel={item.label}
-                >
-                  <Ionicons
-                    name={active ? item.activeIcon : item.icon}
-                    size={24}
-                    color={active ? colors.sidebarActiveText : colors.textSecondary}
-                  />
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.bottomRailRightSlot}>
-            <Pressable
-              onPress={cyclePalette}
-              accessibilityLabel={`切换主题：当前 ${currentPaletteMeta.name}`}
-              style={({ pressed }) => [
-                styles.bottomPaletteDotBtn,
-                pressed && { backgroundColor: colors.accentSoft },
-              ]}
-            >
-              <View
-                style={[
-                  styles.quickDotInner,
-                  { backgroundColor: currentPaletteMeta.previewCanvas },
-                ]}
-              >
-                <View
+            <View style={styles.bottomRailNavList}>
+              {slotXs[activeNavIndex] !== undefined ? (
+                <Animated.View
+                  pointerEvents="none"
                   style={[
-                    styles.quickDotAccent,
-                    { backgroundColor: currentPaletteMeta.previewAccent },
+                    styles.bottomDropletMain,
+                    {
+                      backgroundColor: colors.sidebarActiveBg,
+                      transform: [
+                        { translateX: bottomMainX },
+                        { scaleX: bottomScaleX },
+                        { scaleY: bottomScaleY },
+                      ],
+                    },
                   ]}
                 />
-              </View>
-            </Pressable>
+              ) : null}
+
+              {NAV_ITEMS.map((item, idx) => {
+                const active = activeKey === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onLayout={(e) => {
+                      const x = e.nativeEvent.layout.x;
+                      setSlotXs((prev) =>
+                        prev[idx] === x ? prev : { ...prev, [idx]: x }
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.bottomRailItem,
+                      pressed && !active && { backgroundColor: colors.surfaceSubtle },
+                    ]}
+                    onPress={() => navigate(item.href)}
+                    accessibilityLabel={item.label}
+                  >
+                    <Ionicons
+                      name={active ? item.activeIcon : item.icon}
+                      size={24}
+                      color={active ? colors.sidebarActiveText : colors.textSecondary}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         </View>
-      </View>
+      ) : null}
     </LinearGradient>
   );
 }
@@ -776,20 +716,17 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     paddingHorizontal: 14,
     overflow: 'hidden',
     position: 'relative',
     ...theme.shadows.float,
   },
-  bottomRailSpacer: {
-    width: 38,
-  },
   bottomRailNavList: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 28,
+    gap: 32,
     position: 'relative',
   },
   bottomDropletMain: {
@@ -804,18 +741,6 @@ const styles = StyleSheet.create({
     width: BOTTOM_RAIL_ITEM_SIZE,
     height: BOTTOM_RAIL_ITEM_SIZE,
     borderRadius: BOTTOM_RAIL_ITEM_SIZE / 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bottomRailRightSlot: {
-    width: 38,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  bottomPaletteDotBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
