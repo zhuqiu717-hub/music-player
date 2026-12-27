@@ -1,15 +1,42 @@
 import { create } from 'zustand';
+import { KUGOU_DIRECT_PLUGIN_ID } from '@/core/plugin/kugouDirectPlugin';
+import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
+import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { usePluginStore } from '@/store/pluginStore';
+import { useRecommendationFeedbackStore } from '@/store/recommendationFeedbackStore';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
 
 export function buildPlaylistKey(pluginId: string, playlistId: string): string {
   return `${pluginId}::${playlistId}`;
 }
 
+export function buildTrackFavoriteKey(
+  track: Pick<MusicItem, 'pluginId' | 'id'>
+): string {
+  return `${track.pluginId}::${track.id}`;
+}
+
+export function supportsRemoteFavorite(pluginId?: string): boolean {
+  return (
+    pluginId === QQ_DIRECT_PLUGIN_ID ||
+    pluginId === NETEASE_DIRECT_PLUGIN_ID ||
+    pluginId === KUGOU_DIRECT_PLUGIN_ID
+  );
+}
+
+function getPlatformFavoriteLabel(pluginId: string): string {
+  if (pluginId === NETEASE_DIRECT_PLUGIN_ID) return '网易云「我喜欢的音乐」';
+  if (pluginId === KUGOU_DIRECT_PLUGIN_ID) return '酷狗音乐「我喜欢」';
+  if (pluginId === QQ_DIRECT_PLUGIN_ID) return 'QQ 音乐「我喜欢」';
+  return '「我喜欢」';
+}
+
 interface LibraryStoreState {
   playlists: PlaylistItem[];
   tracksByKey: Record<string, MusicItem[]>;
+  favoriteOverrides: Record<string, boolean>;
+  favoriteBusyMap: Record<string, boolean>;
   loadingPlaylists: boolean;
   loadingTracksKey: string | null;
   loadingTracksMap: Record<string, boolean>;
@@ -21,6 +48,11 @@ interface LibraryStoreState {
     playlistId: string,
     forceRefresh?: boolean
   ) => Promise<MusicItem[]>;
+  ensureFavoriteLoaded: (pluginId: string) => Promise<void>;
+  isTrackFavorited: (track: MusicItem | null | undefined) => boolean;
+  toggleTrackFavorite: (
+    track: MusicItem
+  ) => Promise<{ ok: boolean; liked: boolean; message: string }>;
   applyLocalFavoriteToggle: (
     pluginId: string,
     track: MusicItem,
@@ -52,6 +84,8 @@ function mergeLibraryErrors(
 export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   playlists: [],
   tracksByKey: {},
+  favoriteOverrides: {},
+  favoriteBusyMap: {},
   loadingPlaylists: false,
   loadingTracksKey: null,
   loadingTracksMap: {},
@@ -115,6 +149,105 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     return cached ?? [];
   },
 
+  ensureFavoriteLoaded: async (pluginId) => {
+    if (!supportsRemoteFavorite(pluginId)) return;
+    const state = get();
+    const fav = state.playlists.find(
+      (p) => p.pluginId === pluginId && p.category === 'favorite'
+    );
+    if (!fav) return;
+    const key = buildPlaylistKey(fav.pluginId, fav.id);
+    if (state.tracksByKey[key] || state.loadingTracksMap[key]) return;
+    await state.fetchPlaylistTracks(fav.pluginId, fav.id);
+  },
+
+  isTrackFavorited: (track) => {
+    if (!track) return false;
+    const state = get();
+    const trackKey = buildTrackFavoriteKey(track);
+    if (typeof state.favoriteOverrides[trackKey] === 'boolean') {
+      return state.favoriteOverrides[trackKey];
+    }
+    const fav = state.playlists.find(
+      (p) => p.pluginId === track.pluginId && p.category === 'favorite'
+    );
+    if (!fav) return false;
+    const favTracks = state.tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
+    if (!favTracks) return false;
+    return favTracks.some(
+      (t) => t.id === track.id && t.pluginId === track.pluginId
+    );
+  },
+
+  toggleTrackFavorite: async (track) => {
+    const trackKey = buildTrackFavoriteKey(track);
+    if (!supportsRemoteFavorite(track.pluginId)) {
+      return { ok: false, liked: false, message: '本地曲库歌曲不支持云端收藏' };
+    }
+    if (get().favoriteBusyMap[trackKey]) {
+      return { ok: false, liked: get().isTrackFavorited(track), message: '' };
+    }
+    const currentlyLiked = get().isTrackFavorited(track);
+    const nextLiked = !currentlyLiked;
+    const label = getPlatformFavoriteLabel(track.pluginId);
+
+    set((state) => ({
+      favoriteBusyMap: { ...state.favoriteBusyMap, [trackKey]: true },
+      favoriteOverrides: { ...state.favoriteOverrides, [trackKey]: nextLiked },
+    }));
+
+    try {
+      const res = await pluginManager.safeToggleFavoriteTrack(track, nextLiked);
+      if (!res.ok) {
+        set((state) => {
+          const nextBusy = { ...state.favoriteBusyMap };
+          delete nextBusy[trackKey];
+          const nextOverrides = { ...state.favoriteOverrides };
+          nextOverrides[trackKey] = currentlyLiked;
+          return { favoriteBusyMap: nextBusy, favoriteOverrides: nextOverrides };
+        });
+        return {
+          ok: false,
+          liked: currentlyLiked,
+          message: res.error || `更新${label}失败，请确认账号已登录`,
+        };
+      }
+
+      get().applyLocalFavoriteToggle(track.pluginId, track, nextLiked);
+      if (nextLiked) {
+        useRecommendationFeedbackStore.getState().recordPositiveSeed(track);
+      }
+
+      set((state) => {
+        const nextBusy = { ...state.favoriteBusyMap };
+        delete nextBusy[trackKey];
+        return {
+          favoriteBusyMap: nextBusy,
+          favoriteOverrides: { ...state.favoriteOverrides, [trackKey]: nextLiked },
+        };
+      });
+
+      return {
+        ok: true,
+        liked: nextLiked,
+        message: nextLiked ? `已收藏至${label}` : `已从${label}取消收藏`,
+      };
+    } catch (err) {
+      set((state) => {
+        const nextBusy = { ...state.favoriteBusyMap };
+        delete nextBusy[trackKey];
+        const nextOverrides = { ...state.favoriteOverrides };
+        nextOverrides[trackKey] = currentlyLiked;
+        return { favoriteBusyMap: nextBusy, favoriteOverrides: nextOverrides };
+      });
+      return {
+        ok: false,
+        liked: currentlyLiked,
+        message: err instanceof Error ? err.message : `更新${label}失败`,
+      };
+    }
+  },
+
   applyLocalFavoriteToggle: (pluginId, track, liked) => {
     set((state) => {
       const fav = state.playlists.find(
@@ -150,9 +283,11 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         }
         return p;
       });
+      const trackKey = buildTrackFavoriteKey(track);
 
       return {
         playlists: nextPlaylists,
+        favoriteOverrides: { ...state.favoriteOverrides, [trackKey]: liked },
         tracksByKey: nextTracks
           ? { ...state.tracksByKey, [key]: nextTracks }
           : state.tracksByKey,
@@ -167,9 +302,14 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       for (const [k, v] of Object.entries(state.tracksByKey)) {
         if (!k.startsWith(prefix)) nextTracks[k] = v;
       }
+      const nextOverrides: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(state.favoriteOverrides)) {
+        if (!k.startsWith(prefix)) nextOverrides[k] = v;
+      }
       return {
         playlists: state.playlists.filter((p) => p.pluginId !== pluginId),
         tracksByKey: nextTracks,
+        favoriteOverrides: nextOverrides,
         errors: state.errors.filter((e) => e.pluginId !== pluginId),
       };
     });

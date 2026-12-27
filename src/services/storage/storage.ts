@@ -32,6 +32,7 @@ export interface PersistedPluginsState {
 export interface PersistedSettingsState extends LyricDisplayPreferences {
   playMode: PlayMode;
   preferredQuality: 'standard' | 'high' | 'lossless';
+  lyricOffsetMs: number;
   themePalette: ThemePaletteId;
   accentTone: AccentToneId;
   customAccentHex?: string;
@@ -200,6 +201,7 @@ export const appStorage = {
       showRomanization: false,
       playMode: 'sequence',
       preferredQuality: 'high',
+      lyricOffsetMs: 0,
       themePalette: 'obsidian',
       accentTone: 'default',
       useAlbumBackground: false,

@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.1-blue)
+![Version](https://img.shields.io/badge/version-1.3.2-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.1` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.1/TabletMusicPlayer-v1.3.1.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1)
-- **历史版本**：[Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.2` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.2.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.2/TabletMusicPlayer-v1.3.2.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2)
+- **历史版本**：[Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -23,7 +23,7 @@
 
 ## 使用说明书
 
-欢迎使用 **Tablet Music Player** —— 一款面向 Android 平板与手机打造的沉浸式无边框音乐播放器。软件支持 **QQ 音乐 / 网易云音乐端侧直连** 与 **本地曲库导入**，自动适配平板横竖屏与手机屏幕，内置 3D 专辑滚动画廊、动态专辑墙、多语种歌词翻译与系统级通知栏控制。
+欢迎使用 **Tablet Music Player** —— 一款面向 Android 平板与手机打造的沉浸式无边框音乐播放器。软件支持 **QQ 音乐 / 网易云音乐 / 酷狗音乐端侧直连** 与 **本地曲库导入**，自动适配平板横竖屏与手机屏幕，内置 3D 专辑滚动画廊、动态专辑墙、多语种歌词翻译与系统级通知栏控制。
 
 ### 一、快速上手
 
@@ -240,6 +240,20 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.2` (2026-12-27)
+- **全新接入酷狗音乐端侧直连插件（`kugouDirectPlugin.ts`）**
+  - 支持扫码登录、个人歌单与「我喜欢」、每日推荐 30 首、搜索、播放直链、歌词与评论区
+  - 首页多平台切换扩展为 **QQ 音乐 / 网易云音乐 / 酷狗音乐** 三平台并存，补充 `kugouDirectPlugin.test.ts` 单元测试
+- **智能推荐反馈系统（`recommendationFeedbackStore.ts`）**
+  - 支持记录「不喜欢」、快速跳过降权与喜欢种子，自动过滤并重排每日推荐与刷歌推荐流（本地持久化上限 500 首）
+- **评论区排序与歌单内快速定位**
+  - `CommentsModal` 新增 `commentSort` 按 **热度 / 时间** 切换排序，兼容多格式与中文日期时间戳
+  - 歌单页新增快速定位搜索，支持按歌名 / 歌手 / 专辑关键词以及序号（如 `52` / `#52`）秒速跳转
+- **专辑边缘延伸背景与多页体验打磨**
+  - 新增 `AlbumEdgeBackdrop`，每侧自动微裁 3.5% 去除老专辑黑/白边并自然融合延伸至屏幕四边
+  - 全面优化搜索页、设置页、播放页、歌词翻译开关、3D 轮播及首页交互体验
+  - 单元测试由 16 套 / 60 项扩充至 **19 套 / 68 项全部通过**（`typecheck` 0 错误）
 
 ### `v1.3.1` (2026-12-27)
 - **双平台「红心 / 我喜欢」双向同步**

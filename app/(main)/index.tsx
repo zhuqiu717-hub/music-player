@@ -25,6 +25,10 @@ import {
 import { LocalImportModal } from '@/components/music/LocalImportModal';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
 import {
+  KUGOU_DAILY_30_PLAYLIST_ID,
+  KUGOU_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/kugouDirectPlugin';
+import {
   NETEASE_DAILY_30_PLAYLIST_ID,
   NETEASE_DIRECT_PLUGIN_ID,
   NETEASE_HEART_PLAYLIST_ID,
@@ -65,6 +69,7 @@ const CATEGORY_SECTIONS: Array<{
   { key: 'favorite', title: '我喜欢', subtitle: '直读账号收藏与喜欢曲库' },
   { key: 'created', title: '自建歌单', subtitle: '按情境整理的个人精选' },
   { key: 'collected', title: '收藏歌单', subtitle: '来自外接平台的关注歌单' },
+  { key: 'album', title: '收藏专辑', subtitle: '同步自三平台的已收藏专辑' },
 ];
 
 export default function LibraryScreen() {
@@ -78,7 +83,9 @@ export default function LibraryScreen() {
   const [menuHovered, setMenuHovered] = useState(false);
   const [drawerCategory, setDrawerCategory] = useState<PlaylistItem['category'] | null>(null);
   const [activeMusicPlatform, setActiveMusicPlatform] = useState<
-    typeof QQ_DIRECT_PLUGIN_ID | typeof NETEASE_DIRECT_PLUGIN_ID
+    | typeof QQ_DIRECT_PLUGIN_ID
+    | typeof NETEASE_DIRECT_PLUGIN_ID
+    | typeof KUGOU_DIRECT_PLUGIN_ID
   >(QQ_DIRECT_PLUGIN_ID);
   const menuAnim = useRef(new Animated.Value(0)).current;
   const drawerBackdropAnim = useRef(new Animated.Value(0)).current;
@@ -156,7 +163,7 @@ export default function LibraryScreen() {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const playQueue = usePlayerStore((s) => s.playQueue);
 
-  // 同时登录 QQ 音乐与网易云音乐时，在左上角展示双平台切换入口
+  // 同时登录两个及以上流媒体平台（QQ / 网易云 / 酷狗）时，在左上角展示多平台切换入口
   const isQqConnected = Boolean(
     accountSlots[QQ_DIRECT_PLUGIN_ID]?.loggedIn ||
       playlists.some((pl) => pl.pluginId === QQ_DIRECT_PLUGIN_ID)
@@ -165,22 +172,52 @@ export default function LibraryScreen() {
     accountSlots[NETEASE_DIRECT_PLUGIN_ID]?.loggedIn ||
       playlists.some((pl) => pl.pluginId === NETEASE_DIRECT_PLUGIN_ID)
   );
-  const showPlatformSwitcher = isQqConnected && isNeteaseConnected;
+  const isKugouConnected = Boolean(
+    accountSlots[KUGOU_DIRECT_PLUGIN_ID]?.loggedIn ||
+      playlists.some((pl) => pl.pluginId === KUGOU_DIRECT_PLUGIN_ID)
+  );
+
+  const connectedPlatforms = useMemo(() => {
+    const list: Array<{
+      id:
+        | typeof QQ_DIRECT_PLUGIN_ID
+        | typeof NETEASE_DIRECT_PLUGIN_ID
+        | typeof KUGOU_DIRECT_PLUGIN_ID;
+      label: string;
+    }> = [];
+    if (isQqConnected) list.push({ id: QQ_DIRECT_PLUGIN_ID, label: 'QQ 音乐' });
+    if (isNeteaseConnected) list.push({ id: NETEASE_DIRECT_PLUGIN_ID, label: '网易云音乐' });
+    if (isKugouConnected) list.push({ id: KUGOU_DIRECT_PLUGIN_ID, label: '酷狗音乐' });
+    return list;
+  }, [isQqConnected, isNeteaseConnected, isKugouConnected]);
+
+  const showPlatformSwitcher = connectedPlatforms.length >= 2;
+  const effectivePlatform = useMemo(() => {
+    if (connectedPlatforms.length === 0) return activeMusicPlatform;
+    if (connectedPlatforms.some((p) => p.id === activeMusicPlatform)) {
+      return activeMusicPlatform;
+    }
+    return connectedPlatforms[0].id;
+  }, [connectedPlatforms, activeMusicPlatform]);
 
   const visiblePlaylists = useMemo(() => {
     if (!showPlatformSwitcher) return playlists;
-    const hiddenPlatform =
-      activeMusicPlatform === QQ_DIRECT_PLUGIN_ID
-        ? NETEASE_DIRECT_PLUGIN_ID
-        : QQ_DIRECT_PLUGIN_ID;
-    return playlists.filter((pl) => pl.pluginId !== hiddenPlatform);
-  }, [playlists, showPlatformSwitcher, activeMusicPlatform]);
+    const allStreamingIds = new Set<string>([
+      QQ_DIRECT_PLUGIN_ID,
+      NETEASE_DIRECT_PLUGIN_ID,
+      KUGOU_DIRECT_PLUGIN_ID,
+    ]);
+    return playlists.filter(
+      (pl) => !allStreamingIds.has(pl.pluginId) || pl.pluginId === effectivePlatform
+    );
+  }, [playlists, showPlatformSwitcher, effectivePlatform]);
 
   const grouped = useMemo(() => {
     const map: Record<PlaylistItem['category'], PlaylistItem[]> = {
       favorite: [],
       created: [],
       collected: [],
+      album: [],
     };
     visiblePlaylists.forEach((pl) => {
       if (map[pl.category]) {
@@ -189,6 +226,13 @@ export default function LibraryScreen() {
     });
     return map;
   }, [visiblePlaylists]);
+
+  const activePlatformLabel = useMemo(() => {
+    const found = connectedPlatforms.find((p) => p.id === effectivePlatform);
+    return found?.label ?? (connectedPlatforms[0]?.label || '');
+  }, [connectedPlatforms, effectivePlatform]);
+
+  const isActivePlatformConnected = connectedPlatforms.length > 0;
 
   const favoritePlaylist = grouped.favorite[0];
   const isFavoriteHero = activeHeroSelection === FAVORITE_HERO_SELECTION;
@@ -317,11 +361,18 @@ export default function LibraryScreen() {
     );
     if (!qqPluginEnabled) return false;
     if (showPlatformSwitcher) {
-      return activeMusicPlatform === QQ_DIRECT_PLUGIN_ID;
+      return effectivePlatform === QQ_DIRECT_PLUGIN_ID;
     }
-    if (isNeteaseConnected && !isQqConnected) return false;
+    if ((isNeteaseConnected || isKugouConnected) && !isQqConnected) return false;
     return true;
-  }, [plugins, showPlatformSwitcher, activeMusicPlatform, isNeteaseConnected, isQqConnected]);
+  }, [
+    plugins,
+    showPlatformSwitcher,
+    effectivePlatform,
+    isNeteaseConnected,
+    isKugouConnected,
+    isQqConnected,
+  ]);
 
   const showNeteaseDiscoveryStrip = useMemo(() => {
     const neteasePluginEnabled = plugins.some(
@@ -329,16 +380,29 @@ export default function LibraryScreen() {
     );
     if (!neteasePluginEnabled) return false;
     if (showPlatformSwitcher) {
-      return activeMusicPlatform === NETEASE_DIRECT_PLUGIN_ID;
+      return effectivePlatform === NETEASE_DIRECT_PLUGIN_ID;
     }
+    if (isKugouConnected && !isNeteaseConnected) return false;
     return isNeteaseConnected || !showQqDiscoveryStrip;
   }, [
     plugins,
     showPlatformSwitcher,
-    activeMusicPlatform,
+    effectivePlatform,
     isNeteaseConnected,
+    isKugouConnected,
     showQqDiscoveryStrip,
   ]);
+
+  const showKugouDiscoveryStrip = useMemo(() => {
+    const kugouPluginEnabled = plugins.some(
+      (p) => p.id === KUGOU_DIRECT_PLUGIN_ID && p.enabled
+    );
+    if (!kugouPluginEnabled || !isKugouConnected) return false;
+    if (showPlatformSwitcher) {
+      return effectivePlatform === KUGOU_DIRECT_PLUGIN_ID;
+    }
+    return true;
+  }, [plugins, isKugouConnected, showPlatformSwitcher, effectivePlatform]);
 
   const todayDateLabel = useMemo(() => {
     const now = new Date();
@@ -384,6 +448,19 @@ export default function LibraryScreen() {
     });
   };
 
+  const openKugouDaily30 = () => {
+    router.push({
+      pathname: '/playlist/[id]',
+      params: {
+        id: KUGOU_DAILY_30_PLAYLIST_ID,
+        pluginId: KUGOU_DIRECT_PLUGIN_ID,
+        name: `酷狗每日 30 首 · ${todayDateLabel}`,
+        coverUrl: favoritePlaylist?.coverUrl ?? '',
+        description: '酷狗音乐个性化每日推荐 30 首精选曲目',
+      },
+    });
+  };
+
   const openRecentPlayed = () => {
     router.push({
       pathname: '/playlist/[id]',
@@ -405,8 +482,31 @@ export default function LibraryScreen() {
     dotColor?: string;
     onPress: () => void;
   }> = [
-    ...(showNeteaseDiscoveryStrip
+    ...(showKugouDiscoveryStrip
       ? [
+          {
+            key: 'kugou-daily-30',
+            label: '酷狗每日 30 首',
+            hint: '个性化日推',
+            icon: 'sparkles-outline' as const,
+            onPress: () => closeMenu(() => openKugouDaily30()),
+          },
+          {
+            key: 'kugou-daily-swipe',
+            label: '酷狗每日刷歌',
+            hint: '推荐电台',
+            icon: 'radio-outline' as const,
+            onPress: () =>
+              closeMenu(() =>
+                router.push({
+                  pathname: '/daily-swipe',
+                  params: { pluginId: KUGOU_DIRECT_PLUGIN_ID, mode: 'swipe' },
+                })
+              ),
+          },
+        ]
+      : showNeteaseDiscoveryStrip
+        ? [
           {
             key: 'netease-daily-30',
             label: '网易云每日 30 首',
@@ -519,13 +619,8 @@ export default function LibraryScreen() {
                 { backgroundColor: colors.surfaceMuted },
               ]}
             >
-              {(
-                [
-                  { id: QQ_DIRECT_PLUGIN_ID, label: 'QQ 音乐' },
-                  { id: NETEASE_DIRECT_PLUGIN_ID, label: '网易云音乐' },
-                ] as const
-              ).map((item) => {
-                const active = activeMusicPlatform === item.id;
+              {connectedPlatforms.map((item) => {
+                const active = effectivePlatform === item.id;
                 return (
                   <Pressable
                     key={item.id}
@@ -657,6 +752,8 @@ export default function LibraryScreen() {
         isPhone={isPhone}
         canBrowseCarousel={canBrowseHeroCarousel}
         canCreateShelf={customShelves.length < 12}
+        isPlatformConnected={isActivePlatformConnected}
+        activePlatformLabel={activePlatformLabel}
         onSelectMode={(nextSel) => void setActiveHeroSelection(nextSel)}
         onCreateShelf={() => void createCustomShelf()}
         onSelectItem={(item) => {
@@ -692,11 +789,27 @@ export default function LibraryScreen() {
         }}
         onOpenCustomManager={() => setCustomManagerVisible(true)}
         onOpenSettings={() => router.push('/settings')}
+        onRefreshFavorite={() => {
+          void (async () => {
+            await fetchPlaylists();
+            const latestFav = useLibraryStore
+              .getState()
+              .playlists.find(
+                (p) =>
+                  p.category === 'favorite' &&
+                  (!showPlatformSwitcher || p.pluginId === effectivePlatform)
+              );
+            if (latestFav) {
+              await fetchPlaylistTracks(latestFav.pluginId, latestFav.id, true);
+            }
+          })();
+        }}
       />
 
       <HomeDiscoveryStrip
         showQq={showQqDiscoveryStrip}
         showNetease={showNeteaseDiscoveryStrip}
+        showKugou={showKugouDiscoveryStrip}
         isTablet={isTablet}
         todayDateLabel={todayDateLabel}
         onOpenQqDaily30={openQqDaily30}
@@ -713,6 +826,13 @@ export default function LibraryScreen() {
           router.push({
             pathname: '/daily-swipe',
             params: { pluginId: NETEASE_DIRECT_PLUGIN_ID, mode: 'heart' },
+          })
+        }
+        onOpenKugouDaily30={openKugouDaily30}
+        onOpenKugouDailySwipe={() =>
+          router.push({
+            pathname: '/daily-swipe',
+            params: { pluginId: KUGOU_DIRECT_PLUGIN_ID, mode: 'swipe' },
           })
         }
       />
@@ -733,7 +853,7 @@ export default function LibraryScreen() {
             暂无可展示的歌单
           </Text>
           <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-            请前往「插件与设置」扫码登录 QQ 音乐或网易云音乐，或通过右上角菜单导入本地音乐
+            请前往「插件与设置」扫码登录 QQ 音乐、网易云音乐或酷狗音乐，或通过右上角菜单导入本地音乐
           </Text>
         </View>
       ) : (
@@ -944,7 +1064,107 @@ export default function LibraryScreen() {
                       style={[styles.folderPreview, { color: colors.textMuted }]}
                       numberOfLines={1}
                     >
-                      {previewNames || '登录 QQ 音乐或网易云音乐后将自动同步收藏歌单'}
+                      {previewNames || '登录 QQ 音乐、网易云音乐或酷狗音乐后将自动同步收藏歌单'}
+                    </Text>
+                  </View>
+
+                  <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+                </Pressable>
+              );
+            })()}
+          </View>
+
+          {/* 「收藏专辑」无边框直浮收纳夹：同步三平台收藏的专辑 */}
+          <View style={styles.sectionBlock}>
+            <View style={commonStyles.sectionHeader}>
+              <View style={styles.sectionTitleGroup}>
+                <Text
+                  style={[
+                    commonStyles.sectionTitle,
+                    {
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
+                      lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
+                    },
+                  ]}
+                >
+                  收藏专辑
+                </Text>
+                <Text
+                  style={[
+                    styles.sectionSubtitle,
+                    {
+                      color: colors.textMuted,
+                      fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                    },
+                  ]}
+                >
+                  来自已登录平台的全部收藏专辑
+                </Text>
+              </View>
+              <Text style={[styles.countText, { color: colors.textMuted }]}>
+                {grouped.album.length}
+              </Text>
+            </View>
+
+            {(() => {
+              const items = grouped.album;
+              const previewCovers = items
+                .map((p) => p.coverUrl)
+                .filter(Boolean)
+                .slice(0, 4) as string[];
+              const previewNames = items
+                .slice(0, 4)
+                .map((p) => p.name)
+                .join(' · ');
+
+              return (
+                <Pressable
+                  onPress={() => openDrawer('album')}
+                  style={({ pressed }) => [
+                    styles.framelessFolderRow,
+                    pressed && { opacity: 0.78, transform: [{ scale: 0.99 }] },
+                  ]}
+                >
+                  <View style={styles.folderMosaic}>
+                    {previewCovers.length > 0 ? (
+                      <View style={styles.mosaicGrid}>
+                        {[0, 1, 2, 3].map((slotIdx) => (
+                          <CoverArtwork
+                            key={slotIdx}
+                            uri={previewCovers[slotIdx] || previewCovers[0]}
+                            size={36}
+                            borderRadius={6}
+                            dark={colors.isDark}
+                          />
+                        ))}
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.folderIconFallback,
+                          { backgroundColor: colors.accentSoft },
+                        ]}
+                      >
+                        <Ionicons name="disc-outline" size={28} color={colors.accent} />
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.folderMeta}>
+                    <View style={styles.folderTitleRow}>
+                      <Text style={[styles.folderTitle, { color: colors.textPrimary }]}>
+                        收藏专辑收纳夹
+                      </Text>
+                      <Text style={[styles.folderCountInline, { color: colors.accent }]}>
+                        {items.length} 张专辑
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.folderPreview, { color: colors.textMuted }]}
+                      numberOfLines={1}
+                    >
+                      {previewNames || '登录 QQ 音乐、网易云音乐或酷狗音乐后将自动同步收藏专辑'}
                     </Text>
                   </View>
 
@@ -988,7 +1208,8 @@ export default function LibraryScreen() {
                   {CATEGORY_SECTIONS.find((s) => s.key === drawerCategory)?.title ?? '歌单收纳'}
                 </Text>
                 <Text style={[styles.drawerSub, { color: colors.textMuted }]}>
-                  共 {drawerCategory ? grouped[drawerCategory].length : 0} 个歌单
+                  共 {drawerCategory ? grouped[drawerCategory].length : 0}{' '}
+                  {drawerCategory === 'album' ? '张专辑' : '个歌单'}
                 </Text>
               </View>
               <Pressable
@@ -1024,7 +1245,7 @@ export default function LibraryScreen() {
             ) : (
               <View style={styles.emptySectionFlat}>
                 <Text style={[styles.emptySectionText, { color: colors.textMuted }]}>
-                  该收纳夹暂无歌单，登录 QQ 音乐或网易云音乐后将自动同步
+                  该收纳夹暂无内容，登录 QQ 音乐、网易云音乐或酷狗音乐后将自动同步
                 </Text>
               </View>
             )}

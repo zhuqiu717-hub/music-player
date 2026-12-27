@@ -15,8 +15,17 @@ export interface PlaylistItem {
   name: string;
   coverUrl?: string;
   trackCount?: number;
-  category: 'favorite' | 'created' | 'collected'; // 对应：我喜欢 / 自建歌单 / 收藏歌单
+  category: 'favorite' | 'created' | 'collected' | 'album'; // 对应：我喜欢 / 自建歌单 / 收藏歌单 / 收藏专辑
   description?: string;
+}
+
+export interface DailySwipeContext {
+  /** 会话中已红心或完播的正反馈种子歌曲（用于手机端雷达/相似扩散） */
+  positiveSeedTracks?: MusicItem[];
+  /** 已标记「不喜欢」的曲目 ID 集合 */
+  dislikedTrackIds?: string[];
+  /** 近期已刷过的曲目 ID 集合（用于跨批次去重） */
+  recentTrackIds?: string[];
 }
 
 export interface LyricData {
@@ -46,6 +55,7 @@ export interface TrackComment {
   content: string;
   likedCount: number;
   timeText?: string;
+  timestampMs?: number;
   isHot?: boolean;
 }
 
@@ -147,6 +157,7 @@ export interface MusicPlugin {
 
   // 核心能力
   search(query: string, page?: number): Promise<MusicItem[]>;
+  searchAlbums?(query: string, page?: number): Promise<PlaylistItem[]>;
   getMediaSource(item: MusicItem, quality?: string): Promise<MediaSourceResult>;
   getLyric(item: MusicItem): Promise<LyricData>;
 
@@ -154,11 +165,16 @@ export interface MusicPlugin {
   getUserPlaylists?(): Promise<PlaylistItem[]>;
   getPlaylistTracks?(playlistId: string, page?: number): Promise<MusicItem[]>;
 
-  // 个性化推荐能力（可选实现：日推 30 首、每日刷歌电台流、电台分类列表、红心/心动推荐、加入/移出我喜欢）
+  // 个性化推荐能力（可选实现：日推 30 首、每日刷歌电台流、电台分类列表、红心/心动推荐、相似推荐、加入/移出我喜欢）
   getDailyRecommendTracks?(): Promise<MusicItem[]>;
-  getDailySwipeTracks?(firstPlay?: boolean, stationId?: string): Promise<MusicItem[]>;
+  getDailySwipeTracks?(
+    firstPlay?: boolean,
+    stationId?: string,
+    swipeContext?: DailySwipeContext
+  ): Promise<MusicItem[]>;
   getDailySwipeCategories?(): Promise<RadioCategoryGroup[]>;
   getHeartRecommendTracks?(): Promise<MusicItem[]>;
+  getSimilarTracks?(item: MusicItem): Promise<MusicItem[]>;
   toggleFavoriteTrack?(item: MusicItem, like: boolean): Promise<boolean>;
 
   // 评论区与 MV 链接（可选实现）

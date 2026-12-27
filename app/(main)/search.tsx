@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Platform,
   Pressable,
@@ -13,16 +14,23 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FramelessButton } from '@/components/common/FramelessButton';
+import { PlaylistCard } from '@/components/music/PlaylistCard';
 import { TrackRow } from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { useResponsive } from '@/hooks/useResponsive';
+import {
+  buildPlaylistKey,
+  buildTrackFavoriteKey,
+  supportsRemoteFavorite,
+  useLibraryStore,
+} from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
-import type { MusicItem } from '@/types/plugin';
+import type { MusicItem, PlaylistItem } from '@/types/plugin';
 import {
   sortTracks,
   type TrackSortDirection,
@@ -54,6 +62,38 @@ export default function SearchScreen() {
   const status = usePlayerStore((s) => s.status);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
+  const playlists = useLibraryStore((s) => s.playlists);
+  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
+  const favoriteOverrides = useLibraryStore((s) => s.favoriteOverrides);
+  const favoriteBusyMap = useLibraryStore((s) => s.favoriteBusyMap);
+  const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
+
+  const favoriteKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const pl of playlists) {
+      if (pl.category !== 'favorite') continue;
+      const list = tracksByKey[buildPlaylistKey(pl.pluginId, pl.id)];
+      if (!list) continue;
+      for (const t of list) {
+        set.add(buildTrackFavoriteKey(t));
+      }
+    }
+    for (const [k, v] of Object.entries(favoriteOverrides)) {
+      if (v) set.add(k);
+      else set.delete(k);
+    }
+    return set;
+  }, [playlists, tracksByKey, favoriteOverrides]);
+
+  const handleToggleFavorite = useCallback(
+    async (item: MusicItem) => {
+      const res = await toggleTrackFavorite(item);
+      if (!res.ok && res.message) {
+        Alert.alert('收藏失败', res.message);
+      }
+    },
+    [toggleTrackFavorite]
+  );
 
   const enabledPlugins = useMemo(
     () => plugins.filter((p) => p.enabled),
@@ -69,8 +109,10 @@ export default function SearchScreen() {
   }, [plugins]);
 
   const [selectedPluginId, setSelectedPluginId] = useState<string>('all');
+  const [searchMode, setSearchMode] = useState<'song' | 'album'>('song');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MusicItem[]>([]);
+  const [albumResults, setAlbumResults] = useState<PlaylistItem[]>([]);
   const [sortMode, setSortMode] = useState<TrackSortMode>('default');
   const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
   const [searching, setSearching] = useState(false);
@@ -91,11 +133,35 @@ export default function SearchScreen() {
     []
   );
 
-  const runSearch = async (keyword = query, targetPlugin = selectedPluginId) => {
+  const runSearch = async (
+    keyword = query,
+    targetPlugin = selectedPluginId,
+    targetMode: 'song' | 'album' = searchMode
+  ) => {
     const seq = ++searchSeqRef.current;
     setSearching(true);
     setHasSearched(true);
     setSearchErrors([]);
+
+    if (targetMode === 'album') {
+      if (targetPlugin === 'all') {
+        const { items, errors } = await pluginManager.searchAllEnabledAlbums(keyword);
+        syncFromManager();
+        if (seq !== searchSeqRef.current) return;
+        setAlbumResults(items);
+        setSearchErrors(errors);
+      } else {
+        const res = await pluginManager.safeSearchAlbums(targetPlugin, keyword);
+        syncFromManager();
+        if (seq !== searchSeqRef.current) return;
+        setAlbumResults(res.ok && res.data ? res.data : []);
+        setSearchErrors(
+          res.ok || !res.error ? [] : [{ pluginId: targetPlugin, error: res.error }]
+        );
+      }
+      setSearching(false);
+      return;
+    }
 
     if (targetPlugin === 'all') {
       const { items, errors } = await pluginManager.searchAllEnabled(keyword);
@@ -116,6 +182,34 @@ export default function SearchScreen() {
     setSearching(false);
   };
 
+  const openAlbumPlaylist = useCallback(
+    (album: PlaylistItem) => {
+      router.push({
+        pathname: '/playlist/[id]',
+        params: {
+          id: album.id,
+          pluginId: album.pluginId,
+          name: album.name,
+          coverUrl: album.coverUrl ?? '',
+          description: album.description ?? '',
+        },
+      });
+    },
+    [router]
+  );
+
+  const renderAlbumItem = useCallback(
+    ({ item }: { item: PlaylistItem }) => (
+      <PlaylistCard
+        playlist={item}
+        pluginName={pluginNameMap[item.pluginId] ?? item.pluginId}
+        compact={!isTablet}
+        onPress={() => openAlbumPlaylist(item)}
+      />
+    ),
+    [pluginNameMap, isTablet, openAlbumPlaylist]
+  );
+
   useEffect(() => {
     const incoming = typeof params.q === 'string' ? params.q.trim() : '';
     if (!incoming || incoming === lastAppliedParamRef.current) return;
@@ -129,6 +223,8 @@ export default function SearchScreen() {
     ({ item, index }: { item: MusicItem; index: number }) => {
       const isActive =
         currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
+      const tKey = buildTrackFavoriteKey(item);
+      const canFav = supportsRemoteFavorite(item.pluginId);
       return (
         <TrackRow
           track={item}
@@ -136,6 +232,9 @@ export default function SearchScreen() {
           isActive={isActive}
           isPlaying={isActive && status === 'playing'}
           pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
+          isFavorite={canFav && favoriteKeySet.has(tKey)}
+          favoriteBusy={Boolean(favoriteBusyMap[tKey])}
+          onToggleFavorite={canFav ? () => void handleToggleFavorite(item) : undefined}
           onPress={() => {
             void playTrack(item, sortedResults);
             router.push('/player');
@@ -144,7 +243,19 @@ export default function SearchScreen() {
         />
       );
     },
-    [currentTrack?.id, currentTrack?.pluginId, status, pluginNameMap, playTrack, sortedResults, router, addToQueue]
+    [
+      currentTrack?.id,
+      currentTrack?.pluginId,
+      status,
+      pluginNameMap,
+      favoriteKeySet,
+      favoriteBusyMap,
+      handleToggleFavorite,
+      playTrack,
+      sortedResults,
+      router,
+      addToQueue,
+    ]
   );
 
   return (
@@ -175,6 +286,32 @@ export default function SearchScreen() {
           </Text>
         </View>
 
+        {/* 搜索类型切换：单曲 / 专辑 */}
+        <View style={styles.modeSwitchRow}>
+          <FramelessButton
+            label="单曲"
+            icon="musical-notes-outline"
+            size="sm"
+            active={searchMode === 'song'}
+            onPress={() => {
+              if (searchMode === 'song') return;
+              setSearchMode('song');
+              if (query.trim()) void runSearch(query, selectedPluginId, 'song');
+            }}
+          />
+          <FramelessButton
+            label="专辑"
+            icon="disc-outline"
+            size="sm"
+            active={searchMode === 'album'}
+            onPress={() => {
+              if (searchMode === 'album') return;
+              setSearchMode('album');
+              if (query.trim()) void runSearch(query, selectedPluginId, 'album');
+            }}
+          />
+        </View>
+
         {/* 无框静息、选中显色：与左侧导航栏同一套视觉语言 */}
         <ScrollView
           horizontal
@@ -186,7 +323,7 @@ export default function SearchScreen() {
             active={selectedPluginId === 'all'}
             onPress={() => {
               setSelectedPluginId('all');
-              if (hasSearched) void runSearch(query, 'all');
+              if (hasSearched) void runSearch(query, 'all', searchMode);
             }}
           />
 
@@ -197,7 +334,7 @@ export default function SearchScreen() {
               active={selectedPluginId === plugin.id}
               onPress={() => {
                 setSelectedPluginId(plugin.id);
-                if (hasSearched) void runSearch(query, plugin.id);
+                if (hasSearched) void runSearch(query, plugin.id, searchMode);
               }}
             />
           ))}
@@ -214,10 +351,14 @@ export default function SearchScreen() {
             style={[styles.searchInput, { color: colors.textPrimary }]}
             value={query}
             onChangeText={setQuery}
-            placeholder="输入歌名、歌手或专辑名搜索..."
+            placeholder={
+              searchMode === 'album'
+                ? '输入专辑名或歌手名搜索专辑...'
+                : '输入歌名、歌手或专辑名搜索...'
+            }
             placeholderTextColor={colors.textMuted}
             returnKeyType="search"
-            onSubmitEditing={() => void runSearch()}
+            onSubmitEditing={() => void runSearch(query, selectedPluginId, searchMode)}
           />
           {query.length > 0 ? (
             <Pressable onPress={() => setQuery('')} hitSlop={8}>
@@ -227,7 +368,7 @@ export default function SearchScreen() {
           <FramelessButton
             label="搜索"
             active
-            onPress={() => void runSearch()}
+            onPress={() => void runSearch(query, selectedPluginId, searchMode)}
           />
         </View>
 
@@ -243,7 +384,7 @@ export default function SearchScreen() {
               active={query.trim().toLowerCase() === kw.toLowerCase()}
               onPress={() => {
                 setQuery(kw);
-                void runSearch(kw, selectedPluginId);
+                void runSearch(kw, selectedPluginId, searchMode);
               }}
             />
           ))}
@@ -258,7 +399,7 @@ export default function SearchScreen() {
           </View>
         ) : null}
 
-        {results.length > 0 ? (
+        {searchMode === 'song' && results.length > 0 ? (
           <TrackSortBar
             mode={sortMode}
             direction={sortDirection}
@@ -266,54 +407,108 @@ export default function SearchScreen() {
             compact={!isTablet}
             rightText={`共 ${sortedResults.length} 首`}
           />
+        ) : searchMode === 'album' && albumResults.length > 0 ? (
+          <Text style={[styles.albumCountText, { color: colors.textMuted }]}>
+            共找到 {albumResults.length} 张专辑 · 点击进入查看全部曲目
+          </Text>
         ) : null}
       </View>
 
-      <FlatList
-        data={sortedResults}
-        keyExtractor={(item) => `${item.pluginId}-${item.id}`}
-        contentContainerStyle={[
-          styles.listContent,
-          !isTablet && styles.listContentCompact,
-        ]}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={12}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android'}
-        ItemSeparatorComponent={SearchListSeparator}
-        ListEmptyComponent={
-          searching ? (
-            <View style={commonStyles.emptyState}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-                正在向音源插件查询...
-              </Text>
-            </View>
-          ) : hasSearched ? (
-            <View style={commonStyles.emptyState}>
-              <Ionicons name="search-outline" size={32} color={colors.textMuted} />
-              <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
-                未找到匹配曲目
-              </Text>
-              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-                换个关键词试试，或点击上方快速试搜
-              </Text>
-            </View>
-          ) : (
-            <View style={commonStyles.emptyState}>
-              <Ionicons name="sparkles-outline" size={30} color={colors.textMuted} />
-              <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
-                无边界跨插件搜歌
-              </Text>
-              <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
-                输入歌名、歌手或专辑名，即可跨已启用音源一键检索
-              </Text>
-            </View>
-          )
-        }
-        renderItem={renderSearchItem}
-      />
+      {searchMode === 'album' ? (
+        <FlatList
+          key="album-search-list"
+          data={albumResults}
+          keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+          contentContainerStyle={[
+            styles.listContent,
+            !isTablet && styles.listContentCompact,
+          ]}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ItemSeparatorComponent={SearchListSeparator}
+          ListEmptyComponent={
+            searching ? (
+              <View style={commonStyles.emptyState}>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  正在向音源插件检索专辑...
+                </Text>
+              </View>
+            ) : hasSearched ? (
+              <View style={commonStyles.emptyState}>
+                <Ionicons name="disc-outline" size={32} color={colors.textMuted} />
+                <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                  未找到匹配专辑
+                </Text>
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  换个专辑名或歌手名试试
+                </Text>
+              </View>
+            ) : (
+              <View style={commonStyles.emptyState}>
+                <Ionicons name="disc-outline" size={30} color={colors.textMuted} />
+                <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                  跨平台搜索专辑
+                </Text>
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  支持 QQ 音乐、网易云音乐与酷狗音乐专辑检索，点开即播整张专辑
+                </Text>
+              </View>
+            )
+          }
+          renderItem={renderAlbumItem}
+        />
+      ) : (
+        <FlatList
+          key="song-search-list"
+          data={sortedResults}
+          keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+          contentContainerStyle={[
+            styles.listContent,
+            !isTablet && styles.listContentCompact,
+          ]}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ItemSeparatorComponent={SearchListSeparator}
+          ListEmptyComponent={
+            searching ? (
+              <View style={commonStyles.emptyState}>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  正在向音源插件查询...
+                </Text>
+              </View>
+            ) : hasSearched ? (
+              <View style={commonStyles.emptyState}>
+                <Ionicons name="search-outline" size={32} color={colors.textMuted} />
+                <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                  未找到匹配曲目
+                </Text>
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  换个关键词试试，或点击上方快速试搜
+                </Text>
+              </View>
+            ) : (
+              <View style={commonStyles.emptyState}>
+                <Ionicons name="sparkles-outline" size={30} color={colors.textMuted} />
+                <Text style={[commonStyles.emptyTitle, { color: colors.textSecondary }]}>
+                  无边界跨插件搜歌
+                </Text>
+                <Text style={[commonStyles.emptySubtitle, { color: colors.textMuted }]}>
+                  输入歌名、歌手或专辑名，即可跨已启用音源一键检索
+                </Text>
+              </View>
+            )
+          }
+          renderItem={renderSearchItem}
+        />
+      )}
     </View>
   );
 }
@@ -342,6 +537,14 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     gap: 4,
+  },
+  modeSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  albumCountText: {
+    ...theme.typography.caption,
   },
   searchBar: {
     flexDirection: 'row',

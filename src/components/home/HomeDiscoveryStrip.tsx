@@ -97,6 +97,7 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
 export interface HomeDiscoveryStripProps {
   showQq: boolean;
   showNetease: boolean;
+  showKugou?: boolean;
   isTablet: boolean;
   todayDateLabel: string;
   onOpenQqDaily30: () => void;
@@ -105,16 +106,20 @@ export interface HomeDiscoveryStripProps {
   onOpenNeteaseDailySwipe: () => void;
   onOpenNeteaseHeart: () => void;
   onOpenNeteaseHeartSwipe: () => void;
+  onOpenKugouDaily30?: () => void;
+  onOpenKugouDailySwipe?: () => void;
 }
 
 /**
  * 首页专属发现入口条（无边框渐变卡）：
  * - QQ 音乐：每日推荐 30 首 + 多分类每日刷歌
  * - 网易云音乐：每日推荐 30 首 + 日推刷歌（私人漫游） + 红心推荐（心动模式 / 心动刷歌）
+ * - 酷狗音乐（登录后切换至酷狗时呈现）：每日推荐 30 首 + 每日刷歌
  */
 export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
   showQq,
   showNetease,
+  showKugou = false,
   isTablet,
   todayDateLabel,
   onOpenQqDaily30,
@@ -123,10 +128,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
   onOpenNeteaseDailySwipe,
   onOpenNeteaseHeart,
   onOpenNeteaseHeartSwipe,
+  onOpenKugouDaily30,
+  onOpenKugouDailySwipe,
 }: HomeDiscoveryStripProps) {
   const { colors } = useAppTheme();
 
-  if (!showQq && !showNetease) return null;
+  if (!showQq && !showNetease && !showKugou) return null;
 
   const heartSwipeButton = (
     <Pressable
@@ -258,6 +265,43 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               style={[styles.cardCompact, styles.compactHeartCard]}
             />
           ) : null}
+        </View>
+      ) : null}
+
+      {showKugou && onOpenKugouDaily30 && onOpenKugouDailySwipe ? (
+        <View style={styles.row}>
+          <DiscoveryCard
+            colorsGradient={
+              colors.isDark
+                ? ['rgba(14, 165, 233, 0.34)', 'rgba(30, 58, 138, 0.50)']
+                : ['rgba(14, 165, 233, 0.16)', 'rgba(59, 130, 246, 0.10)']
+            }
+            badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(2, 132, 199, 0.14)'}
+            badgeIcon="sparkles"
+            badgeIconColor={colors.isDark ? '#7DD3FC' : '#0284C7'}
+            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
+            badgeTextColor={colors.isDark ? '#E0F2FE' : '#0369A1'}
+            title="每日推荐 30 首"
+            subtitle={isTablet ? '酷狗音乐个性化日推 · 3D 专辑与列表畅听' : '酷狗专属日推'}
+            onPress={onOpenKugouDaily30}
+            style={!isTablet && styles.cardCompact}
+          />
+          <DiscoveryCard
+            colorsGradient={
+              colors.isDark
+                ? ['rgba(16, 185, 129, 0.30)', 'rgba(6, 78, 59, 0.46)']
+                : ['rgba(16, 185, 129, 0.14)', 'rgba(20, 184, 166, 0.10)']
+            }
+            badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(5, 150, 105, 0.14)'}
+            badgeIcon="radio"
+            badgeIconColor={colors.isDark ? '#6EE7B7' : '#059669'}
+            badgeText={isTablet ? 'DAILY SWIPE · 酷狗' : '酷狗刷歌'}
+            badgeTextColor={colors.isDark ? '#D1FAE5' : '#047857'}
+            title="每日刷歌"
+            subtitle="上滑无限刷歌"
+            onPress={onOpenKugouDailySwipe}
+            style={!isTablet && styles.cardCompact}
+          />
         </View>
       ) : null}
     </>

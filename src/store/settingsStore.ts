@@ -13,6 +13,8 @@ interface SettingsStoreState extends PersistedSettingsState {
   toggleRomanization: () => Promise<void>;
   setPlayMode: (mode: PlayMode) => Promise<void>;
   setPreferredQuality: (quality: 'standard' | 'high' | 'lossless') => Promise<void>;
+  setLyricOffsetMs: (offsetMs: number) => Promise<void>;
+  adjustLyricOffsetMs: (deltaMs: number) => Promise<void>;
   setThemePalette: (palette: ThemePaletteId) => Promise<void>;
   setAccentTone: (tone: AccentToneId) => Promise<void>;
   setCustomAccentHex: (hex: string | undefined) => Promise<void>;
@@ -36,6 +38,7 @@ function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
     showRomanization: state.showRomanization,
     playMode: state.playMode,
     preferredQuality: state.preferredQuality,
+    lyricOffsetMs: state.lyricOffsetMs,
     themePalette: state.themePalette,
     accentTone: state.accentTone,
     customAccentHex: state.customAccentHex,
@@ -101,6 +104,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     showRomanization: false,
     playMode: 'sequence',
     preferredQuality: 'high',
+    lyricOffsetMs: 0,
     themePalette: 'obsidian',
     accentTone: 'default',
     customAccentHex: undefined,
@@ -156,6 +160,17 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       if (get().preferredQuality === preferredQuality) return;
       set({ preferredQuality });
       await flushSave();
+    },
+
+    setLyricOffsetMs: async (offsetMs) => {
+      const clamped = Math.max(-5000, Math.min(5000, Math.round(offsetMs / 100) * 100));
+      if (get().lyricOffsetMs === clamped) return;
+      set({ lyricOffsetMs: clamped });
+      await flushSave();
+    },
+
+    adjustLyricOffsetMs: async (deltaMs) => {
+      await get().setLyricOffsetMs(get().lyricOffsetMs + deltaMs);
     },
 
     setThemePalette: async (themePalette) => {

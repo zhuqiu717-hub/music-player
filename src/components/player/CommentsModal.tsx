@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -18,6 +18,7 @@ import { pluginManager } from '@/core/plugin/PluginManager';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { MusicItem, TrackComment } from '@/types/plugin';
+import { sortComments, type CommentSortMode } from '@/utils/commentSort';
 
 interface CommentsModalProps {
   visible: boolean;
@@ -37,6 +38,7 @@ export const CommentsModal = React.memo(function CommentsModal({
   const { height: windowHeight } = useWindowDimensions();
   const fontScale = useFontScale();
   const [comments, setComments] = useState<TrackComment[]>([]);
+  const [sortMode, setSortMode] = useState<CommentSortMode>('hot');
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -44,7 +46,19 @@ export const CommentsModal = React.memo(function CommentsModal({
   const slideDist = Math.max(480, Math.round(windowHeight * 0.85));
   const backdropAnim = useRef(new Animated.Value(0)).current;
   const sheetY = useRef(new Animated.Value(slideDist)).current;
+  const listRef = useRef<FlatList<TrackComment>>(null);
   const closingRef = useRef(false);
+
+  const sortedComments = useMemo(
+    () => sortComments(comments, sortMode),
+    [comments, sortMode]
+  );
+
+  const handleSelectSort = (nextMode: CommentSortMode) => {
+    if (nextMode === sortMode) return;
+    setSortMode(nextMode);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  };
 
   const trackId = track?.id ?? '';
   const trackPluginId = track?.pluginId ?? '';
@@ -155,6 +169,58 @@ export const CommentsModal = React.memo(function CommentsModal({
             </Pressable>
           </View>
 
+          {!loading && comments.length > 0 ? (
+            <View style={styles.sortRow}>
+              <Text style={styles.sortCountText}>共 {comments.length} 条评论</Text>
+              <View style={styles.sortSegment}>
+                <Pressable
+                  onPress={() => handleSelectSort('hot')}
+                  style={[
+                    styles.sortChip,
+                    sortMode === 'hot' && styles.sortChipActive,
+                  ]}
+                  accessibilityLabel="按热度排序"
+                >
+                  <Ionicons
+                    name="flame-outline"
+                    size={13}
+                    color={sortMode === 'hot' ? '#FFFFFF' : 'rgba(255,255,255,0.56)'}
+                  />
+                  <Text
+                    style={[
+                      styles.sortChipText,
+                      sortMode === 'hot' && styles.sortChipTextActive,
+                    ]}
+                  >
+                    按热度
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => handleSelectSort('time')}
+                  style={[
+                    styles.sortChip,
+                    sortMode === 'time' && styles.sortChipActive,
+                  ]}
+                  accessibilityLabel="按时间排序"
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={13}
+                    color={sortMode === 'time' ? '#FFFFFF' : 'rgba(255,255,255,0.56)'}
+                  />
+                  <Text
+                    style={[
+                      styles.sortChipText,
+                      sortMode === 'time' && styles.sortChipTextActive,
+                    ]}
+                  >
+                    按时间
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           {loading ? (
             <View style={styles.centerBox}>
               <ActivityIndicator color="#FFFFFF" />
@@ -181,7 +247,8 @@ export const CommentsModal = React.memo(function CommentsModal({
             </View>
           ) : (
             <FlatList
-              data={comments}
+              ref={listRef}
+              data={sortedComments}
               keyExtractor={(item) => item.id}
               showsVerticalScrollIndicator={false}
               initialNumToRender={10}
@@ -288,6 +355,44 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
+  sortCountText: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.52)',
+    fontVariant: ['tabular-nums'],
+  },
+  sortSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 3,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  sortChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+  },
+  sortChipActive: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  sortChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.58)',
+  },
+  sortChipTextActive: {
+    color: '#FFFFFF',
   },
   centerBox: {
     paddingVertical: 54,

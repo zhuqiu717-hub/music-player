@@ -1,4 +1,5 @@
 import type {
+  DailySwipeContext,
   InstalledPluginRecord,
   LyricData,
   MediaSourceResult,
@@ -377,6 +378,42 @@ export class PluginManager {
     return { items, errors };
   }
 
+  async safeSearchAlbums(
+    pluginId: string,
+    query: string,
+    page = 1
+  ): Promise<SafePluginCallResult<PlaylistItem[]>> {
+    return this.runIsolated(pluginId, 'searchAlbums', async (plugin) => {
+      if (typeof plugin.searchAlbums !== 'function') return [];
+      const res = await plugin.searchAlbums(query, page);
+      if (!Array.isArray(res)) return [];
+      return res.map((album) => ({ ...album, pluginId: album.pluginId || plugin.id }));
+    });
+  }
+
+  async searchAllEnabledAlbums(
+    query: string,
+    page = 1
+  ): Promise<{ items: PlaylistItem[]; errors: Array<{ pluginId: string; error: string }> }> {
+    const enabled = this.getEnabledRecords();
+    const results = await Promise.all(
+      enabled.map((record) => this.safeSearchAlbums(record.id, query, page))
+    );
+
+    const items: PlaylistItem[] = [];
+    const errors: Array<{ pluginId: string; error: string }> = [];
+
+    for (const res of results) {
+      if (res.ok && res.data) {
+        items.push(...res.data);
+      } else if (res.error) {
+        errors.push({ pluginId: res.pluginId, error: res.error });
+      }
+    }
+
+    return { items, errors };
+  }
+
   private coalescedRead<T>(
     key: string,
     factory: () => Promise<SafePluginCallResult<T>>
@@ -501,13 +538,14 @@ export class PluginManager {
   async safeGetDailySwipeTracks(
     pluginId: string,
     firstPlay = true,
-    stationId?: string
+    stationId?: string,
+    swipeContext?: DailySwipeContext
   ): Promise<SafePluginCallResult<MusicItem[]>> {
     return this.runIsolated(pluginId, 'getDailySwipeTracks', async (plugin) => {
       if (typeof plugin.getDailySwipeTracks !== 'function') {
         return [];
       }
-      const tracks = await plugin.getDailySwipeTracks(firstPlay, stationId);
+      const tracks = await plugin.getDailySwipeTracks(firstPlay, stationId, swipeContext);
       if (!Array.isArray(tracks)) return [];
       return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
     });
@@ -535,6 +573,19 @@ export class PluginManager {
       const tracks = await plugin.getHeartRecommendTracks();
       if (!Array.isArray(tracks)) return [];
       return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
+    });
+  }
+
+  async safeGetSimilarTracks(
+    item: MusicItem
+  ): Promise<SafePluginCallResult<MusicItem[]>> {
+    return this.runIsolated(item.pluginId, 'getSimilarTracks', async (plugin) => {
+      if (typeof plugin.getSimilarTracks !== 'function') {
+        return [];
+      }
+      const tracks = await plugin.getSimilarTracks(item);
+      if (!Array.isArray(tracks)) return [];
+      return tracks.map((track) => ({ ...track, pluginId: track.pluginId || plugin.id }));
     });
   }
 

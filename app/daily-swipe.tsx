@@ -20,6 +20,7 @@ import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { MiniLiveEqualizer } from '@/components/music/MiniLiveEqualizer';
 import { SpotlightRollingLyrics } from '@/components/music/SpotlightRollingLyrics';
+import { KUGOU_DIRECT_PLUGIN_ID } from '@/core/plugin/kugouDirectPlugin';
 import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import {
@@ -31,6 +32,10 @@ import { useResponsive } from '@/hooks/useResponsive';
 import { setKeepScreenOn } from '@/services/audio/androidMediaNotification';
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
+import {
+  buildFeedbackTrackKey,
+  useRecommendationFeedbackStore,
+} from '@/store/recommendationFeedbackStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
@@ -43,6 +48,22 @@ import { useArtworkPalette } from '@/utils/artworkColor';
 
 const QQ_SWIPE_STATS_STORAGE_KEY = '@tablet_music/qq_daily_swipe_stats_v1';
 const NETEASE_SWIPE_STATS_STORAGE_KEY = '@tablet_music/netease_daily_swipe_stats_v1';
+const KUGOU_SWIPE_STATS_STORAGE_KEY = '@tablet_music/kugou_daily_swipe_stats_v1';
+
+// 手机端 QQ 音乐推歌顶部快捷模式栏（一键直达常用场景与曲风，点「全部分类」展开 9 大分类百余电台）
+const QQ_MOBILE_QUICK_STATIONS: RadioStationItem[] = [
+  { id: '99', title: '猜你喜欢', groupName: '推荐模式' },
+  { id: '101', title: '随心听', groupName: '推荐模式' },
+  { id: '199', title: '热歌', groupName: '推荐模式' },
+  { id: '126', title: '新歌', groupName: '推荐模式' },
+  { id: '127', title: '经典怀旧', groupName: '推荐模式' },
+  { id: '217', title: '治愈', groupName: '心情' },
+  { id: '368', title: '睡前', groupName: '场景' },
+  { id: '347', title: '车载', groupName: '场景' },
+  { id: '100', title: '跑步', groupName: '场景' },
+  { id: '119', title: '粤语', groupName: '语种' },
+  { id: '444', title: '欧美流行', groupName: '流派' },
+];
 
 interface DailySwipeStats {
   date: string;
@@ -73,10 +94,13 @@ export default function DailySwipeScreen() {
   const sourcePluginId =
     params.pluginId === NETEASE_DIRECT_PLUGIN_ID
       ? NETEASE_DIRECT_PLUGIN_ID
-      : QQ_DIRECT_PLUGIN_ID;
+      : params.pluginId === KUGOU_DIRECT_PLUGIN_ID
+        ? KUGOU_DIRECT_PLUGIN_ID
+        : QQ_DIRECT_PLUGIN_ID;
   const isNetease = sourcePluginId === NETEASE_DIRECT_PLUGIN_ID;
+  const isKugou = sourcePluginId === KUGOU_DIRECT_PLUGIN_ID;
   const isHeartMode = isNetease && params.mode === 'heart';
-  const supportsCategories = !isNetease;
+  const supportsCategories = sourcePluginId === QQ_DIRECT_PLUGIN_ID;
 
   const [radioGroups, setRadioGroups] = useState<RadioCategoryGroup[]>([]);
   const [activeStationId, setActiveStationId] = useState<string>(
@@ -90,22 +114,30 @@ export default function DailySwipeScreen() {
 
   const statsStorageKey = isNetease
     ? NETEASE_SWIPE_STATS_STORAGE_KEY
-    : QQ_SWIPE_STATS_STORAGE_KEY;
+    : isKugou
+      ? KUGOU_SWIPE_STATS_STORAGE_KEY
+      : QQ_SWIPE_STATS_STORAGE_KEY;
   const headerBadgeTitle = isHeartMode
     ? '网易云音乐 · 红心推荐'
     : isNetease
       ? '网易云音乐 · 日推漫游'
-      : `QQ 音乐 · ${activeStationTitle}`;
+      : isKugou
+        ? '酷狗音乐 · 每日刷歌'
+        : `QQ 音乐 · ${activeStationTitle}`;
   const loadingTitle = isHeartMode
     ? '正在开启网易云红心心动模式…'
     : isNetease
       ? '正在开启网易云日推漫游电台…'
-      : `正在开启「${activeStationTitle}」刷歌电台…`;
+      : isKugou
+        ? '正在开启酷狗每日刷歌电台…'
+        : `正在开启「${activeStationTitle}」刷歌电台…`;
   const loadingSubtitle = isHeartMode
     ? '根据你的红心收藏实时编排心动推荐曲目流'
     : isNetease
       ? '根据你的网易云口味实时拉取私人漫游与日推曲目'
-      : '正在实时拉取该分类下的精选曲目流';
+      : isKugou
+        ? '根据酷狗每日推荐曲库为你随机编排刷歌流'
+        : '正在实时拉取该分类下的精选曲目流';
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
@@ -118,6 +150,16 @@ export default function DailySwipeScreen() {
   const applyLocalFavoriteToggle = useLibraryStore(
     (s) => s.applyLocalFavoriteToggle
   );
+  const hydrateFeedback = useRecommendationFeedbackStore((s) => s.hydrate);
+  const recordDislike = useRecommendationFeedbackStore((s) => s.recordDislike);
+  const recordQuickSkip = useRecommendationFeedbackStore((s) => s.recordQuickSkip);
+  const recordPositiveSeed = useRecommendationFeedbackStore(
+    (s) => s.recordPositiveSeed
+  );
+
+  useEffect(() => {
+    void hydrateFeedback();
+  }, [hydrateFeedback]);
 
   const platformFavoritePlaylist = useMemo(
     () =>
@@ -168,6 +210,12 @@ export default function DailySwipeScreen() {
   const loadingMoreRef = useRef(false);
   const loadSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const trackStartedAtRef = useRef<number>(0);
+  const pendingAutoAdvanceRef = useRef(false);
+  const brushedIdsRef = useRef<string[]>([]);
+  brushedIdsRef.current = brushedIds;
+  const favoriteTracksRef = useRef<MusicItem[]>([]);
+  favoriteTracksRef.current = favoriteTracks;
 
   const cardTranslateY = useRef(new Animated.Value(0)).current;
   const cardOpacity = useRef(new Animated.Value(1)).current;
@@ -262,6 +310,7 @@ export default function DailySwipeScreen() {
     (list: MusicItem[], idx: number) => {
       const target = list[idx];
       if (!target) return;
+      trackStartedAtRef.current = Date.now();
       recordBrushedTrack(target);
       void playTrack(target, list);
     },
@@ -317,12 +366,22 @@ export default function DailySwipeScreen() {
       }
 
       try {
+        const fbState = useRecommendationFeedbackStore.getState();
+        const swipeContext = {
+          positiveSeedTracks: [
+            ...fbState.positiveSeeds.filter((s) => s.pluginId === sourcePluginId),
+            ...favoriteTracksRef.current.slice(0, 6),
+          ].slice(0, 12),
+          dislikedTrackIds: fbState.dislikedTrackKeys,
+          recentTrackIds: brushedIdsRef.current.slice(-120),
+        };
         const res = isHeartMode
           ? await pluginManager.safeGetHeartRecommendTracks(sourcePluginId)
           : await pluginManager.safeGetDailySwipeTracks(
               sourcePluginId,
               reset,
-              supportsCategories ? targetStationId : undefined
+              supportsCategories ? targetStationId : undefined,
+              swipeContext
             );
         if (seq !== loadSeqRef.current) return;
         if (!res.ok || !res.data || res.data.length === 0) {
@@ -339,19 +398,80 @@ export default function DailySwipeScreen() {
           return;
         }
 
+        const recentSet = new Set(brushedIdsRef.current);
+        const rankedData = fbState.filterAndRankTracks(res.data, recentSet);
+        const usableData = rankedData.length > 0 ? rankedData : res.data;
+
         if (reset) {
-          const freshList = res.data;
+          pendingAutoAdvanceRef.current = false;
+          const freshList = usableData;
           setTracks(freshList);
           setActiveIndex(0);
           startPlayingTrackAt(freshList, 0);
         } else {
-          setTracks((prev) => {
-            const seen = new Set(prev.map((t) => `${t.pluginId}::${t.id}`));
-            const uniqueNew = res.data!.filter(
-              (t) => !seen.has(`${t.pluginId}::${t.id}`)
+          const prevList = tracksRef.current;
+          const seen = new Set(prevList.map((t) => `${t.pluginId}::${t.id}`));
+          let uniqueNew = usableData.filter(
+            (t) => !seen.has(`${t.pluginId}::${t.id}`)
+          );
+
+          // 若本次续拉恰巧全被去重过滤（例如老电台返回重叠批），自动补拉一次避免停滞不刷新
+          if (uniqueNew.length === 0 && !isHeartMode) {
+            const retryRes = await pluginManager.safeGetDailySwipeTracks(
+              sourcePluginId,
+              true,
+              supportsCategories ? targetStationId : undefined,
+              swipeContext
             );
-            return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
-          });
+            if (seq === loadSeqRef.current && retryRes.ok && retryRes.data) {
+              const retryRanked = fbState.filterAndRankTracks(
+                retryRes.data,
+                recentSet
+              );
+              const retryPool = retryRanked.length > 0 ? retryRanked : retryRes.data;
+              uniqueNew = retryPool.filter(
+                (t) => !seen.has(`${t.pluginId}::${t.id}`)
+              );
+            }
+          }
+
+          if (seq !== loadSeqRef.current) return;
+
+          if (uniqueNew.length > 0) {
+            const nextList = [...prevList, ...uniqueNew];
+            setTracks(nextList);
+
+            // 同步扩展播放队列，确保自动播完当前批最后一首时无缝衔接新刷出的推荐歌曲
+            const playerState = usePlayerStore.getState();
+            const playingNow = playerState.currentTrack;
+            if (
+              playingNow &&
+              prevList.some(
+                (t) => t.id === playingNow.id && t.pluginId === playingNow.pluginId
+              )
+            ) {
+              const newPlayIdx = nextList.findIndex(
+                (t) => t.id === playingNow.id && t.pluginId === playingNow.pluginId
+              );
+              if (newPlayIdx >= 0) {
+                usePlayerStore.setState({
+                  queue: nextList,
+                  currentIndex: newPlayIdx,
+                });
+              }
+            }
+
+            if (pendingAutoAdvanceRef.current) {
+              pendingAutoAdvanceRef.current = false;
+              const nextIdx = prevList.length;
+              setActiveIndex(nextIdx);
+              startPlayingTrackAt(nextList, nextIdx);
+            }
+          } else if (pendingAutoAdvanceRef.current) {
+            pendingAutoAdvanceRef.current = false;
+            showToast('暂无更多新推荐，已为你重新换一批');
+            void loadBatch(true, targetStationId);
+          }
         }
       } catch (err) {
         if (seq !== loadSeqRef.current) return;
@@ -398,6 +518,18 @@ export default function DailySwipeScreen() {
   useEffect(() => {
     void loadBatch(true);
   }, [loadBatch]);
+
+  // 接近列表尾部时自动预载下一批推荐，保证连续刷歌与自动连播不断流
+  useEffect(() => {
+    if (
+      !loading &&
+      !loadingMore &&
+      tracks.length > 0 &&
+      activeIndex >= tracks.length - 5
+    ) {
+      void loadBatch(false);
+    }
+  }, [loading, loadingMore, tracks.length, activeIndex, loadBatch]);
 
   // 当播放队列自然播完切到下一首时，刷歌界面同步跟随当前曲目
   useEffect(() => {
@@ -475,13 +607,60 @@ export default function DailySwipeScreen() {
   const handleNextSwipe = useCallback(() => {
     const list = tracksRef.current;
     const idx = activeIndexRef.current;
+    const prevTrack = list[idx];
+    if (prevTrack && trackStartedAtRef.current > 0) {
+      const listenedMs = Date.now() - trackStartedAtRef.current;
+      if (listenedMs < 6000) {
+        recordQuickSkip(prevTrack);
+      } else if (listenedMs >= 25000) {
+        recordPositiveSeed(prevTrack);
+      }
+    }
     if (idx + 1 < list.length) {
       transitionToIndex(idx + 1, 'next');
     } else if (!loadingMoreRef.current) {
+      pendingAutoAdvanceRef.current = true;
       showToast('正在加载下一批推荐歌曲…');
       void loadBatch(false);
+    } else {
+      pendingAutoAdvanceRef.current = true;
     }
-  }, [transitionToIndex, loadBatch, showToast]);
+  }, [transitionToIndex, loadBatch, showToast, recordQuickSkip, recordPositiveSeed]);
+
+  const handleDislikeTrack = useCallback(() => {
+    const list = tracksRef.current;
+    const idx = activeIndexRef.current;
+    const target = list[idx];
+    if (!target) return;
+
+    recordDislike(target);
+    showToast(`已标记不喜欢，减少推荐「${target.artist}」相关歌曲`);
+
+    const targetKey = buildFeedbackTrackKey(target);
+    const fbState = useRecommendationFeedbackStore.getState();
+    const playedPrefix = list.slice(0, idx);
+    const upcomingRaw = list.slice(idx + 1).filter(
+      (item) => buildFeedbackTrackKey(item) !== targetKey
+    );
+    const upcomingFiltered = fbState.filterAndRankTracks(upcomingRaw);
+    const nextList = [...playedPrefix, ...upcomingFiltered];
+
+    setTracks(nextList);
+    if (idx < nextList.length) {
+      setActiveIndex(idx);
+      startPlayingTrackAt(nextList, idx);
+      if (idx >= nextList.length - 4) {
+        void loadBatch(false);
+      }
+    } else if (nextList.length > 0) {
+      const lastIdx = nextList.length - 1;
+      setActiveIndex(lastIdx);
+      startPlayingTrackAt(nextList, lastIdx);
+      void loadBatch(false);
+    } else {
+      void loadBatch(true);
+    }
+  }, [recordDislike, showToast, startPlayingTrackAt, loadBatch]);
 
   const handlePrevSwipe = useCallback(() => {
     const idx = activeIndexRef.current;
@@ -561,7 +740,28 @@ export default function DailySwipeScreen() {
       }
       setOptimisticLikedMap((prev) => ({ ...prev, [trackKey]: nextLiked }));
       applyLocalFavoriteToggle(activeTrack.pluginId, activeTrack, nextLiked);
-      const platformName = isNetease ? '网易云「我喜欢的音乐」' : 'QQ 音乐「我喜欢」';
+      if (nextLiked) {
+        recordPositiveSeed(activeTrack);
+        // 手机端正向即时反馈：点红心后异步拉取相似歌曲穿插到后续刷歌队列中
+        void pluginManager.safeGetSimilarTracks(activeTrack).then((simRes) => {
+          if (!simRes.ok || !simRes.data || simRes.data.length === 0) return;
+          const fb = useRecommendationFeedbackStore.getState();
+          const rankedSim = fb.filterAndRankTracks(simRes.data).slice(0, 3);
+          if (rankedSim.length === 0) return;
+          setTracks((prev) => {
+            const seen = new Set(prev.map((t) => `${t.pluginId}::${t.id}`));
+            const fresh = rankedSim.filter((t) => !seen.has(`${t.pluginId}::${t.id}`));
+            if (fresh.length === 0) return prev;
+            const insertAt = Math.min(prev.length, activeIndexRef.current + 2);
+            return [...prev.slice(0, insertAt), ...fresh, ...prev.slice(insertAt)];
+          });
+        });
+      }
+      const platformName = isNetease
+        ? '网易云「我喜欢的音乐」'
+        : isKugou
+          ? '酷狗音乐「我喜欢」'
+          : 'QQ 音乐「我喜欢」';
       showToast(
         nextLiked ? `已加入${platformName}` : `已从${platformName}移出`
       );
@@ -573,7 +773,9 @@ export default function DailySwipeScreen() {
     likingBusy,
     isFavoriteTrack,
     applyLocalFavoriteToggle,
+    recordPositiveSeed,
     isNetease,
+    isKugou,
     showToast,
   ]);
 
@@ -674,6 +876,52 @@ export default function DailySwipeScreen() {
           <Text style={styles.topRefreshText}>换一批</Text>
         </Pressable>
       </View>
+
+      {/* 手机端 QQ 音乐推歌快捷分类条（固定高度 flexShrink:0 防 Android 压缩） */}
+      {supportsCategories ? (
+        <View
+          style={[
+            styles.quickCatBarWrap,
+            { paddingHorizontal: Math.max(insets.left + 16, 20) },
+          ]}
+        >
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickCatBarContent}
+          >
+            {QQ_MOBILE_QUICK_STATIONS.map((station) => {
+              const selected = activeStationId === station.id;
+              return (
+                <Pressable
+                  key={station.id}
+                  onPress={() => handleSelectStation(station)}
+                  style={[
+                    styles.quickCatPill,
+                    selected && styles.quickCatPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.quickCatPillText,
+                      selected && styles.quickCatPillTextActive,
+                    ]}
+                  >
+                    {station.title}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={() => setCategoryModalVisible(true)}
+              style={styles.quickCatAllBtn}
+            >
+              <Ionicons name="apps-outline" size={13} color="#FFFFFF" />
+              <Text style={styles.quickCatPillText}>全部</Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      ) : null}
 
       {/* 主刷歌舞台（支持上下手势滑动刷歌） */}
       <View
@@ -862,6 +1110,22 @@ export default function DailySwipeScreen() {
                   <Text style={styles.quickPillText}>
                     {isFavoriteTrack ? '已加入喜欢' : '加入喜欢'}
                   </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleDislikeTrack}
+                  style={({ pressed }) => [
+                    styles.quickPill,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                  accessibilityLabel="不喜欢此歌曲并减少相关推荐"
+                >
+                  <Ionicons
+                    name="thumbs-down-outline"
+                    size={15}
+                    color="rgba(255,255,255,0.86)"
+                  />
+                  <Text style={styles.quickPillText}>不喜欢</Text>
                 </Pressable>
 
                 {supportsCategories && radioGroups.length > 0 ? (
@@ -1480,5 +1744,45 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.56)',
     fontSize: 11,
     fontWeight: '500',
+  },
+  quickCatBarWrap: {
+    height: 38,
+    flexShrink: 0,
+    justifyContent: 'center',
+    zIndex: 12,
+  },
+  quickCatBarContent: {
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 8,
+  },
+  quickCatPill: {
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickCatPillActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+  },
+  quickCatPillText: {
+    color: 'rgba(255, 255, 255, 0.88)',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  quickCatPillTextActive: {
+    color: '#0B101B',
+    fontWeight: '700',
+  },
+  quickCatAllBtn: {
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
   },
 });

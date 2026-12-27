@@ -585,8 +585,19 @@ describe('QQ Music Direct Plugin', () => {
 
     const catsRes = await manager.safeGetDailySwipeCategories(QQ_DIRECT_PLUGIN_ID);
     expect(catsRes.ok).toBe(true);
-    expect(catsRes.data?.map((g) => g.title)).toEqual(['热门', '心情']);
-    expect(catsRes.data?.[1].stations[0]).toMatchObject({
+    expect(catsRes.data?.map((g) => g.title)).toEqual([
+      '推荐模式',
+      '场景',
+      '心情',
+      '语种',
+      '流派',
+      '主题',
+      '年代',
+      '乐器',
+      '厂牌',
+    ]);
+    const moodGroup = catsRes.data?.find((g) => g.title === '心情');
+    expect(moodGroup?.stations.find((s) => s.id === '136')).toMatchObject({
       id: '136',
       title: '忧伤',
       coverUrl: 'https://y.gtimg.cn/radio_136.png',

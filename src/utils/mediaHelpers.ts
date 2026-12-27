@@ -58,5 +58,11 @@ export function getOptimizedCoverUrl(uri: string | undefined, displaySizeDp: num
     return uri.replace(/T002R\d+x\d+M000/i, `T002R${bucket}x${bucket}M000`);
   }
 
+  // 3. 酷狗音乐专辑封面 (imge.kugou.com/stdmusic/400/... 或 {size})
+  if (/kugou\.com\/stdmusic\/(?:\d+|\{size\})\//i.test(uri)) {
+    const bucket = pxNeeded <= 160 ? 150 : pxNeeded <= 320 ? 240 : 400;
+    return uri.replace(/\/stdmusic\/(?:\d+|\{size\})\//i, `/stdmusic/${bucket}/`);
+  }
+
   return uri;
 }

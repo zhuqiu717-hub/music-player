@@ -33,6 +33,10 @@ interface AlbumCarouselProps {
   activeTrackId?: string;
   isPlaying?: boolean;
   perspectiveMode?: CarouselPerspective;
+  locateRequest?: { index: number; token: number } | null;
+  isFocusedFavorite?: boolean;
+  focusedFavoriteBusy?: boolean;
+  onToggleFocusedFavorite?: (track: MusicItem) => void;
   onFocusChange?: (track: MusicItem, index: number) => void;
   onSelectTrack: (track: MusicItem, index: number) => void;
 }
@@ -223,6 +227,10 @@ export function AlbumCarousel({
   activeTrackId,
   isPlaying = false,
   perspectiveMode = 'outside',
+  locateRequest = null,
+  isFocusedFavorite = false,
+  focusedFavoriteBusy = false,
+  onToggleFocusedFavorite,
   onFocusChange,
   onSelectTrack,
 }: AlbumCarouselProps) {
@@ -358,6 +366,16 @@ export function AlbumCarousel({
     },
     [tracks.length, loadedCount, visibleTracks.length, itemSpacing]
   );
+
+  const lastLocateTokenRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!locateRequest || locateRequest.token === lastLocateTokenRef.current) {
+      return;
+    }
+    lastLocateTokenRef.current = locateRequest.token;
+    scrollToIndex(locateRequest.index);
+  }, [locateRequest, scrollToIndex]);
 
   const handleScrollEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -577,6 +595,29 @@ export function AlbumCarousel({
             </Pressable>
           </Animated.View>
 
+          {onToggleFocusedFavorite ? (
+            <Pressable
+              disabled={focusedFavoriteBusy}
+              onPress={() => onToggleFocusedFavorite(focusedTrack)}
+              style={({ pressed }) => [
+                styles.favChip,
+                isFocusedFavorite && styles.favChipActive,
+                pressed && { opacity: 0.8 },
+                focusedFavoriteBusy && { opacity: 0.45 },
+              ]}
+              accessibilityLabel={isFocusedFavorite ? '取消收藏' : '收藏到我喜欢'}
+            >
+              <Ionicons
+                name={isFocusedFavorite ? 'heart' : 'heart-outline'}
+                size={15}
+                color={isFocusedFavorite ? '#F472B6' : 'rgba(255,255,255,0.88)'}
+              />
+              <Text style={styles.favChipText}>
+                {isFocusedFavorite ? '已收藏' : '收藏'}
+              </Text>
+            </Pressable>
+          ) : null}
+
           {/* 专辑指示器圆点（窗口最多 10 个）+ 分批加载进度 */}
           <View style={styles.indicatorWrap}>
             <View style={styles.dotsRow}>
@@ -712,5 +753,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: 'rgba(255, 255, 255, 0.56)',
     letterSpacing: 0.3,
+  },
+  favChip: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  favChipActive: {
+    backgroundColor: 'rgba(244, 114, 182, 0.22)',
+  },
+  favChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#FFFFFF',
   },
 });

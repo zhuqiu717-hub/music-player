@@ -12,9 +12,13 @@ interface TrackRowProps {
   index?: number;
   isActive?: boolean;
   isPlaying?: boolean;
+  highlighted?: boolean;
   dark?: boolean;
   pluginLabel?: string;
+  isFavorite?: boolean;
+  favoriteBusy?: boolean;
   onPress: () => void;
+  onToggleFavorite?: () => void;
   onAddToQueue?: () => void;
 }
 
@@ -27,9 +31,13 @@ export const TrackRow = React.memo(function TrackRow({
   index,
   isActive = false,
   isPlaying = false,
+  highlighted = false,
   dark = false,
   pluginLabel,
+  isFavorite = false,
+  favoriteBusy = false,
   onPress,
+  onToggleFavorite,
   onAddToQueue,
 }: TrackRowProps) {
   const { colors } = useThemeColors();
@@ -37,17 +45,21 @@ export const TrackRow = React.memo(function TrackRow({
   const [hovered, setHovered] = useState(false);
   const tagText = typeof track.extra?.tag === 'string' ? track.extra.tag : undefined;
 
-  const rowBg = dark
-    ? isActive
-      ? 'rgba(255, 255, 255, 0.14)'
-      : hovered
-        ? 'rgba(255, 255, 255, 0.06)'
-        : 'transparent'
-    : isActive
-      ? colors.accentSoft
-      : hovered
-        ? colors.surfaceSubtle
-        : 'transparent';
+  const rowBg = highlighted
+    ? dark
+      ? 'rgba(244, 114, 182, 0.24)'
+      : colors.accentSoft
+    : dark
+      ? isActive
+        ? 'rgba(255, 255, 255, 0.14)'
+        : hovered
+          ? 'rgba(255, 255, 255, 0.06)'
+          : 'transparent'
+      : isActive
+        ? colors.accentSoft
+        : hovered
+          ? colors.surfaceSubtle
+          : 'transparent';
 
   const titleColor = dark
     ? '#FFFFFF'
@@ -131,6 +143,37 @@ export const TrackRow = React.memo(function TrackRow({
         >
           {formatTimeMs(track.duration)}
         </Text>
+      ) : null}
+
+      {onToggleFavorite ? (
+        <Pressable
+          disabled={favoriteBusy}
+          style={({ pressed }) => [
+            styles.addBtn,
+            pressed && {
+              backgroundColor: dark ? 'rgba(255,255,255,0.14)' : colors.accentSoft,
+            },
+            favoriteBusy && { opacity: 0.45 },
+          ]}
+          onPress={(e) => {
+            e.stopPropagation();
+            onToggleFavorite();
+          }}
+          hitSlop={8}
+          accessibilityLabel={isFavorite ? '取消收藏' : '收藏到我喜欢'}
+        >
+          <Ionicons
+            name={isFavorite ? 'heart' : 'heart-outline'}
+            size={17}
+            color={
+              isFavorite
+                ? '#F472B6'
+                : dark
+                  ? 'rgba(255,255,255,0.72)'
+                  : colors.textMuted
+            }
+          />
+        </Pressable>
       ) : null}
 
       {onAddToQueue ? (

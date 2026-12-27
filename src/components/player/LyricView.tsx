@@ -23,6 +23,7 @@ import {
   getPlaybackClock,
   subscribePlaybackClock,
 } from '@/services/audio/playbackClock';
+import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
@@ -310,8 +311,8 @@ export const LyricView = React.memo(function LyricView({
     posMs: initialPos,
     wallMs: Date.now(),
   });
-  const [userOffsetMs, setUserOffsetMs] = useState(0);
-  const userOffsetRef = useRef(0);
+  const userOffsetMs = useSettingsStore((s) => s.lyricOffsetMs);
+  const userOffsetRef = useRef(userOffsetMs);
   userOffsetRef.current = userOffsetMs;
 
   const linesRef = useRef(parsedLyric.lines);
@@ -567,7 +568,6 @@ export const LyricView = React.memo(function LyricView({
       browseTimeoutRef.current = null;
     }
     setBrowsingIndex(null);
-    setUserOffsetMs(0);
     crosshairOpacity.setValue(0);
     lineRectsRef.current = {};
     didInitialScrollRef.current = false;
@@ -805,77 +805,53 @@ export const LyricView = React.memo(function LyricView({
         </Animated.View>
       ) : null}
 
-      <View style={styles.toggleBar}>
-        <Pressable
-          style={styles.toggleChip}
-          onPress={() => setUserOffsetMs((v) => v - 200)}
-          accessibilityLabel="歌词延后 0.2 秒"
-        >
-          <Text style={styles.toggleChipText}>-0.2s</Text>
-        </Pressable>
-        {userOffsetMs !== 0 ? (
-          <Pressable
-            style={[styles.toggleChip, styles.toggleChipActive]}
-            onPress={() => setUserOffsetMs(0)}
-            accessibilityLabel="重置歌词时间偏移"
-          >
-            <Text style={[styles.toggleChipText, styles.toggleChipTextActive]}>
-              {userOffsetMs > 0 ? `+${(userOffsetMs / 1000).toFixed(1)}s` : `${(userOffsetMs / 1000).toFixed(1)}s`}
-            </Text>
-          </Pressable>
-        ) : null}
-        <Pressable
-          style={styles.toggleChip}
-          onPress={() => setUserOffsetMs((v) => v + 200)}
-          accessibilityLabel="歌词提前 0.2 秒"
-        >
-          <Text style={styles.toggleChipText}>+0.2s</Text>
-        </Pressable>
-
-        {displayState.canToggleRomanization ? (
-          <Pressable
-            style={[
-              styles.toggleChip,
-              showRomanization && styles.toggleChipActive,
-            ]}
-            onPress={onToggleRomanization}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: showRomanization }}
-            accessibilityLabel="切换罗马音显示"
-          >
-            <Text
+      {displayState.canToggleRomanization || displayState.canToggleTranslation ? (
+        <View style={styles.toggleBar}>
+          {displayState.canToggleRomanization ? (
+            <Pressable
               style={[
-                styles.toggleChipText,
-                showRomanization && styles.toggleChipTextActive,
+                styles.toggleChip,
+                showRomanization && styles.toggleChipActive,
               ]}
+              onPress={onToggleRomanization}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showRomanization }}
+              accessibilityLabel="切换罗马音显示"
             >
-              音
-            </Text>
-          </Pressable>
-        ) : null}
+              <Text
+                style={[
+                  styles.toggleChipText,
+                  showRomanization && styles.toggleChipTextActive,
+                ]}
+              >
+                音
+              </Text>
+            </Pressable>
+          ) : null}
 
-        {displayState.canToggleTranslation ? (
-          <Pressable
-            style={[
-              styles.toggleChip,
-              showTranslation && styles.toggleChipActive,
-            ]}
-            onPress={onToggleTranslation}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: showTranslation }}
-            accessibilityLabel="切换中文翻译显示"
-          >
-            <Text
+          {displayState.canToggleTranslation ? (
+            <Pressable
               style={[
-                styles.toggleChipText,
-                showTranslation && styles.toggleChipTextActive,
+                styles.toggleChip,
+                showTranslation && styles.toggleChipActive,
               ]}
+              onPress={onToggleTranslation}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showTranslation }}
+              accessibilityLabel="切换中文翻译显示"
             >
-              译
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
+              <Text
+                style={[
+                  styles.toggleChipText,
+                  showTranslation && styles.toggleChipTextActive,
+                ]}
+              >
+                译
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </Animated.View>
   );
 });

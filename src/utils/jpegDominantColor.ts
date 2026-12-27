@@ -24,9 +24,21 @@ interface FrameComponent {
   pred: number;
 }
 
+export interface ExtractedEdgeColors {
+  top: [number, number, number];
+  topLeft: [number, number, number];
+  topRight: [number, number, number];
+  bottom: [number, number, number];
+  bottomLeft: [number, number, number];
+  bottomRight: [number, number, number];
+  left: [number, number, number];
+  right: [number, number, number];
+}
+
 export interface ExtractedRgbPair {
   primary: [number, number, number];
   secondary: [number, number, number];
+  edges?: ExtractedEdgeColors;
 }
 
 function buildHuffmanTable(bits: Uint8Array, vals: Uint8Array): HuffmanTable {
@@ -357,9 +369,17 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
 
   const mcuW = maxH * 8;
   const mcuH = maxV * 8;
-  const totalMcus = Math.ceil(width / mcuW) * Math.ceil(height / mcuH);
+  const mcuCols = Math.max(1, Math.ceil(width / mcuW));
+  const mcuRows = Math.max(1, Math.ceil(height / mcuH));
+  const totalMcus = mcuCols * mcuRows;
   const maxMcusToRead = Math.min(totalMcus, 1600);
   const sampleStride = totalMcus > maxMcusToRead ? Math.ceil(totalMcus / maxMcusToRead) : 1;
+  const edgeBandX = Math.max(1, Math.ceil(mcuCols * 0.18));
+  const edgeBandY = Math.max(1, Math.ceil(mcuRows * 0.18));
+  // 跳过可能存在专辑黑边/扫描边框的最外 1 格（大网格时）
+  const skipRimX = mcuCols >= 6 ? 1 : 0;
+  const skipRimY = mcuRows >= 6 ? 1 : 0;
+  const halfCols = mcuCols / 2;
 
   const reader = new BitReader(bytes, sosOffset);
   // 12 个色相桶（每 30° 一桶）+ 1 个低饱和中性桶
@@ -369,6 +389,30 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
     b: 0,
     w: 0,
   }));
+
+  // 四向边缘（含上下左右四角细分）真实颜色累加器
+  const edgeAcc = {
+    top: { r: 0, g: 0, b: 0, w: 0 },
+    topLeft: { r: 0, g: 0, b: 0, w: 0 },
+    topRight: { r: 0, g: 0, b: 0, w: 0 },
+    bottom: { r: 0, g: 0, b: 0, w: 0 },
+    bottomLeft: { r: 0, g: 0, b: 0, w: 0 },
+    bottomRight: { r: 0, g: 0, b: 0, w: 0 },
+    left: { r: 0, g: 0, b: 0, w: 0 },
+    right: { r: 0, g: 0, b: 0, w: 0 },
+  };
+  const addEdgeSample = (
+    acc: { r: number; g: number; b: number; w: number },
+    rr: number,
+    gg: number,
+    bb: number,
+    ww: number
+  ) => {
+    acc.r += rr * ww;
+    acc.g += gg * ww;
+    acc.b += bb * ww;
+    acc.w += ww;
+  };
 
   const mcuLimit = Math.min(totalMcus, maxMcusToRead * sampleStride);
   for (let mcu = 0; mcu < mcuLimit; mcu += 1) {
@@ -445,6 +489,29 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
     const cbVal = cbCnt > 0 ? cbSum / cbCnt : 128;
     const crVal = crCnt > 0 ? crSum / crCnt : 128;
     const [r, g, b] = ycbcrToRgb(yAvg, cbVal, crVal);
+
+    // 采集四向真实边缘色（跳过最外 1 格防专辑自带黑边干扰）
+    const col = mcu % mcuCols;
+    const row = Math.floor(mcu / mcuCols);
+    if (row >= skipRimY && row < skipRimY + edgeBandY) {
+      const ew = row === skipRimY ? 1.8 : 1.0;
+      addEdgeSample(edgeAcc.top, r, g, b, ew);
+      addEdgeSample(col < halfCols ? edgeAcc.topLeft : edgeAcc.topRight, r, g, b, ew);
+    }
+    if (row < mcuRows - skipRimY && row >= mcuRows - skipRimY - edgeBandY) {
+      const ew = row === mcuRows - skipRimY - 1 ? 1.8 : 1.0;
+      addEdgeSample(edgeAcc.bottom, r, g, b, ew);
+      addEdgeSample(col < halfCols ? edgeAcc.bottomLeft : edgeAcc.bottomRight, r, g, b, ew);
+    }
+    if (col >= skipRimX && col < skipRimX + edgeBandX) {
+      const ew = col === skipRimX ? 1.8 : 1.0;
+      addEdgeSample(edgeAcc.left, r, g, b, ew);
+    }
+    if (col < mcuCols - skipRimX && col >= mcuCols - skipRimX - edgeBandX) {
+      const ew = col === mcuCols - skipRimX - 1 ? 1.8 : 1.0;
+      addEdgeSample(edgeAcc.right, r, g, b, ew);
+    }
+
     const [sat, lum] = rgbSaturationAndLum(r, g, b);
 
     // 过滤纯白/纯黑噪点
@@ -466,6 +533,35 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
     .filter((b) => b.w > 0)
     .sort((a, b) => b.w - a.w);
 
+  const resolveEdge = (
+    acc: { r: number; g: number; b: number; w: number },
+    fallback: [number, number, number]
+  ): [number, number, number] =>
+    acc.w > 0
+      ? [
+          clampByte(acc.r / acc.w),
+          clampByte(acc.g / acc.w),
+          clampByte(acc.b / acc.w),
+        ]
+      : fallback;
+
+  const buildEdges = (fallback: [number, number, number]): ExtractedEdgeColors => {
+    const top = resolveEdge(edgeAcc.top, fallback);
+    const bottom = resolveEdge(edgeAcc.bottom, fallback);
+    const left = resolveEdge(edgeAcc.left, fallback);
+    const right = resolveEdge(edgeAcc.right, fallback);
+    return {
+      top,
+      topLeft: resolveEdge(edgeAcc.topLeft, top),
+      topRight: resolveEdge(edgeAcc.topRight, top),
+      bottom,
+      bottomLeft: resolveEdge(edgeAcc.bottomLeft, bottom),
+      bottomRight: resolveEdge(edgeAcc.bottomRight, bottom),
+      left,
+      right,
+    };
+  };
+
   if (chromatic.length === 0) {
     const neutral = buckets[12];
     if (neutral.w <= 0) return null;
@@ -474,7 +570,7 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
       Math.round(neutral.g / neutral.w),
       Math.round(neutral.b / neutral.w),
     ];
-    return { primary: avg, secondary: avg };
+    return { primary: avg, secondary: avg, edges: buildEdges(avg) };
   }
 
   const top = chromatic[0];
@@ -500,5 +596,5 @@ export function extractDominantColorsFromJpeg(bytes: Uint8Array): ExtractedRgbPa
       ]
     : primary;
 
-  return { primary, secondary };
+  return { primary, secondary, edges: buildEdges(primary) };
 }

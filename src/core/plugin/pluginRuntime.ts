@@ -35,12 +35,14 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
   }
 
   const optionalMethods: Array<keyof MusicPlugin> = [
+    'searchAlbums',
     'getUserPlaylists',
     'getPlaylistTracks',
     'getDailyRecommendTracks',
     'getDailySwipeTracks',
     'getDailySwipeCategories',
     'getHeartRecommendTracks',
+    'getSimilarTracks',
     'toggleFavoriteTrack',
     'getComments',
     'getMvUrl',

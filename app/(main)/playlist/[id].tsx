@@ -7,8 +7,10 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +23,7 @@ import {
 } from '@/components/music/AlbumCarousel';
 import { TrackRow } from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
+import { KUGOU_DAILY_30_PLAYLIST_ID } from '@/core/plugin/kugouDirectPlugin';
 import {
   NETEASE_DAILY_30_PLAYLIST_ID,
   NETEASE_HEART_PLAYLIST_ID,
@@ -32,7 +35,12 @@ import {
   flattenCustomHeroTracks,
   useCustomHeroStore,
 } from '@/store/customHeroStore';
-import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
+import {
+  buildPlaylistKey,
+  buildTrackFavoriteKey,
+  supportsRemoteFavorite,
+  useLibraryStore,
+} from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import {
   MAX_RECENT_PLAYED,
@@ -55,6 +63,22 @@ import {
  * - 右上角悬浮极简胶囊可一键切换「专辑滚动态 / 精简列表态」
  */
 const EMPTY_TRACKS: MusicItem[] = [];
+const DYNAMIC_REFRESH_TTL_MS = 30 * 60 * 1000;
+const dynamicFetchedAtMap = new Map<string, { ts: number; day: string }>();
+
+function getTodayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+}
+
+function safeDecodeParam(raw?: string): string {
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 function PlaylistTrackSeparator() {
   return <View style={styles.separator} />;
@@ -72,23 +96,29 @@ export default function PlaylistDetailScreen() {
     description?: string;
   }>();
 
-  const playlistId = params.id ?? '';
-  const pluginId = params.pluginId ?? '';
+  const playlistId = safeDecodeParam(params.id);
+  const pluginId = safeDecodeParam(params.pluginId);
   const isCustomHeroPlaylist = pluginId === CUSTOM_HERO_PLUGIN_ID;
   const isRecentPlayedPlaylist = pluginId === RECENT_PLAYED_PLUGIN_ID;
   const isLocalVirtualPlaylist = isCustomHeroPlaylist || isRecentPlayedPlaylist;
   const isDynamicRecommendPlaylist =
     playlistId === QQ_DAILY_30_PLAYLIST_ID ||
     playlistId === NETEASE_DAILY_30_PLAYLIST_ID ||
-    playlistId === NETEASE_HEART_PLAYLIST_ID;
+    playlistId === NETEASE_HEART_PLAYLIST_ID ||
+    playlistId === KUGOU_DAILY_30_PLAYLIST_ID;
   const key = buildPlaylistKey(pluginId, playlistId);
 
   const playlists = useLibraryStore((s) => s.playlists);
+  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
+  const favoriteOverrides = useLibraryStore((s) => s.favoriteOverrides);
+  const favoriteBusyMap = useLibraryStore((s) => s.favoriteBusyMap);
   const playlistTracks = useLibraryStore((s) => s.tracksByKey[key]);
   const isLoading = useLibraryStore((s) =>
     isLocalVirtualPlaylist ? false : Boolean(s.loadingTracksMap[key])
   );
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
+  const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
+  const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
   const customHeroShelves = useCustomHeroStore((s) => s.shelves);
   const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
   const clearRecentPlayed = useRecentPlayedStore((s) => s.clearAll);
@@ -106,9 +136,67 @@ export default function PlaylistDetailScreen() {
   const [perspectiveMode, setPerspectiveMode] =
     useState<CarouselPerspective>('outside');
   const [focusedTrack, setFocusedTrack] = useState<MusicItem | null>(null);
+  const [locateBarOpen, setLocateBarOpen] = useState(false);
+  const [locateQuery, setLocateQuery] = useState('');
+  const [locateMatchCursor, setLocateMatchCursor] = useState(0);
+  const [highlightedTrackKey, setHighlightedTrackKey] = useState<string | null>(null);
+  const [carouselLocate, setCarouselLocate] = useState<{
+    index: number;
+    token: number;
+  } | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const flatListRef = useRef<FlatList<MusicItem>>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitAnim = useRef(new Animated.Value(0)).current;
   const modeAnim = useRef(new Animated.Value(1)).current;
   const isBackingRef = useRef(false);
+
+  const showToast = useCallback((msg: string) => {
+    setFeedbackToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setFeedbackToast(null), 2000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pluginId && supportsRemoteFavorite(pluginId)) {
+      void ensureFavoriteLoaded(pluginId);
+    }
+  }, [pluginId, ensureFavoriteLoaded]);
+
+  const favoriteKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const pl of playlists) {
+      if (pl.category !== 'favorite') continue;
+      const list = tracksByKey[buildPlaylistKey(pl.pluginId, pl.id)];
+      if (!list) continue;
+      for (const t of list) {
+        set.add(buildTrackFavoriteKey(t));
+      }
+    }
+    for (const [k, v] of Object.entries(favoriteOverrides)) {
+      if (v) set.add(k);
+      else set.delete(k);
+    }
+    return set;
+  }, [playlists, tracksByKey, favoriteOverrides]);
+
+  const handleToggleFavorite = useCallback(
+    async (item: MusicItem) => {
+      const res = await toggleTrackFavorite(item);
+      if (res.message) {
+        showToast(res.message);
+      }
+    },
+    [toggleTrackFavorite, showToast]
+  );
 
   const switchViewMode = (nextMode: 'carousel' | 'list') => {
     if (nextMode === viewMode) return;
@@ -176,13 +264,133 @@ export default function PlaylistDetailScreen() {
     setFocusedTrack(null);
     setSortMode('default');
     setSortDirection('asc');
+    setLocateBarOpen(false);
+    setLocateQuery('');
+    setLocateMatchCursor(0);
+    setHighlightedTrackKey(null);
     if (isRecentPlayedPlaylist) {
       setViewMode('list');
     }
     if (!isLocalVirtualPlaylist && pluginId && playlistId) {
-      void fetchPlaylistTracks(pluginId, playlistId);
+      let shouldForceRefresh = false;
+      if (isDynamicRecommendPlaylist) {
+        const last = dynamicFetchedAtMap.get(key);
+        const today = getTodayKey();
+        if (
+          !last ||
+          last.day !== today ||
+          Date.now() - last.ts >= DYNAMIC_REFRESH_TTL_MS
+        ) {
+          shouldForceRefresh = true;
+          dynamicFetchedAtMap.set(key, { ts: Date.now(), day: today });
+        }
+      }
+      void fetchPlaylistTracks(pluginId, playlistId, shouldForceRefresh);
     }
-  }, [isLocalVirtualPlaylist, isRecentPlayedPlaylist, pluginId, playlistId, fetchPlaylistTracks]);
+  }, [
+    isLocalVirtualPlaylist,
+    isRecentPlayedPlaylist,
+    isDynamicRecommendPlaylist,
+    key,
+    pluginId,
+    playlistId,
+    fetchPlaylistTracks,
+  ]);
+
+  const currentPlayingIndex = useMemo(() => {
+    if (!currentTrack) return -1;
+    return tracks.findIndex(
+      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
+    );
+  }, [tracks, currentTrack]);
+
+  // 歌单内快速定位匹配列表：支持按歌名/歌手/专辑关键词，也支持直接输入序号（如 52 或 #52）
+  const locateMatchIndices = useMemo(() => {
+    const q = locateQuery.trim().toLowerCase();
+    if (!q || tracks.length === 0) return [];
+    const indexOnly = q.replace(/^#/, '');
+    if (/^\d+$/.test(indexOnly)) {
+      const targetNum = Number(indexOnly);
+      if (targetNum >= 1 && targetNum <= tracks.length) {
+        return [targetNum - 1];
+      }
+    }
+    const indices: number[] = [];
+    for (let i = 0; i < tracks.length; i += 1) {
+      const t = tracks[i];
+      if (
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        (t.album && t.album.toLowerCase().includes(q))
+      ) {
+        indices.push(i);
+      }
+    }
+    return indices;
+  }, [locateQuery, tracks]);
+
+  const locateTrackAtIndex = useCallback(
+    (index: number, silent = false) => {
+      if (index < 0 || index >= tracks.length) return;
+      const target = tracks[index];
+      const tKey = buildTrackFavoriteKey(target);
+      setHighlightedTrackKey(tKey);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = setTimeout(() => {
+        setHighlightedTrackKey((prev) => (prev === tKey ? null : prev));
+      }, 2400);
+
+      if (viewMode === 'list') {
+        try {
+          flatListRef.current?.scrollToIndex({
+            index,
+            animated: true,
+            viewPosition: 0.32,
+          });
+        } catch {
+          flatListRef.current?.scrollToOffset({
+            offset: Math.max(0, index * 74 - 120),
+            animated: true,
+          });
+        }
+      } else {
+        setCarouselLocate({ index, token: Date.now() + Math.random() });
+      }
+      if (!silent) {
+        showToast(`已定位至 #${index + 1} · ${target.title}`);
+      }
+    },
+    [tracks, viewMode, showToast]
+  );
+
+  // 输入关键词变化时自动跳转到首个匹配项
+  useEffect(() => {
+    setLocateMatchCursor(0);
+    if (locateQuery.trim() && locateMatchIndices.length > 0) {
+      locateTrackAtIndex(locateMatchIndices[0], true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locateQuery]);
+
+  const handleStepLocate = useCallback(
+    (delta: 1 | -1) => {
+      if (locateMatchIndices.length === 0) return;
+      const nextCursor =
+        (locateMatchCursor + delta + locateMatchIndices.length) %
+        locateMatchIndices.length;
+      setLocateMatchCursor(nextCursor);
+      locateTrackAtIndex(locateMatchIndices[nextCursor]);
+    },
+    [locateMatchIndices, locateMatchCursor, locateTrackAtIndex]
+  );
+
+  const handleLocateCurrentPlaying = useCallback(() => {
+    if (currentPlayingIndex < 0) {
+      showToast('当前播放歌曲不在此歌单中');
+      return;
+    }
+    locateTrackAtIndex(currentPlayingIndex);
+  }, [currentPlayingIndex, locateTrackAtIndex, showToast]);
 
   const handleSortChange = useCallback(
     (nextMode: TrackSortMode, nextDir: TrackSortDirection) => {
@@ -219,13 +427,19 @@ export default function PlaylistDetailScreen() {
     ({ item, index }: { item: MusicItem; index: number }) => {
       const isActive =
         currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
+      const tKey = buildTrackFavoriteKey(item);
+      const canFav = supportsRemoteFavorite(item.pluginId);
       return (
         <TrackRow
           track={item}
           index={index}
           isActive={isActive}
           isPlaying={isActive && status === 'playing'}
+          highlighted={highlightedTrackKey === tKey}
           dark
+          isFavorite={canFav && favoriteKeySet.has(tKey)}
+          favoriteBusy={Boolean(favoriteBusyMap[tKey])}
+          onToggleFavorite={canFav ? () => void handleToggleFavorite(item) : undefined}
           onPress={() => {
             void playQueue(tracks, index);
             router.push('/player');
@@ -234,7 +448,19 @@ export default function PlaylistDetailScreen() {
         />
       );
     },
-    [currentTrack?.id, currentTrack?.pluginId, status, playQueue, tracks, router, addToQueue]
+    [
+      currentTrack?.id,
+      currentTrack?.pluginId,
+      status,
+      highlightedTrackKey,
+      favoriteKeySet,
+      favoriteBusyMap,
+      handleToggleFavorite,
+      playQueue,
+      tracks,
+      router,
+      addToQueue,
+    ]
   );
 
   const title = isRecentPlayedPlaylist
@@ -347,6 +573,36 @@ export default function PlaylistDetailScreen() {
             >
               <Ionicons name="play" size={15} color="#FFFFFF" />
             </Pressable>
+
+            {tracks.length > 0 ? (
+              <Pressable
+                style={[
+                  styles.capsuleAction,
+                  !isTablet && styles.capsuleActionCompact,
+                  locateBarOpen && styles.capsuleActionActive,
+                ]}
+                onPress={() => {
+                  setLocateBarOpen((prev) => {
+                    const next = !prev;
+                    if (!next) setLocateQuery('');
+                    return next;
+                  });
+                }}
+                accessibilityLabel="在歌单内快速定位歌曲"
+              >
+                <Ionicons name="search-outline" size={16} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+
+            {currentPlayingIndex >= 0 ? (
+              <Pressable
+                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
+                onPress={handleLocateCurrentPlaying}
+                accessibilityLabel="定位到当前播放歌曲"
+              >
+                <Ionicons name="locate-outline" size={16} color="#F472B6" />
+              </Pressable>
+            ) : null}
 
             {isDynamicRecommendPlaylist ? (
               <Pressable
@@ -467,6 +723,93 @@ export default function PlaylistDetailScreen() {
             />
           </View>
         ) : null}
+
+        {/* 歌单内快速定位条：支持歌名/歌手/专辑/序号即时跳转，兼顾列表与 3D 专辑滚动 */}
+        {locateBarOpen && tracks.length > 0 ? (
+          <View style={[styles.locatePanel, !isTablet && styles.locatePanelCompact]}>
+            <View style={styles.locateInputRow}>
+              <Ionicons name="search-outline" size={15} color="rgba(255,255,255,0.68)" />
+              <TextInput
+                style={styles.locateInput}
+                value={locateQuery}
+                onChangeText={setLocateQuery}
+                placeholder={`定位歌单内歌曲（歌名 / 歌手 / 序号 1-${tracks.length}）`}
+                placeholderTextColor="rgba(255,255,255,0.45)"
+                autoFocus
+                returnKeyType="search"
+                onSubmitEditing={() => {
+                  if (locateMatchIndices.length > 0) {
+                    locateTrackAtIndex(locateMatchIndices[locateMatchCursor] ?? locateMatchIndices[0]);
+                  }
+                }}
+              />
+              {locateQuery.trim().length > 0 ? (
+                <Text style={styles.locateCountText}>
+                  {locateMatchIndices.length > 0
+                    ? `${locateMatchCursor + 1}/${locateMatchIndices.length}`
+                    : '0 匹配'}
+                </Text>
+              ) : null}
+              {locateMatchIndices.length > 1 ? (
+                <>
+                  <Pressable
+                    onPress={() => handleStepLocate(-1)}
+                    hitSlop={6}
+                    style={styles.locateStepBtn}
+                    accessibilityLabel="上一处匹配"
+                  >
+                    <Ionicons name="chevron-up" size={15} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleStepLocate(1)}
+                    hitSlop={6}
+                    style={styles.locateStepBtn}
+                    accessibilityLabel="下一处匹配"
+                  >
+                    <Ionicons name="chevron-down" size={15} color="#FFFFFF" />
+                  </Pressable>
+                </>
+              ) : null}
+              {locateQuery.length > 0 ? (
+                <Pressable onPress={() => setLocateQuery('')} hitSlop={6}>
+                  <Ionicons name="close-circle" size={16} color="rgba(255,255,255,0.6)" />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {locateMatchIndices.length > 0 ? (
+              <View style={styles.locateChipsWrap}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.locateChipsContent}
+                >
+                  {locateMatchIndices.slice(0, 12).map((matchIdx, pos) => {
+                    const matched = tracks[matchIdx];
+                    const isCursor = pos === locateMatchCursor;
+                    return (
+                      <Pressable
+                        key={`${matched.pluginId}-${matched.id}-${matchIdx}`}
+                        onPress={() => {
+                          setLocateMatchCursor(pos);
+                          locateTrackAtIndex(matchIdx);
+                        }}
+                        style={[
+                          styles.locateChip,
+                          isCursor && styles.locateChipActive,
+                        ]}
+                      >
+                        <Text style={styles.locateChipText} numberOfLines={1}>
+                          #{matchIdx + 1} {matched.title} · {matched.artist}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       {/* 主展示区：默认 3D 专辑滚动 / 一键切精简列表 */}
@@ -507,6 +850,23 @@ export default function PlaylistDetailScreen() {
             activeTrackId={currentTrack?.id}
             isPlaying={status === 'playing'}
             perspectiveMode={perspectiveMode}
+            locateRequest={carouselLocate}
+            isFocusedFavorite={
+              focusedTrack
+                ? supportsRemoteFavorite(focusedTrack.pluginId) &&
+                  favoriteKeySet.has(buildTrackFavoriteKey(focusedTrack))
+                : false
+            }
+            focusedFavoriteBusy={
+              focusedTrack
+                ? Boolean(favoriteBusyMap[buildTrackFavoriteKey(focusedTrack)])
+                : false
+            }
+            onToggleFocusedFavorite={
+              focusedTrack && supportsRemoteFavorite(focusedTrack.pluginId)
+                ? (track) => void handleToggleFavorite(track)
+                : undefined
+            }
             onFocusChange={handleFocusChange}
             onSelectTrack={handleSelectTrack}
           />
@@ -527,6 +887,7 @@ export default function PlaylistDetailScreen() {
           }}
         >
           <FlatList
+            ref={flatListRef}
             data={tracks}
             keyExtractor={(item) => `${item.pluginId}-${item.id}`}
             contentContainerStyle={[
@@ -538,6 +899,23 @@ export default function PlaylistDetailScreen() {
             maxToRenderPerBatch={10}
             windowSize={7}
             removeClippedSubviews={Platform.OS === 'android'}
+            onScrollToIndexFailed={(info) => {
+              const approxOffset = Math.max(
+                0,
+                info.averageItemLength * info.index - 120
+              );
+              flatListRef.current?.scrollToOffset({
+                offset: approxOffset,
+                animated: true,
+              });
+              setTimeout(() => {
+                flatListRef.current?.scrollToIndex({
+                  index: info.index,
+                  animated: true,
+                  viewPosition: 0.32,
+                });
+              }, 140);
+            }}
             refreshControl={
               <RefreshControl
                 refreshing={isLoading}
@@ -554,6 +932,14 @@ export default function PlaylistDetailScreen() {
           />
         </Animated.View>
       )}
+
+      {feedbackToast ? (
+        <View pointerEvents="none" style={styles.toastWrap}>
+          <View style={styles.toastPill}>
+            <Text style={styles.toastText}>{feedbackToast}</Text>
+          </View>
+        </View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -710,5 +1096,84 @@ const styles = StyleSheet.create({
   centerText: {
     ...theme.typography.body,
     color: 'rgba(255, 255, 255, 0.72)',
+  },
+  locatePanel: {
+    marginTop: 4,
+    paddingLeft: 48,
+    gap: 6,
+  },
+  locatePanelCompact: {
+    paddingLeft: 0,
+  },
+  locateInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(15, 22, 32, 0.56)',
+  },
+  locateInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  locateCountText: {
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.72)',
+    fontVariant: ['tabular-nums'],
+  },
+  locateStepBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locateChipsWrap: {
+    height: 32,
+    flexShrink: 0,
+  },
+  locateChipsContent: {
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 8,
+  },
+  locateChip: {
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(15, 22, 32, 0.48)',
+    justifyContent: 'center',
+    maxWidth: 220,
+  },
+  locateChipActive: {
+    backgroundColor: 'rgba(244, 114, 182, 0.34)',
+  },
+  locateChipText: {
+    fontSize: 12,
+    color: '#FFFFFF',
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: theme.layout.miniPlayerHeight + 28,
+    alignItems: 'center',
+    zIndex: 40,
+  },
+  toastPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(12, 16, 26, 0.86)',
+  },
+  toastText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
   },
 });

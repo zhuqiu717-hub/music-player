@@ -65,6 +65,8 @@ interface LayeredHeroDeckProps {
   isPhone?: boolean;
   canBrowseCarousel: boolean;
   canCreateShelf: boolean;
+  isPlatformConnected?: boolean;
+  activePlatformLabel?: string;
   onSelectMode: (selection: HeroSelectionId) => void;
   onCreateShelf: () => void;
   onSelectItem: (item: HeroDeckItem) => void;
@@ -72,6 +74,7 @@ interface LayeredHeroDeckProps {
   onOpenBrowseCarousel: () => void;
   onOpenCustomManager: () => void;
   onOpenSettings?: () => void;
+  onRefreshFavorite?: () => void;
 }
 
 function computeCenterSlotOffset(total: number): number {
@@ -314,6 +317,8 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
   isPhone = false,
   canBrowseCarousel,
   canCreateShelf,
+  isPlatformConnected = false,
+  activePlatformLabel,
   onSelectMode,
   onCreateShelf,
   onSelectItem,
@@ -321,6 +326,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
   onOpenBrowseCarousel,
   onOpenCustomManager,
   onOpenSettings,
+  onRefreshFavorite,
 }: LayeredHeroDeckProps) {
   const { colors } = useThemeColors();
   const fontScale = useFontScale();
@@ -997,12 +1003,23 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
               <>
                 <Ionicons name="heart-outline" size={28} color={colors.textMuted} />
                 <Text style={[styles.fanEmptyTitle, { color: colors.textPrimary }]}>
-                  暂无「喜欢」曲目
+                  {isPlatformConnected
+                    ? `${activePlatformLabel || '当前平台'}暂无「喜欢」曲目`
+                    : '暂无「喜欢」曲目'}
                 </Text>
                 <Text style={[styles.fanEmptySub, { color: colors.textMuted }]}>
-                  登录 QQ 音乐或网易云音乐后，将自动直读你的「我喜欢」曲库
+                  {isPlatformConnected
+                    ? `已连接${activePlatformLabel || '当前账号'}，点击下方按钮可立即刷新同步「我喜欢」曲库`
+                    : '登录 QQ 音乐、网易云音乐或酷狗音乐后，将自动直读你的「我喜欢」曲库'}
                 </Text>
-                {onOpenSettings ? (
+                {isPlatformConnected && onRefreshFavorite ? (
+                  <FramelessButton
+                    label="刷新同步「我喜欢」"
+                    icon="refresh-outline"
+                    active
+                    onPress={onRefreshFavorite}
+                  />
+                ) : onOpenSettings ? (
                   <FramelessButton
                     label="前往登录账号"
                     icon="qr-code-outline"

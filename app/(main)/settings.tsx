@@ -53,9 +53,12 @@ export default function SettingsScreen() {
   const showTranslation = useSettingsStore((s) => s.showTranslation);
   const showRomanization = useSettingsStore((s) => s.showRomanization);
   const preferredQuality = useSettingsStore((s) => s.preferredQuality);
+  const lyricOffsetMs = useSettingsStore((s) => s.lyricOffsetMs);
   const setShowTranslation = useSettingsStore((s) => s.setShowTranslation);
   const setShowRomanization = useSettingsStore((s) => s.setShowRomanization);
   const setPreferredQuality = useSettingsStore((s) => s.setPreferredQuality);
+  const adjustLyricOffsetMs = useSettingsStore((s) => s.adjustLyricOffsetMs);
+  const setLyricOffsetMs = useSettingsStore((s) => s.setLyricOffsetMs);
 
   const [importVisible, setImportVisible] = useState(false);
   const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
@@ -385,6 +388,41 @@ export default function SettingsScreen() {
                 true: colors.accent,
               }}
             />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                歌词时间偏移（
+                {lyricOffsetMs > 0
+                  ? `+${(lyricOffsetMs / 1000).toFixed(1)}s`
+                  : `${(lyricOffsetMs / 1000).toFixed(1)}s`}
+                ）
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                微调歌词与音频对齐：+0.2s 提前显示，-0.2s 延后显示
+              </Text>
+            </View>
+            <View style={styles.qualityGroup}>
+              <FramelessButton
+                label="-0.2s"
+                size="sm"
+                onPress={() => void adjustLyricOffsetMs(-200)}
+              />
+              {lyricOffsetMs !== 0 ? (
+                <FramelessButton
+                  label="归零"
+                  size="sm"
+                  active
+                  onPress={() => void setLyricOffsetMs(0)}
+                />
+              ) : null}
+              <FramelessButton
+                label="+0.2s"
+                size="sm"
+                onPress={() => void adjustLyricOffsetMs(200)}
+              />
+            </View>
           </View>
 
           <View style={styles.prefRow}>

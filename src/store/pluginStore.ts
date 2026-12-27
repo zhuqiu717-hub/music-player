@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  createKugouDirectPlugin,
+  KUGOU_DIRECT_PLUGIN_ID,
+} from '@/core/plugin/kugouDirectPlugin';
 import { createLocalLibraryPlugin } from '@/core/plugin/localLibraryPlugin';
 import {
   createNeteaseDirectPlugin,
@@ -103,6 +107,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     pluginManager.registerBuiltin(createNeteaseDirectPlugin, {
       enabled: neteaseDirectEnabled,
       initialConfig: persistedConfigs[NETEASE_DIRECT_PLUGIN_ID],
+    });
+
+    // 注册内置「酷狗音乐（端侧直连）」插件（零网关扫码登录、直连同步歌单/搜歌/歌词/播放/日推）
+    const kugouDirectEnabled =
+      persistedPlugins.builtinEnabledMap[KUGOU_DIRECT_PLUGIN_ID] ?? true;
+    pluginManager.registerBuiltin(createKugouDirectPlugin, {
+      enabled: kugouDirectEnabled,
+      initialConfig: persistedConfigs[KUGOU_DIRECT_PLUGIN_ID],
     });
 
     // 恢复已安装的外部插件，单插件损坏时隔离错误（同时过滤历史调试 Mock 插件）

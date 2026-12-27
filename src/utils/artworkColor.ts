@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import { extractDominantColorsFromJpeg } from './jpegDominantColor';
+import {
+  extractDominantColorsFromJpeg,
+  type ExtractedEdgeColors,
+} from './jpegDominantColor';
+
+export type ArtworkEdgeColors = ExtractedEdgeColors;
 
 export interface ExtractedArtworkPalette {
   /** 浓郁氛围背景底色（高饱和，避免发灰） */
@@ -13,7 +18,20 @@ export interface ExtractedArtworkPalette {
   secondaryColor: string;
   /** 邻近撞色半透明光晕 */
   secondaryRgba: string;
+  /** 专辑四向真实边缘色（用于沿对应边缘自然模糊延伸填补空白区） */
+  edges: ArtworkEdgeColors;
 }
+
+const DEFAULT_EDGES: ArtworkEdgeColors = {
+  top: [26, 48, 86],
+  topLeft: [32, 56, 98],
+  topRight: [24, 42, 78],
+  bottom: [18, 28, 52],
+  bottomLeft: [24, 34, 62],
+  bottomRight: [16, 24, 46],
+  left: [24, 44, 80],
+  right: [22, 36, 68],
+};
 
 const DEFAULT_PALETTE: ExtractedArtworkPalette = {
   backdropTint: '#112B52',
@@ -21,6 +39,7 @@ const DEFAULT_PALETTE: ExtractedArtworkPalette = {
   auraRgba: 'rgba(79, 155, 255, 0.56)',
   secondaryColor: '#A855F7',
   secondaryRgba: 'rgba(168, 85, 247, 0.44)',
+  edges: DEFAULT_EDGES,
 };
 
 const MAX_PALETTE_CACHE = 100;
@@ -112,7 +131,8 @@ function buildPaletteFromRgb(
   r: number,
   g: number,
   b: number,
-  secRgb?: [number, number, number]
+  secRgb?: [number, number, number],
+  edges?: ArtworkEdgeColors
 ): ExtractedArtworkPalette {
   const [h, s] = rgbToHsl(r, g, b);
   // 真实提取的专辑主色：保持高纯度色彩感，彻底告别发灰背景
@@ -130,12 +150,34 @@ function buildPaletteFromRgb(
     [secR, secG, secB] = hslToRgb((h + 44) % 360, clamp(s * 1.45, 0.66, 0.92), 0.54);
   }
 
+  const baseTop: [number, number, number] = [
+    clamp(Math.round(r * 0.88), 0, 255),
+    clamp(Math.round(g * 0.88), 0, 255),
+    clamp(Math.round(b * 0.88), 0, 255),
+  ];
+  const baseBottom: [number, number, number] = [
+    clamp(Math.round(secR * 0.72), 0, 255),
+    clamp(Math.round(secG * 0.72), 0, 255),
+    clamp(Math.round(secB * 0.72), 0, 255),
+  ];
+  const resolvedEdges: ArtworkEdgeColors = edges ?? {
+    top: baseTop,
+    topLeft: baseTop,
+    topRight: [Math.round((baseTop[0] + secR) / 2), Math.round((baseTop[1] + secG) / 2), Math.round((baseTop[2] + secB) / 2)],
+    bottom: baseBottom,
+    bottomLeft: [Math.round((baseBottom[0] + bgR) / 2), Math.round((baseBottom[1] + bgG) / 2), Math.round((baseBottom[2] + bgB) / 2)],
+    bottomRight: baseBottom,
+    left: baseTop,
+    right: baseBottom,
+  };
+
   return {
     backdropTint: rgbToHex(bgR, bgG, bgB),
     glowColor: rgbToHex(glR, glG, glB),
     auraRgba: `rgba(${glR}, ${glG}, ${glB}, 0.58)`,
     secondaryColor: rgbToHex(secR, secG, secB),
     secondaryRgba: `rgba(${secR}, ${secG}, ${secB}, 0.46)`,
+    edges: resolvedEdges,
   };
 }
 
@@ -190,6 +232,30 @@ async function extractWebArtworkPalette(uri: string): Promise<ExtractedArtworkPa
         let sumG = 0;
         let sumB = 0;
         let totalWeight = 0;
+        const edgeBand = 3;
+        const half = size / 2;
+        const edgeAcc = {
+          top: { r: 0, g: 0, b: 0, w: 0 },
+          topLeft: { r: 0, g: 0, b: 0, w: 0 },
+          topRight: { r: 0, g: 0, b: 0, w: 0 },
+          bottom: { r: 0, g: 0, b: 0, w: 0 },
+          bottomLeft: { r: 0, g: 0, b: 0, w: 0 },
+          bottomRight: { r: 0, g: 0, b: 0, w: 0 },
+          left: { r: 0, g: 0, b: 0, w: 0 },
+          right: { r: 0, g: 0, b: 0, w: 0 },
+        };
+        const addEdge = (
+          acc: { r: number; g: number; b: number; w: number },
+          rr: number,
+          gg: number,
+          bb: number,
+          ww: number
+        ) => {
+          acc.r += rr * ww;
+          acc.g += gg * ww;
+          acc.b += bb * ww;
+          acc.w += ww;
+        };
 
         for (let i = 0; i < data.length; i += 4) {
           const alpha = data[i + 3];
@@ -198,6 +264,22 @@ async function extractWebArtworkPalette(uri: string): Promise<ExtractedArtworkPa
           const r = data[i];
           const g = data[i + 1];
           const b = data[i + 2];
+          const px = (i / 4) % size;
+          const py = Math.floor(i / 4 / size);
+
+          if (py >= 1 && py < 1 + edgeBand) {
+            const ew = py === 1 ? 1.8 : 1;
+            addEdge(edgeAcc.top, r, g, b, ew);
+            addEdge(px < half ? edgeAcc.topLeft : edgeAcc.topRight, r, g, b, ew);
+          }
+          if (py < size - 1 && py >= size - 1 - edgeBand) {
+            const ew = py === size - 2 ? 1.8 : 1;
+            addEdge(edgeAcc.bottom, r, g, b, ew);
+            addEdge(px < half ? edgeAcc.bottomLeft : edgeAcc.bottomRight, r, g, b, ew);
+          }
+          if (px >= 1 && px < 1 + edgeBand) addEdge(edgeAcc.left, r, g, b, px === 1 ? 1.8 : 1);
+          if (px < size - 1 && px >= size - 1 - edgeBand) addEdge(edgeAcc.right, r, g, b, px === size - 2 ? 1.8 : 1);
+
           const [, sat, lum] = rgbToHsl(r, g, b);
 
           // 过滤过曝纯白与死黑，优先挑选有色彩氛围的中高饱和度像素
@@ -216,12 +298,37 @@ async function extractWebArtworkPalette(uri: string): Promise<ExtractedArtworkPa
           return;
         }
 
+        const avgRgb: [number, number, number] = [
+          Math.round(sumR / totalWeight),
+          Math.round(sumG / totalWeight),
+          Math.round(sumB / totalWeight),
+        ];
+        const resolveE = (
+          acc: { r: number; g: number; b: number; w: number },
+          fb: [number, number, number]
+        ): [number, number, number] =>
+          acc.w > 0
+            ? [
+                clamp(Math.round(acc.r / acc.w), 0, 255),
+                clamp(Math.round(acc.g / acc.w), 0, 255),
+                clamp(Math.round(acc.b / acc.w), 0, 255),
+              ]
+            : fb;
+        const topE = resolveE(edgeAcc.top, avgRgb);
+        const botE = resolveE(edgeAcc.bottom, avgRgb);
+        const edges: ArtworkEdgeColors = {
+          top: topE,
+          topLeft: resolveE(edgeAcc.topLeft, topE),
+          topRight: resolveE(edgeAcc.topRight, topE),
+          bottom: botE,
+          bottomLeft: resolveE(edgeAcc.bottomLeft, botE),
+          bottomRight: resolveE(edgeAcc.bottomRight, botE),
+          left: resolveE(edgeAcc.left, avgRgb),
+          right: resolveE(edgeAcc.right, avgRgb),
+        };
+
         resolve(
-          buildPaletteFromRgb(
-            sumR / totalWeight,
-            sumG / totalWeight,
-            sumB / totalWeight
-          )
+          buildPaletteFromRgb(avgRgb[0], avgRgb[1], avgRgb[2], undefined, edges)
         );
       } catch {
         resolve(null);
@@ -293,7 +400,8 @@ async function extractNativeJpegPalette(uri: string): Promise<ExtractedArtworkPa
       extracted.primary[0],
       extracted.primary[1],
       extracted.primary[2],
-      extracted.secondary
+      extracted.secondary,
+      extracted.edges
     );
   }
 
@@ -324,7 +432,8 @@ async function extractNativeJpegPalette(uri: string): Promise<ExtractedArtworkPa
       extracted.primary[0],
       extracted.primary[1],
       extracted.primary[2],
-      extracted.secondary
+      extracted.secondary,
+      extracted.edges
     );
   } catch {
     return null;

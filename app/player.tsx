@@ -24,6 +24,12 @@ import { QueueModal } from '@/components/player/QueueModal';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useResponsive } from '@/hooks/useResponsive';
 import { setKeepScreenOn } from '@/services/audio/androidMediaNotification';
+import {
+  buildPlaylistKey,
+  buildTrackFavoriteKey,
+  supportsRemoteFavorite,
+  useLibraryStore,
+} from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
@@ -64,6 +70,7 @@ export default function FullScreenPlayer() {
   const [mvVisible, setMvVisible] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
   const [modeToast, setModeToast] = useState<string | null>(null);
+  const [toastIcon, setToastIcon] = useState<keyof typeof Ionicons.glyphMap | null>(null);
   const modeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chromeOpacity = useRef(new Animated.Value(1)).current;
   const cleanCoverAnim = useRef(new Animated.Value(0)).current;
@@ -81,6 +88,66 @@ export default function FullScreenPlayer() {
   const seekTo = usePlayerStore((s) => s.seekTo);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
   const clearError = usePlayerStore((s) => s.clearError);
+
+  const playlists = useLibraryStore((s) => s.playlists);
+  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
+  const favoriteOverrides = useLibraryStore((s) => s.favoriteOverrides);
+  const favoriteBusyMap = useLibraryStore((s) => s.favoriteBusyMap);
+  const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
+  const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
+
+  const showPlayerToast = useCallback(
+    (text: string, icon?: keyof typeof Ionicons.glyphMap) => {
+      setModeToast(text);
+      setToastIcon(icon ?? null);
+      if (modeToastTimerRef.current) clearTimeout(modeToastTimerRef.current);
+      modeToastTimerRef.current = setTimeout(() => {
+        setModeToast(null);
+        setToastIcon(null);
+      }, 1800);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (currentTrack?.pluginId) {
+      void ensureFavoriteLoaded(currentTrack.pluginId);
+    }
+  }, [currentTrack?.pluginId, ensureFavoriteLoaded]);
+
+  const canFavoriteCurrent = Boolean(
+    currentTrack && supportsRemoteFavorite(currentTrack.pluginId)
+  );
+  const currentFavoriteBusy = Boolean(
+    currentTrack && favoriteBusyMap[buildTrackFavoriteKey(currentTrack)]
+  );
+  const isCurrentFavorited = useMemo(() => {
+    if (!currentTrack) return false;
+    const tKey = buildTrackFavoriteKey(currentTrack);
+    if (typeof favoriteOverrides[tKey] === 'boolean') {
+      return favoriteOverrides[tKey];
+    }
+    const fav = playlists.find(
+      (p) => p.pluginId === currentTrack.pluginId && p.category === 'favorite'
+    );
+    if (!fav) return false;
+    const list = tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
+    if (!list) return false;
+    return list.some(
+      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
+    );
+  }, [currentTrack, favoriteOverrides, playlists, tracksByKey]);
+
+  const handleToggleCurrentFavorite = useCallback(async () => {
+    if (!currentTrack || !canFavoriteCurrent) return;
+    const res = await toggleTrackFavorite(currentTrack);
+    if (res.message) {
+      showPlayerToast(
+        res.message,
+        res.ok ? (res.liked ? 'heart' : 'heart-outline') : 'alert-circle-outline'
+      );
+    }
+  }, [currentTrack, canFavoriteCurrent, toggleTrackFavorite, showPlayerToast]);
 
   const showTranslation = useSettingsStore((s) => s.showTranslation);
   const showRomanization = useSettingsStore((s) => s.showRomanization);
@@ -105,13 +172,8 @@ export default function FullScreenPlayer() {
     const nextMode = order[(order.indexOf(playMode) + 1) % order.length];
     const nextLabel = getPlayModeMeta(nextMode).label;
     void cyclePlayMode();
-    setModeToast(nextLabel);
-    if (modeToastTimerRef.current) clearTimeout(modeToastTimerRef.current);
-    modeToastTimerRef.current = setTimeout(() => {
-      modeToastTimerRef.current = null;
-      setModeToast(null);
-    }, 1500);
-  }, [playMode, cyclePlayMode]);
+    showPlayerToast(nextLabel);
+  }, [playMode, cyclePlayMode, showPlayerToast]);
 
   const shouldKeepScreenOn =
     isAppActive &&
@@ -390,6 +452,68 @@ export default function FullScreenPlayer() {
         disabled={!currentTrack}
       />
 
+      {/* 喜欢 / 评论 / MV 交互条：置于进度条与播放键之间，不遮挡顶部歌名 */}
+      <View
+        style={[
+          styles.trackActionsRow,
+          isCompactLandscape && styles.trackActionsRowCompact,
+        ]}
+      >
+        {canFavoriteCurrent ? (
+          <Pressable
+            disabled={currentFavoriteBusy}
+            style={({ pressed }) => [
+              styles.trackActionBtn,
+              isCompactLandscape && styles.trackActionBtnCompact,
+              pressed && styles.trackActionBtnPressed,
+              currentFavoriteBusy && { opacity: 0.45 },
+            ]}
+            onPress={() => void handleToggleCurrentFavorite()}
+            accessibilityLabel={isCurrentFavorited ? '取消收藏' : '收藏到我喜欢'}
+          >
+            <Ionicons
+              name={isCurrentFavorited ? 'heart' : 'heart-outline'}
+              size={isCompactLandscape ? 18 : 20}
+              color={isCurrentFavorited ? '#F472B6' : 'rgba(255,255,255,0.82)'}
+            />
+          </Pressable>
+        ) : null}
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.trackActionBtn,
+            isCompactLandscape && styles.trackActionBtnCompact,
+            pressed && styles.trackActionBtnPressed,
+          ]}
+          disabled={!currentTrack}
+          onPress={() => setCommentsVisible(true)}
+          accessibilityLabel="打开评论区"
+        >
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={isCompactLandscape ? 17 : 19}
+            color="rgba(255,255,255,0.82)"
+          />
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.trackActionBtn,
+            isCompactLandscape && styles.trackActionBtnCompact,
+            pressed && styles.trackActionBtnPressed,
+          ]}
+          disabled={!currentTrack}
+          onPress={() => void handleOpenMv()}
+          accessibilityLabel="观看 MV"
+        >
+          <Ionicons
+            name="videocam-outline"
+            size={isCompactLandscape ? 18 : 20}
+            color="rgba(255,255,255,0.82)"
+          />
+        </Pressable>
+      </View>
+
       <View style={styles.transportRow}>
         <Pressable
           style={[
@@ -666,34 +790,6 @@ export default function FullScreenPlayer() {
                         styles.ghostIconBtn,
                         isCompactLandscape && styles.ghostIconBtnCompact,
                       ]}
-                      onPress={() => setCommentsVisible(true)}
-                      accessibilityLabel="打开评论区"
-                    >
-                      <Ionicons
-                        name="chatbubble-ellipses-outline"
-                        size={isCompactLandscape ? 16 : 19}
-                        color="rgba(255,255,255,0.86)"
-                      />
-                    </Pressable>
-                    <Pressable
-                      style={[
-                        styles.ghostIconBtn,
-                        isCompactLandscape && styles.ghostIconBtnCompact,
-                      ]}
-                      onPress={() => void handleOpenMv()}
-                      accessibilityLabel="观看 MV"
-                    >
-                      <Ionicons
-                        name="videocam-outline"
-                        size={isCompactLandscape ? 17 : 20}
-                        color="rgba(255,255,255,0.86)"
-                      />
-                    </Pressable>
-                    <Pressable
-                      style={[
-                        styles.ghostIconBtn,
-                        isCompactLandscape && styles.ghostIconBtnCompact,
-                      ]}
                       onPress={() => setQueueVisible(true)}
                       accessibilityLabel="查看队列"
                     >
@@ -804,28 +900,6 @@ export default function FullScreenPlayer() {
                 >
                   <Pressable
                     style={styles.ghostIconBtn}
-                    onPress={() => setCommentsVisible(true)}
-                    accessibilityLabel="打开评论区"
-                  >
-                    <Ionicons
-                      name="chatbubble-ellipses-outline"
-                      size={18}
-                      color="rgba(255,255,255,0.86)"
-                    />
-                  </Pressable>
-                  <Pressable
-                    style={styles.ghostIconBtn}
-                    onPress={() => void handleOpenMv()}
-                    accessibilityLabel="观看 MV"
-                  >
-                    <Ionicons
-                      name="videocam-outline"
-                      size={19}
-                      color="rgba(255,255,255,0.86)"
-                    />
-                  </Pressable>
-                  <Pressable
-                    style={styles.ghostIconBtn}
                     onPress={dismissPlayer}
                     accessibilityLabel="收起播放页"
                   >
@@ -872,9 +946,9 @@ export default function FullScreenPlayer() {
         <View pointerEvents="none" style={styles.modeToastWrap}>
           <View style={styles.modeToastPill}>
             <Ionicons
-              name={modeMeta.icon}
+              name={toastIcon ?? modeMeta.icon}
               size={14}
-              color="#FFFFFF"
+              color={toastIcon === 'heart' ? '#F472B6' : '#FFFFFF'}
             />
             <Text style={styles.modeToastText}>{modeToast}</Text>
           </View>
@@ -1113,6 +1187,30 @@ const styles = StyleSheet.create({
   },
   controlsSectionCompact: {
     gap: 2,
+  },
+  trackActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-evenly',
+    paddingVertical: 2,
+  },
+  trackActionsRowCompact: {
+    paddingVertical: 0,
+  },
+  trackActionBtn: {
+    width: 44,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackActionBtnCompact: {
+    width: 36,
+    height: 28,
+    borderRadius: 14,
+  },
+  trackActionBtnPressed: {
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
   },
   transportRow: {
     flexDirection: 'row',

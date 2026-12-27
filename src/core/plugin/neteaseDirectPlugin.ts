@@ -414,6 +414,46 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
         .filter((item) => Boolean(item.id));
     },
 
+    async searchAlbums(query: string, page = 1): Promise<PlaylistItem[]> {
+      const keyword = (query || '').trim();
+      if (!keyword) return [];
+      const { body } = await callWeapi('cloudsearch/pc', {
+        s: keyword,
+        type: 10,
+        limit: 24,
+        offset: (page - 1) * 24,
+        total: true,
+      });
+      const albums = body?.result?.albums;
+      if (!Array.isArray(albums)) return [];
+      const results: PlaylistItem[] = [];
+      const seen = new Set<string>();
+      for (const alb of albums) {
+        const rawId = String(alb?.id || '').trim();
+        if (!rawId) continue;
+        const itemId = `album_${rawId}`;
+        if (seen.has(itemId)) continue;
+        seen.add(itemId);
+        const artistNames = Array.isArray(alb?.artists)
+          ? alb.artists
+              .map((a: any) => a?.name)
+              .filter(Boolean)
+              .join(' / ')
+          : String(alb?.artist?.name || '');
+        const pubTime = alb?.publishTime ? formatDateYmd(Number(alb.publishTime)) : '';
+        results.push({
+          id: itemId,
+          pluginId: NETEASE_DIRECT_PLUGIN_ID,
+          name: String(alb?.name || '网易云专辑'),
+          coverUrl: toHttpsUrl(alb?.picUrl || alb?.blurPicUrl),
+          trackCount: Number(alb?.size || 0) || undefined,
+          category: 'album',
+          description: [artistNames, pubTime].filter(Boolean).join(' · ') || undefined,
+        });
+      }
+      return results;
+    },
+
     async getMediaSource(item: MusicItem, quality?: string): Promise<MediaSourceResult> {
       const songId = Number(item.extra?.songId || item.id);
       if (!Number.isSafeInteger(songId) || songId <= 0) {
@@ -546,6 +586,49 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
         }
 
         if (!body.more || addedInPage === 0) break;
+      }
+
+      // 同步网易云收藏的专辑（隔离异常，避免影响歌单同步）
+      try {
+        for (let offset = 0; offset < 500; offset += 100) {
+          const { body: albumBody } = await callWeapi(
+            'album/sublist',
+            { limit: 100, offset, total: true },
+            cookie
+          );
+          const albums = Array.isArray(albumBody?.data) ? albumBody.data : [];
+          if (albums.length === 0) break;
+
+          let addedAlbums = 0;
+          for (const alb of albums) {
+            const rawId = String(alb?.id || '').trim();
+            if (!rawId) continue;
+            const itemId = `album_${rawId}`;
+            if (seenIds.has(itemId)) continue;
+            seenIds.add(itemId);
+            addedAlbums += 1;
+
+            const artistNames = Array.isArray(alb?.artists)
+              ? alb.artists
+                  .map((a: any) => a?.name)
+                  .filter(Boolean)
+                  .join(' / ')
+              : '';
+            playlists.push({
+              id: itemId,
+              pluginId: NETEASE_DIRECT_PLUGIN_ID,
+              name: String(alb?.name || '网易云专辑'),
+              description: artistNames || undefined,
+              coverUrl: toHttpsUrl(alb?.picUrl || alb?.blurPicUrl),
+              trackCount: Number(alb?.size || 0) || undefined,
+              category: 'album',
+            });
+          }
+
+          if (!albumBody?.hasMore || addedAlbums === 0) break;
+        }
+      } catch {
+        // 收藏专辑异常不阻断歌单同步
       }
 
       return playlists;
@@ -747,11 +830,23 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
         return this.getHeartRecommendTracks!();
       }
 
+      const cookie = hasValidCookie() || DEFAULT_COOKIE;
+      if (playlistId.startsWith('album_') || playlistId.startsWith('album:')) {
+        const albumId = Number(playlistId.slice(6));
+        if (!Number.isSafeInteger(albumId) || albumId <= 0) {
+          throw new Error('网易云专辑标识无效');
+        }
+        const { body } = await callWeapi(`v1/album/${albumId}`, {}, cookie);
+        const songs = Array.isArray(body?.songs) ? body.songs : [];
+        return songs
+          .map((s: Record<string, any>) => normalizeNeteaseSong(s))
+          .filter((item: MusicItem) => Boolean(item.id));
+      }
+
       const id = Number(playlistId);
       if (!Number.isSafeInteger(id) || id <= 0) {
         throw new Error('网易云歌单标识无效');
       }
-      const cookie = hasValidCookie() || DEFAULT_COOKIE;
       const { body } = await callWeapi('v6/playlist/detail', { id, n: 5000, s: 0 }, cookie);
       const trackIds: number[] = Array.isArray(body?.playlist?.trackIds)
         ? body.playlist.trackIds.map((t: any) => Number(t?.id)).filter((n: number) => n > 0)
@@ -886,6 +981,7 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
         const content = String(c.content || '').trim();
         if (!id || !content || seen.has(id)) continue;
         seen.add(id);
+        const tsMs = c.time ? Number(c.time) : undefined;
         result.push({
           id,
           author: String(c.user?.nickname || '云村用户'),
@@ -894,11 +990,12 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
           likedCount: Number(c.likedCount || 0),
           timeText:
             c.timeStr ||
-            (c.time ? formatDateYmd(Number(c.time)) : undefined),
+            (tsMs ? formatDateYmd(tsMs) : undefined),
+          timestampMs: tsMs && Number.isFinite(tsMs) ? tsMs : undefined,
           isHot: Boolean(c.__hot),
         });
       }
-      return result.slice(0, 30);
+      return result.slice(0, 40);
     },
 
     async getMvUrl(item: MusicItem): Promise<string | null> {
