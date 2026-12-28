@@ -44,6 +44,9 @@ export function validateMusicPlugin(candidate: unknown): MusicPlugin {
     'getHeartRecommendTracks',
     'getSimilarTracks',
     'toggleFavoriteTrack',
+    'manipulatePlaylistTracks',
+    'createUserPlaylist',
+    'reportTrackPlay',
     'getComments',
     'getMvUrl',
   ];

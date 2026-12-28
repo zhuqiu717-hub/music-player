@@ -12,6 +12,7 @@ import type {
   RadioCategoryGroup,
   RadioStationItem,
   TrackComment,
+  TrackPlayReportPayload,
 } from '@/types/plugin';
 import {
   extractCookieValue,
@@ -641,13 +642,14 @@ export function createQQMusicDirectPlugin(
         if (session.exchanging) {
           return session.exchanging;
         }
-        if (Date.now() >= session.expiresAt) {
+        // 若已收到扫码 cookies，即使本机刚从后台切回也不应按本地 180s 计时误判过期
+        if (!session.channel.cookies && Date.now() >= session.expiresAt) {
           closeQrSession(qrKey);
           return { status: 'expired', message: '二维码已过期，请刷新' };
         }
 
         const { channel } = session;
-        if (channel.error) {
+        if (!channel.cookies && channel.error) {
           const message = channel.error;
           closeQrSession(qrKey);
           return { status: 'error', message };
@@ -693,6 +695,7 @@ export function createQQMusicDirectPlugin(
             };
 
             if (!cred.musicid || !cred.musickey) {
+              closeQrSession(qrKey);
               return { status: 'error', message: 'QQ 音乐登录未完成，请重新扫码' };
             }
 
@@ -703,6 +706,7 @@ export function createQQMusicDirectPlugin(
               // 获取昵称失败不阻塞登录成功
             }
 
+            closeQrSession(qrKey);
             return {
               status: 'confirmed',
               credential: {
@@ -714,8 +718,12 @@ export function createQQMusicDirectPlugin(
               },
               profile,
             };
-          } finally {
-            closeQrSession(qrKey);
+          } catch (err) {
+            // 同机跳转 QQ 音乐 App 授权时，后台网络请求常被系统挂起报错：
+            // 保留已收到的 cookies 与会话，待切回前台后自动重试换取正式 musickey，绝不误判“二维码已过期”
+            session.exchanging = undefined;
+            session.expiresAt = Math.max(session.expiresAt, Date.now() + 60_000);
+            throw err;
           }
         })();
         session.exchanging = exchangeTask;
@@ -1998,6 +2006,122 @@ export function createQQMusicDirectPlugin(
         cred
       );
       return like;
+    },
+
+    async manipulatePlaylistTracks(
+      playlistId: string,
+      tracks: MusicItem[],
+      op: 'add' | 'remove'
+    ): Promise<boolean> {
+      const cred = readCredential();
+      if (!cred) {
+        throw new Error('请先在设置中扫码登录 QQ 音乐，再管理自建歌单');
+      }
+      const dirId = Number(playlistId);
+      if (!Number.isSafeInteger(dirId) || dirId <= 0) {
+        throw new Error('无效的 QQ 音乐歌单 ID');
+      }
+      const songInfos: Array<{ songType: number; songId: number }> = [];
+      for (const item of tracks) {
+        let songId = Number(item.extra?.songid || item.extra?.songId || 0);
+        const songmid = String(item.extra?.songmid || item.id || '').trim();
+        if (!songId && songmid) {
+          try {
+            const detail = await requestMusicu(
+              'music.pf_song_detail_svr',
+              'get_song_detail_yqq',
+              { song_mid: songmid, song_type: 0 },
+              cred
+            );
+            songId = Number(detail?.track_info?.id || 0);
+          } catch {
+            // ignore
+          }
+        }
+        if (Number.isSafeInteger(songId) && songId > 0) {
+          songInfos.push({ songType: 0, songId });
+        }
+      }
+      if (songInfos.length === 0) return false;
+
+      await requestMusicu(
+        'music.musicasset.PlaylistDetailWrite',
+        op === 'add' ? 'AddSonglist' : 'DelSonglist',
+        {
+          dirId,
+          v_songInfo: songInfos,
+        },
+        cred
+      );
+      return true;
+    },
+
+    async createUserPlaylist(name: string): Promise<PlaylistItem | null> {
+      const cred = readCredential();
+      if (!cred) {
+        throw new Error('请先在设置中扫码登录 QQ 音乐，再新建歌单');
+      }
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error('歌单名称不能为空');
+      const data = await requestMusicu(
+        'music.musicasset.PlaylistBaseWrite',
+        'AddPlaylist',
+        { dirName: trimmed },
+        cred
+      );
+      const id = String(data?.result?.dirId || data?.dirId || '').trim();
+      if (!id) return null;
+      return {
+        id,
+        pluginId: QQ_DIRECT_PLUGIN_ID,
+        name: trimmed,
+        trackCount: 0,
+        category: 'created',
+      };
+    },
+
+    async reportTrackPlay(
+      item: MusicItem,
+      payload: TrackPlayReportPayload
+    ): Promise<boolean> {
+      // QQ 音乐听歌记录/播放次数接口每次上报即累加 listenCnt，仅在有效听歌/播完阶段上报一次避免重复计数
+      if (payload.stage !== 'complete') return false;
+      const cred = readCredential();
+      if (!cred) return false;
+
+      const songmid = String(item.extra?.songmid || item.id || '').trim();
+      let songId = Number(item.extra?.songid || item.extra?.songId || 0);
+      if (!songId && songmid) {
+        try {
+          const detail = await requestMusicu(
+            'music.pf_song_detail_svr',
+            'get_song_detail_yqq',
+            { song_mid: songmid, song_type: 0 },
+            cred
+          );
+          songId = Number(detail?.track_info?.id || 0);
+        } catch {
+          // ignore
+        }
+      }
+      if (!Number.isSafeInteger(songId) || songId <= 0) return false;
+
+      const res = await requestMusicu(
+        'music.musicasset.PlayRecentlyWrite',
+        'ReportPlayRecentlyInfo',
+        {
+          data: [
+            {
+              id: String(songId),
+              lastTime: Math.floor(Date.now() / 1000),
+              listenCnt: 1,
+              type: 2,
+            },
+          ],
+        },
+        cred
+      );
+      return res?.ret === undefined || Number(res.ret) === 0;
     },
 
     async getComments(item: MusicItem): Promise<TrackComment[]> {

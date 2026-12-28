@@ -21,6 +21,7 @@ interface MarqueeRowProps {
   speedPxPerSec: number;
   paused: boolean;
   onSelectItem: (item: AlbumWallItem) => void;
+  onLongPressItem?: (item: AlbumWallItem) => void;
 }
 
 /**
@@ -36,6 +37,7 @@ const MarqueeRow = React.memo(function MarqueeRow({
   speedPxPerSec,
   paused,
   onSelectItem,
+  onLongPressItem,
 }: MarqueeRowProps) {
   const stepWidth = tileSize + gap;
   const cycleWidth = Math.max(1, items.length * stepWidth);
@@ -146,6 +148,8 @@ const MarqueeRow = React.memo(function MarqueeRow({
             <Pressable
               key={`${item.id}-${idx}`}
               onPress={() => onSelectItem(item)}
+              onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
+              delayLongPress={320}
               style={({ pressed }) => [
                 styles.tile,
                 {
@@ -179,6 +183,7 @@ interface AlbumWallMarqueeProps {
   tilted: boolean;
   paused: boolean;
   onSelectItem: (item: AlbumWallItem) => void;
+  onLongPressItem?: (item: AlbumWallItem) => void;
 }
 
 /**
@@ -194,6 +199,7 @@ export const AlbumWallMarquee = React.memo(function AlbumWallMarquee({
   tilted,
   paused,
   onSelectItem,
+  onLongPressItem,
 }: AlbumWallMarqueeProps) {
   const isAppActive = useIsAppActive();
   const effectivePaused = paused || !isAppActive;
@@ -269,6 +275,7 @@ export const AlbumWallMarquee = React.memo(function AlbumWallMarquee({
               speedPxPerSec={baseSpeed}
               paused={effectivePaused}
               onSelectItem={onSelectItem}
+              onLongPressItem={onLongPressItem}
             />
           );
         })}

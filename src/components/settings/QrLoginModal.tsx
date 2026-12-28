@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Image,
   Linking,
   Modal,
@@ -51,6 +52,8 @@ export function QrLoginModal({
   const activeRef = useRef(false);
   const sessionSeqRef = useRef(0);
   const activeQrKeyRef = useRef<string | null>(null);
+  const runPollRef = useRef<(() => Promise<void>) | null>(null);
+  const pollInFlightRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -70,6 +73,8 @@ export function QrLoginModal({
 
   const stopPolling = useCallback(() => {
     sessionSeqRef.current += 1;
+    runPollRef.current = null;
+    pollInFlightRef.current = false;
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -115,14 +120,29 @@ export function QrLoginModal({
 
     const scheduleNextPoll = () => {
       if (!activeRef.current || mySeq !== sessionSeqRef.current) return;
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       pollTimerRef.current = setTimeout(() => {
+        pollTimerRef.current = null;
         void runPoll();
       }, 2200);
     };
 
     const runPoll = async () => {
-      if (!activeRef.current || mySeq !== sessionSeqRef.current || !pluginId) return;
-      const pollRes = await pluginManager.safePollQrLogin(pluginId, qrSession.qrKey);
+      if (
+        !activeRef.current ||
+        mySeq !== sessionSeqRef.current ||
+        !pluginId ||
+        pollInFlightRef.current
+      ) {
+        return;
+      }
+      pollInFlightRef.current = true;
+      let pollRes;
+      try {
+        pollRes = await pluginManager.safePollQrLogin(pluginId, qrSession.qrKey);
+      } finally {
+        pollInFlightRef.current = false;
+      }
       if (!activeRef.current || mySeq !== sessionSeqRef.current) return;
 
       if (!pollRes.ok || !pollRes.data) {
@@ -167,8 +187,25 @@ export function QrLoginModal({
       }
     };
 
+    runPollRef.current = runPoll;
     scheduleNextPoll();
   }, [pluginId, stopPolling, saveLoginResult, fetchPlaylists]);
+
+  useEffect(() => {
+    if (!visible || !pluginId) return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && activeRef.current && runPollRef.current) {
+        if (pollTimerRef.current) {
+          clearTimeout(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        void runPollRef.current();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [visible, pluginId]);
 
   useEffect(() => {
     if (visible && pluginId) {

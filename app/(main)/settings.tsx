@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -13,13 +13,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { AccountVaultSection } from '@/components/settings/AccountVaultSection';
 import { PluginConfigForm } from '@/components/settings/PluginConfigForm';
+import { SleepTimerModal } from '@/components/player/SleepTimerModal';
+import { DiagnosticsPanel } from '@/components/settings/DiagnosticsPanel';
 import { PluginImportModal } from '@/components/settings/PluginImportModal';
 import { ThemePickerSection } from '@/components/settings/ThemePickerSection';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { audioService } from '@/services/audio/AudioService';
 import { useLibraryStore } from '@/store/libraryStore';
+import {
+  getTotalCacheSizeMb,
+  useOfflineCacheStore,
+} from '@/store/offlineCacheStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import {
+  formatSleepCountdown,
+  useSleepTimerStore,
+} from '@/store/sleepTimerStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
@@ -54,13 +64,36 @@ export default function SettingsScreen() {
   const showRomanization = useSettingsStore((s) => s.showRomanization);
   const preferredQuality = useSettingsStore((s) => s.preferredQuality);
   const lyricOffsetMs = useSettingsStore((s) => s.lyricOffsetMs);
+  const syncPlayCount = useSettingsStore((s) => s.syncPlayCount);
+  const crossfadeDurationSec = useSettingsStore((s) => s.crossfadeDurationSec);
+  const loudnessNormalization = useSettingsStore((s) => s.loudnessNormalization);
+  const fluidGradientBackground = useSettingsStore((s) => s.fluidGradientBackground);
   const setShowTranslation = useSettingsStore((s) => s.setShowTranslation);
   const setShowRomanization = useSettingsStore((s) => s.setShowRomanization);
   const setPreferredQuality = useSettingsStore((s) => s.setPreferredQuality);
   const adjustLyricOffsetMs = useSettingsStore((s) => s.adjustLyricOffsetMs);
   const setLyricOffsetMs = useSettingsStore((s) => s.setLyricOffsetMs);
+  const setSyncPlayCount = useSettingsStore((s) => s.setSyncPlayCount);
+  const setCrossfadeDurationSec = useSettingsStore((s) => s.setCrossfadeDurationSec);
+  const setLoudnessNormalization = useSettingsStore((s) => s.setLoudnessNormalization);
+  const setFluidGradientBackground = useSettingsStore((s) => s.setFluidGradientBackground);
+
+  const autoCacheOnPlay = useOfflineCacheStore((s) => s.autoCacheOnPlay);
+  const cacheEntries = useOfflineCacheStore((s) => s.entries);
+  const maxCacheMb = useOfflineCacheStore((s) => s.maxCacheMb);
+  const hydrateCache = useOfflineCacheStore((s) => s.hydrate);
+  const setAutoCacheOnPlay = useOfflineCacheStore((s) => s.setAutoCacheOnPlay);
+  const clearAllCache = useOfflineCacheStore((s) => s.clearAllCache);
+
+  const sleepMode = useSleepTimerStore((s) => s.mode);
+  const sleepRemainingSec = useSleepTimerStore((s) => s.remainingSec);
 
   const [importVisible, setImportVisible] = useState(false);
+  const [sleepModalVisible, setSleepModalVisible] = useState(false);
+
+  useEffect(() => {
+    void hydrateCache();
+  }, [hydrateCache]);
   const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
 
@@ -482,6 +515,122 @@ export default function SettingsScreen() {
 
           <View style={styles.prefRow}>
             <View style={styles.prefText}>
+              <Text
+                style={[
+                  styles.prefTitle,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(theme.typography.body.fontSize, fontScale),
+                  },
+                ]}
+              >
+                同步播放次数到账号端
+              </Text>
+              <Text
+                style={[
+                  styles.prefDesc,
+                  {
+                    color: colors.textMuted,
+                    fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                  },
+                ]}
+              >
+                听满 30 秒或播完后自动上报至网易云 / QQ 音乐 / 酷狗账号（需先扫码登录）
+              </Text>
+            </View>
+            <Switch
+              value={syncPlayCount}
+              onValueChange={(v) => void setSyncPlayCount(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                切歌淡入淡出（Crossfade）
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                切歌与起播时音量柔滑过渡，消除突兀切音
+              </Text>
+            </View>
+            <View style={styles.qualityGroup}>
+              {[0, 1, 2, 3].map((sec) => (
+                <FramelessButton
+                  key={sec}
+                  label={sec === 0 ? '关闭' : `${sec}s`}
+                  size="sm"
+                  active={crossfadeDurationSec === sec}
+                  onPress={() => void setCrossfadeDurationSec(sec)}
+                />
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                跨平台响度均衡
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                自动平衡 QQ / 网易云 / 酷狗 / 本地音频响度差异
+              </Text>
+            </View>
+            <Switch
+              value={loudnessNormalization}
+              onValueChange={(v) => void setLoudnessNormalization(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                实时流体渐变背景
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                提取专辑封面主色驱动三轨流体光幕（关闭可更省电）
+              </Text>
+            </View>
+            <Switch
+              value={fluidGradientBackground}
+              onValueChange={(v) => void setFluidGradientBackground(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                睡眠定时器
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                {sleepMode === 'countdown'
+                  ? `剩余 ${formatSleepCountdown(sleepRemainingSec)} 后自动渐弱暂停`
+                  : sleepMode === 'end_of_track'
+                    ? '播完当前曲目后自动暂停'
+                    : '睡前定时停止播放'}
+              </Text>
+            </View>
+            <FramelessButton
+              label={sleepMode === 'off' ? '设置定时' : '调整定时'}
+              size="sm"
+              active={sleepMode !== 'off'}
+              onPress={() => setSleepModalVisible(true)}
+            />
+          </View>
+
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
               <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
                 请求音质偏好
               </Text>
@@ -500,6 +649,51 @@ export default function SettingsScreen() {
                 />
               ))}
             </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 3.5 边听边存与离线下载管理 */}
+      <View style={styles.sectionBlock}>
+        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
+          边听边存与离线缓存
+        </Text>
+        <View style={[styles.engineCard, { backgroundColor: colors.surface }]}>
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                边听边存
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                起播后自动缓存曲目直链/离线音频，上限 {maxCacheMb} MB（LRU 自动淘汰）
+              </Text>
+            </View>
+            <Switch
+              value={autoCacheOnPlay}
+              onValueChange={(v) => void setAutoCacheOnPlay(v)}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accent,
+              }}
+            />
+          </View>
+          <View style={styles.prefRow}>
+            <View style={styles.prefText}>
+              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
+                已缓存 {Object.keys(cacheEntries).length} 首 · 约 {getTotalCacheSizeMb(cacheEntries)} MB
+              </Text>
+              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
+                优先命中离线缓存秒播，减少弱网缓冲与直链过期
+              </Text>
+            </View>
+            <FramelessButton
+              label="清空缓存"
+              size="sm"
+              onPress={() => {
+                void clearAllCache();
+                Alert.alert('缓存已清空', '所有已缓存音频索引与离线文件已释放');
+              }}
+            />
           </View>
         </View>
       </View>
@@ -523,6 +717,16 @@ export default function SettingsScreen() {
           </Text>
         </View>
       </View>
+
+      {/* 5. 内置接口诊断面板（脱敏） */}
+      <View style={styles.sectionBlock}>
+        <DiagnosticsPanel />
+      </View>
+
+      <SleepTimerModal
+        visible={sleepModalVisible}
+        onClose={() => setSleepModalVisible(false)}
+      />
 
       <PluginImportModal
         visible={importVisible}

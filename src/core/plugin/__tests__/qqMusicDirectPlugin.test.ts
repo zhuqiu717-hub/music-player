@@ -225,6 +225,102 @@ describe('QQ Music Direct Plugin', () => {
     expect(p3.data?.credential?.musickey).toBe('Q_H_L_token_xyz');
   });
 
+  it('同机切后台导致换票网络失败时应保留已收到的 cookies，切回前台重试成功而非误报二维码已过期', async () => {
+    let activeSocket: MinimalWebSocket | null = null;
+    const wsFactory: WebSocketFactory = () => {
+      const sock: MinimalWebSocket = {
+        binaryType: 'arraybuffer',
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send: (data: ArrayBuffer | Uint8Array) => {
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          const packetType = (bytes[0] >> 4) & 0x0f;
+          if (packetType === 1) {
+            sock.onmessage?.({ data: buildConnackPacket(0) });
+          } else if (packetType === 8) {
+            sock.onmessage?.({ data: buildSubackPacket(1, 0) });
+          }
+        },
+        close: () => {},
+      };
+      activeSocket = sock;
+      queueMicrotask(() => sock.onopen?.());
+      return sock;
+    };
+
+    let networkDown = true;
+    globalThis.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      const method = body?.req?.method;
+
+      if (method === 'CreateQRCode') {
+        return createMockFetchResponse({
+          code: 0,
+          req: {
+            code: 0,
+            data: { qrcodeID: 'qr_bg_retry_1', qrcode: 'iVBORw0KGgoAAAANSUhEUg==' },
+          },
+        });
+      }
+      if (method === 'Login') {
+        if (networkDown) {
+          throw new Error('Network request failed');
+        }
+        return createMockFetchResponse({
+          code: 0,
+          req: {
+            code: 0,
+            data: {
+              str_musicid: '99887766',
+              musickey: 'Q_H_L_retry_ok',
+              loginType: 6,
+            },
+          },
+        });
+      }
+      if (method === 'GetLoginUserInfo') {
+        return createMockFetchResponse({
+          code: 0,
+          req: { code: 0, data: { info: { nick: 'Wanderlust' } } },
+        });
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    }) as typeof fetch;
+
+    const manager = new PluginManager();
+    manager.registerBuiltin((ctx) => createQQMusicDirectPlugin(ctx, { wsFactory }));
+
+    const startRes = await manager.safeStartQrLogin(QQ_DIRECT_PLUGIN_ID);
+    expect(startRes.ok).toBe(true);
+
+    activeSocket!.onmessage?.({
+      data: buildPublishPacket(
+        'management.qrcode_login/qr_bg_retry_1',
+        'cookies',
+        JSON.stringify({
+          cookies: {
+            qqmusic_uin: { value: '99887766' },
+            qqmusic_key: { value: 'temp_bg_token' },
+          },
+        })
+      ),
+    });
+
+    // 第一次轮询：模拟 App 在后台被系统断网导致 Login 换票（含 HTTP 自动重试）全部抛错
+    const firstPoll = await manager.safePollQrLogin(QQ_DIRECT_PLUGIN_ID, 'qr_bg_retry_1');
+    expect(firstPoll.ok).toBe(false);
+
+    // 第二次轮询：用户切回前台网络恢复后重试，必须复用已收到的 cookies 成功登录，而不是返回 expired
+    networkDown = false;
+    const secondPoll = await manager.safePollQrLogin(QQ_DIRECT_PLUGIN_ID, 'qr_bg_retry_1');
+    expect(secondPoll.ok).toBe(true);
+    expect(secondPoll.data?.status).toBe('confirmed');
+    expect(secondPoll.data?.profile?.nickname).toBe('Wanderlust');
+    expect(secondPoll.data?.credential?.musickey).toBe('Q_H_L_retry_ok');
+  });
+
   it('未登录时安全返回空歌单；登录后支持歌单同步、搜歌、播放直链与歌词', async () => {
     const manager = new PluginManager();
     manager.registerBuiltin((ctx) => createQQMusicDirectPlugin(ctx));
@@ -628,5 +724,60 @@ describe('QQ Music Direct Plugin', () => {
     const unlikeRes = await manager.safeToggleFavoriteTrack(swipeRes.data![0], false);
     expect(unlikeRes.ok).toBe(true);
     expect(unlikeRes.data).toBe(false);
+  });
+
+  it('reportTrackPlay 应在 complete 阶段调用 PlayRecentlyWrite.ReportPlayRecentlyInfo 上报播放次数', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin(createQQMusicDirectPlugin);
+    manager.setConfig(QQ_DIRECT_PLUGIN_ID, {
+      uin: '888888',
+      musicid: '888888',
+      musickey: 'key_abc',
+      loginType: '6',
+    });
+
+    const musicuRequests: Array<Record<string, any>> = [];
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('musicu.fcg')) {
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        musicuRequests.push(parsed.req);
+        return createMockFetchResponse({
+          code: 0,
+          req: { code: 0, data: { ret: 0 } },
+        });
+      }
+      return createMockFetchResponse({}, 404);
+    }) as typeof fetch;
+
+    const track = {
+      id: '001mid',
+      pluginId: QQ_DIRECT_PLUGIN_ID,
+      title: '晴天',
+      artist: '周杰伦',
+      extra: { songmid: '001mid', songid: 97773 },
+    };
+
+    // start 阶段不上报，避免重复计数
+    const startRes = await manager.safeReportTrackPlay(track, { stage: 'start', playedSec: 0 });
+    expect(startRes.ok).toBe(true);
+    expect(startRes.data).toBe(false);
+    expect(musicuRequests).toHaveLength(0);
+
+    // complete 阶段上报 listenCnt=1
+    const doneRes = await manager.safeReportTrackPlay(track, {
+      stage: 'complete',
+      playedSec: 40,
+    });
+    expect(doneRes.ok).toBe(true);
+    expect(doneRes.data).toBe(true);
+    expect(musicuRequests).toHaveLength(1);
+    expect(musicuRequests[0].module).toBe('music.musicasset.PlayRecentlyWrite');
+    expect(musicuRequests[0].method).toBe('ReportPlayRecentlyInfo');
+    expect(musicuRequests[0].param.data[0]).toMatchObject({
+      id: '97773',
+      listenCnt: 1,
+      type: 2,
+    });
   });
 });

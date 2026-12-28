@@ -406,4 +406,54 @@ describe('Kugou Direct Plugin', () => {
       )
     ).toBe(true);
   });
+
+  it('reportTrackPlay 应在 complete 阶段调用 playhistory/v1/upload_songs 上报听歌次数', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin(createKugouDirectPlugin);
+    manager.setConfig(KUGOU_DIRECT_PLUGIN_ID, {
+      userid: '952700',
+      token: 'kg_token_xyz',
+      mid: 'test_mid_123',
+      dfid: '-',
+    });
+
+    const uploads: Array<{ url: string; body: Record<string, any> }> = [];
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/playhistory/v1/upload_songs')) {
+        uploads.push({
+          url,
+          body: JSON.parse(String(init?.body || '{}')),
+        });
+        return mockFetchResp({ status: 1, error_code: 0 });
+      }
+      return mockFetchResp({ status: 1 });
+    }) as typeof fetch;
+
+    const track = {
+      id: 'AABBCCDD',
+      pluginId: KUGOU_DIRECT_PLUGIN_ID,
+      title: '富士山下',
+      artist: '陈奕迅',
+      extra: { hash: 'AABBCCDD', mixSongId: '543210' },
+    };
+
+    const startRes = await manager.safeReportTrackPlay(track, { stage: 'start', playedSec: 0 });
+    expect(startRes.ok).toBe(true);
+    expect(startRes.data).toBe(false);
+    expect(uploads).toHaveLength(0);
+
+    const doneRes = await manager.safeReportTrackPlay(track, {
+      stage: 'complete',
+      playedSec: 36,
+    });
+    expect(doneRes.ok).toBe(true);
+    expect(doneRes.data).toBe(true);
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0].body.songs[0]).toMatchObject({
+      mxid: 543210,
+      op: 1,
+      pc: 1,
+    });
+  });
 });

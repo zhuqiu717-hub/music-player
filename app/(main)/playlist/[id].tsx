@@ -21,6 +21,7 @@ import {
   AlbumCarousel,
   type CarouselPerspective,
 } from '@/components/music/AlbumCarousel';
+import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { TrackRow } from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
 import {
@@ -48,12 +49,14 @@ import {
   supportsRemoteFavorite,
   useLibraryStore,
 } from '@/store/libraryStore';
+import { useOfflineCacheStore } from '@/store/offlineCacheStore';
 import { usePlayerStore } from '@/store/playerStore';
 import {
   MAX_RECENT_PLAYED,
   RECENT_PLAYED_PLUGIN_ID,
   useRecentPlayedStore,
 } from '@/store/recentPlayedStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import type { MusicItem } from '@/types/plugin';
@@ -126,18 +129,26 @@ export default function PlaylistDetailScreen() {
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
   const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
   const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
+  const removeTracksFromPlaylist = useLibraryStore((s) => s.removeTracksFromPlaylist);
   const customHeroShelves = useCustomHeroStore((s) => s.shelves);
   const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
   const clearRecentPlayed = useRecentPlayedStore((s) => s.clearAll);
+  const downloadTracksBatch = useOfflineCacheStore((s) => s.downloadTracksBatch);
+  const preferredQuality = useSettingsStore((s) => s.preferredQuality);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
   const playQueue = usePlayerStore((s) => s.playQueue);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
+  const addTracksToQueue = usePlayerStore((s) => s.addTracksToQueue);
+  const insertNextInQueue = usePlayerStore((s) => s.insertNextInQueue);
 
   const [viewMode, setViewMode] = useState<'carousel' | 'list'>(
     isRecentPlayedPlaylist ? 'list' : 'carousel'
   );
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [addModalTracks, setAddModalTracks] = useState<MusicItem[]>([]);
   const [sortMode, setSortMode] = useState<TrackSortMode>('default');
   const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
   const [perspectiveMode, setPerspectiveMode] =
@@ -430,32 +441,151 @@ export default function PlaylistDetailScreen() {
     [playQueue, tracks, router]
   );
 
+  const toggleSelectTrack = useCallback((item: MusicItem) => {
+    const tKey = buildTrackFavoriteKey(item);
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(tKey)) next.delete(tKey);
+      else next.add(tKey);
+      return next;
+    });
+  }, []);
+
+  const selectedTracks = useMemo(() => {
+    if (!batchMode || selectedKeys.size === 0) return [];
+    return tracks.filter((t) => selectedKeys.has(buildTrackFavoriteKey(t)));
+  }, [batchMode, selectedKeys, tracks]);
+
+  const toggleBatchMode = useCallback(() => {
+    setBatchMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setViewMode('list');
+      } else {
+        setSelectedKeys(new Set());
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAll = useCallback(() => {
+    if (selectedKeys.size >= tracks.length && tracks.length > 0) {
+      setSelectedKeys(new Set());
+    } else {
+      setSelectedKeys(new Set(tracks.map((t) => buildTrackFavoriteKey(t))));
+    }
+  }, [selectedKeys.size, tracks]);
+
+  const handleBatchInsertNext = useCallback(() => {
+    if (selectedTracks.length === 0) return;
+    const added = insertNextInQueue(selectedTracks);
+    showToast(`已将 ${added} 首设为下一首播放`);
+    setBatchMode(false);
+    setSelectedKeys(new Set());
+  }, [insertNextInQueue, selectedTracks, showToast]);
+
+  const handleBatchAddQueue = useCallback(() => {
+    if (selectedTracks.length === 0) return;
+    const added = addTracksToQueue(selectedTracks);
+    showToast(`已将 ${added} 首加入播放队列`);
+    setBatchMode(false);
+    setSelectedKeys(new Set());
+  }, [addTracksToQueue, selectedTracks, showToast]);
+
+  const handleBatchDownload = useCallback(async () => {
+    if (selectedTracks.length === 0) return;
+    const count = selectedTracks.length;
+    showToast(`开始离线缓存 ${count} 首歌曲...`);
+    setBatchMode(false);
+    setSelectedKeys(new Set());
+    const okCount = await downloadTracksBatch(selectedTracks, preferredQuality);
+    const failedCount = Math.max(0, count - okCount);
+    showToast(
+      `缓存完成：成功 ${okCount} 首${failedCount > 0 ? `，失败 ${failedCount} 首` : ''}`
+    );
+  }, [downloadTracksBatch, preferredQuality, selectedTracks, showToast]);
+
+  const canRemoveFromCurrentPlaylist = Boolean(
+    matchedPlaylist && matchedPlaylist.category === 'created' && !isLocalVirtualPlaylist
+  );
+
+  const handleBatchRemove = useCallback(() => {
+    if (!matchedPlaylist || selectedTracks.length === 0) return;
+    Alert.alert(
+      '移出歌单',
+      `确定从「${matchedPlaylist.name}」移出选中的 ${selectedTracks.length} 首歌曲吗？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '移出',
+          style: 'destructive',
+          onPress: () => {
+            void removeTracksFromPlaylist(matchedPlaylist, selectedTracks).then((res) => {
+              showToast(res.message);
+              if (res.ok) {
+                setBatchMode(false);
+                setSelectedKeys(new Set());
+              }
+            });
+          },
+        },
+      ]
+    );
+  }, [matchedPlaylist, removeTracksFromPlaylist, selectedTracks, showToast]);
+
   const renderTrackItem = useCallback(
     ({ item, index }: { item: MusicItem; index: number }) => {
       const isActive =
         currentTrack?.id === item.id && currentTrack?.pluginId === item.pluginId;
       const tKey = buildTrackFavoriteKey(item);
       const canFav = supportsRemoteFavorite(item.pluginId);
-      return (
+      const isSelected = batchMode && selectedKeys.has(tKey);
+      const row = (
         <TrackRow
           track={item}
           index={index}
           isActive={isActive}
           isPlaying={isActive && isPlaying}
-          highlighted={highlightedTrackKey === tKey}
+          highlighted={highlightedTrackKey === tKey || isSelected}
           dark
           isFavorite={canFav && favoriteKeySet.has(tKey)}
           favoriteBusy={Boolean(favoriteBusyMap[tKey])}
-          onToggleFavorite={canFav ? () => void handleToggleFavorite(item) : undefined}
+          onToggleFavorite={
+            batchMode || !canFav ? undefined : () => void handleToggleFavorite(item)
+          }
           onPress={() => {
+            if (batchMode) {
+              toggleSelectTrack(item);
+              return;
+            }
             void playQueue(tracks, index);
             router.push('/player');
           }}
-          onAddToQueue={() => void addToQueue(item)}
+          onAddToQueue={batchMode ? undefined : () => void addToQueue(item)}
         />
+      );
+      if (!batchMode) return row;
+      return (
+        <View style={styles.batchRowWrap}>
+          <Pressable
+            style={styles.batchCheckbox}
+            onPress={() => toggleSelectTrack(item)}
+            accessibilityLabel={isSelected ? '取消选择' : '选择歌曲'}
+          >
+            <Ionicons
+              name={isSelected ? 'checkbox' : 'square-outline'}
+              size={22}
+              color={isSelected ? '#60A5FA' : 'rgba(255,255,255,0.45)'}
+            />
+          </Pressable>
+          <View style={styles.batchRowContent}>{row}</View>
+        </View>
       );
     },
     [
+      batchMode,
+      selectedKeys,
+      toggleSelectTrack,
       currentTrack?.id,
       currentTrack?.pluginId,
       isPlaying,
@@ -606,6 +736,24 @@ export default function PlaylistDetailScreen() {
                 accessibilityLabel="在歌单内快速定位歌曲"
               >
                 <Ionicons name="search-outline" size={16} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+
+            {tracks.length > 0 ? (
+              <Pressable
+                style={[
+                  styles.capsuleAction,
+                  !isTablet && styles.capsuleActionCompact,
+                  batchMode && styles.capsuleActionActive,
+                ]}
+                onPress={toggleBatchMode}
+                accessibilityLabel={batchMode ? '退出批量选择' : '批量操作歌曲'}
+              >
+                <Ionicons
+                  name={batchMode ? 'close-outline' : 'checkbox-outline'}
+                  size={16}
+                  color="#FFFFFF"
+                />
               </Pressable>
             ) : null}
 
@@ -908,6 +1056,7 @@ export default function PlaylistDetailScreen() {
             contentContainerStyle={[
               styles.listContent,
               !isTablet && styles.listContentCompact,
+              batchMode && styles.listContentBatch,
             ]}
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
@@ -947,6 +1096,104 @@ export default function PlaylistDetailScreen() {
           />
         </Animated.View>
       )}
+
+      {batchMode ? (
+        <View style={[styles.batchBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <View style={styles.batchBarHeader}>
+            <Pressable style={styles.batchSelectAllBtn} onPress={handleToggleSelectAll}>
+              <Ionicons
+                name={
+                  selectedKeys.size >= tracks.length && tracks.length > 0
+                    ? 'checkbox'
+                    : 'square-outline'
+                }
+                size={18}
+                color="#60A5FA"
+              />
+              <Text style={styles.batchSelectAllText}>
+                {selectedKeys.size >= tracks.length && tracks.length > 0
+                  ? '取消全选'
+                  : '全选'}
+              </Text>
+            </Pressable>
+            <Text style={styles.batchCountText}>已选 {selectedTracks.length} 首</Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.batchActionsRow}
+          >
+            <Pressable
+              style={[
+                styles.batchActionBtn,
+                selectedTracks.length === 0 && styles.batchActionBtnDisabled,
+              ]}
+              disabled={selectedTracks.length === 0}
+              onPress={handleBatchInsertNext}
+            >
+              <Ionicons name="play-skip-forward-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.batchActionText}>下一首</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.batchActionBtn,
+                selectedTracks.length === 0 && styles.batchActionBtnDisabled,
+              ]}
+              disabled={selectedTracks.length === 0}
+              onPress={handleBatchAddQueue}
+            >
+              <Ionicons name="list-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.batchActionText}>入队列</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.batchActionBtn,
+                selectedTracks.length === 0 && styles.batchActionBtnDisabled,
+              ]}
+              disabled={selectedTracks.length === 0}
+              onPress={() => setAddModalTracks(selectedTracks)}
+            >
+              <Ionicons name="add-circle-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.batchActionText}>加歌单</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.batchActionBtn,
+                selectedTracks.length === 0 && styles.batchActionBtnDisabled,
+              ]}
+              disabled={selectedTracks.length === 0}
+              onPress={() => void handleBatchDownload()}
+            >
+              <Ionicons name="cloud-download-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.batchActionText}>离线缓存</Text>
+            </Pressable>
+            {canRemoveFromCurrentPlaylist ? (
+              <Pressable
+                style={[
+                  styles.batchActionBtn,
+                  styles.batchActionDanger,
+                  selectedTracks.length === 0 && styles.batchActionBtnDisabled,
+                ]}
+                disabled={selectedTracks.length === 0}
+                onPress={handleBatchRemove}
+              >
+                <Ionicons name="trash-outline" size={15} color="#FCA5A5" />
+                <Text style={[styles.batchActionText, { color: '#FCA5A5' }]}>移出</Text>
+              </Pressable>
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      <AddToPlaylistModal
+        visible={addModalTracks.length > 0}
+        tracks={addModalTracks}
+        onClose={() => {
+          setAddModalTracks([]);
+          setBatchMode(false);
+          setSelectedKeys(new Set());
+        }}
+      />
 
       {feedbackToast ? (
         <View pointerEvents="none" style={styles.toastWrap}>
@@ -1190,5 +1437,78 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: '#FFFFFF',
+  },
+  listContentBatch: {
+    paddingBottom: 148,
+  },
+  batchRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  batchCheckbox: {
+    width: 38,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  batchRowContent: {
+    flex: 1,
+  },
+  batchBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(13, 18, 30, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 10,
+    zIndex: 35,
+  },
+  batchBarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  batchSelectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  batchSelectAllText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  batchCountText: {
+    color: 'rgba(255,255,255,0.68)',
+    fontSize: 12,
+  },
+  batchActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  batchActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  batchActionDanger: {
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+  },
+  batchActionBtnDisabled: {
+    opacity: 0.4,
+  },
+  batchActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

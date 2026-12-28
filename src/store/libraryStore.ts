@@ -58,6 +58,18 @@ interface LibraryStoreState {
     track: MusicItem,
     liked: boolean
   ) => void;
+  addTracksToPlaylist: (
+    playlist: PlaylistItem,
+    tracks: MusicItem[]
+  ) => Promise<{ ok: boolean; message: string }>;
+  removeTracksFromPlaylist: (
+    playlist: PlaylistItem,
+    tracks: MusicItem[]
+  ) => Promise<{ ok: boolean; message: string }>;
+  createUserPlaylist: (
+    pluginId: string,
+    name: string
+  ) => Promise<{ ok: boolean; playlist?: PlaylistItem; message: string }>;
   prunePluginCaches: (pluginId: string) => void;
   clearErrors: () => void;
 }
@@ -311,6 +323,85 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
           : state.tracksByKey,
       };
     });
+  },
+
+  addTracksToPlaylist: async (playlist, tracks) => {
+    const samePlatform = tracks.filter((t) => t.pluginId === playlist.pluginId);
+    if (samePlatform.length === 0) {
+      return { ok: false, message: '仅支持将同一平台的歌曲加入该歌单' };
+    }
+    const res = await pluginManager.safeManipulatePlaylistTracks(
+      playlist.pluginId,
+      playlist.id,
+      samePlatform,
+      'add'
+    );
+    if (!res.ok || !res.data) {
+      return { ok: false, message: res.error || '加入歌单失败' };
+    }
+    const key = buildPlaylistKey(playlist.pluginId, playlist.id);
+    set((state) => {
+      const existing = state.tracksByKey[key];
+      const seen = new Set((existing ?? []).map((t) => `${t.pluginId}::${t.id}`));
+      const toInsert = samePlatform.filter((t) => !seen.has(`${t.pluginId}::${t.id}`));
+      const nextTracks = existing ? [...toInsert, ...existing] : undefined;
+      const nextPlaylists = state.playlists.map((p) =>
+        p.pluginId === playlist.pluginId && p.id === playlist.id
+          ? { ...p, trackCount: (p.trackCount ?? 0) + toInsert.length }
+          : p
+      );
+      return {
+        playlists: nextPlaylists,
+        tracksByKey: nextTracks ? { ...state.tracksByKey, [key]: nextTracks } : state.tracksByKey,
+      };
+    });
+    return { ok: true, message: `已添加 ${samePlatform.length} 首至「${playlist.name}」` };
+  },
+
+  removeTracksFromPlaylist: async (playlist, tracks) => {
+    const samePlatform = tracks.filter((t) => t.pluginId === playlist.pluginId);
+    if (samePlatform.length === 0) {
+      return { ok: false, message: '没有可移出的同平台曲目' };
+    }
+    const res = await pluginManager.safeManipulatePlaylistTracks(
+      playlist.pluginId,
+      playlist.id,
+      samePlatform,
+      'remove'
+    );
+    if (!res.ok || !res.data) {
+      return { ok: false, message: res.error || '移出歌单失败' };
+    }
+    const key = buildPlaylistKey(playlist.pluginId, playlist.id);
+    const removeIds = new Set(samePlatform.map((t) => `${t.pluginId}::${t.id}`));
+    set((state) => {
+      const existing = state.tracksByKey[key];
+      const nextTracks = existing
+        ? existing.filter((t) => !removeIds.has(`${t.pluginId}::${t.id}`))
+        : undefined;
+      const nextPlaylists = state.playlists.map((p) =>
+        p.pluginId === playlist.pluginId && p.id === playlist.id
+          ? { ...p, trackCount: Math.max(0, (p.trackCount ?? 0) - samePlatform.length) }
+          : p
+      );
+      return {
+        playlists: nextPlaylists,
+        tracksByKey: nextTracks ? { ...state.tracksByKey, [key]: nextTracks } : state.tracksByKey,
+      };
+    });
+    return { ok: true, message: `已从「${playlist.name}」移出 ${samePlatform.length} 首` };
+  },
+
+  createUserPlaylist: async (pluginId, name) => {
+    const res = await pluginManager.safeCreateUserPlaylist(pluginId, name);
+    if (!res.ok || !res.data) {
+      return { ok: false, message: res.error || '新建歌单失败' };
+    }
+    const created = res.data;
+    set((state) => ({
+      playlists: [created, ...state.playlists],
+    }));
+    return { ok: true, playlist: created, message: `已新建歌单「${created.name}」` };
   },
 
   prunePluginCaches: (pluginId) => {

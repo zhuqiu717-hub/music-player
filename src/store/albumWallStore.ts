@@ -41,18 +41,26 @@ export interface ImportedWallPlaylist {
   importedAt: number;
 }
 
+export type AlbumWallSortMode = 'classic' | 'recent' | 'color';
+
 interface PersistedAlbumWallState {
   includeBuiltin: boolean;
   importedPlaylists: ImportedWallPlaylist[];
+  pinnedIds?: string[];
+  sortMode?: AlbumWallSortMode;
 }
 
 interface AlbumWallStoreState {
   includeBuiltin: boolean;
   importedPlaylists: ImportedWallPlaylist[];
+  pinnedIds: string[];
+  sortMode: AlbumWallSortMode;
   hydrated: boolean;
 
   hydrate: () => Promise<void>;
   setIncludeBuiltin: (value: boolean) => Promise<void>;
+  setSortMode: (mode: AlbumWallSortMode) => Promise<void>;
+  togglePinCover: (id: string) => Promise<boolean>;
   importPlaylistTracks: (input: {
     key: string;
     name: string;
@@ -178,6 +186,71 @@ export function buildAlbumWallItems(
   return merged;
 }
 
+function hexToHue(hex?: string): number {
+  if (!hex || !/^#?[0-9a-fA-F]{6}$/.test(hex.trim())) return 999;
+  const clean = hex.trim().replace(/^#/, '');
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d === 0) return 0;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return (Math.round(h * 60) + 360) % 360;
+}
+
+export function arrangeAlbumWallItems(
+  baseItems: AlbumWallItem[],
+  options: {
+    sortMode: AlbumWallSortMode;
+    pinnedIds: string[];
+    recentTracks?: MusicItem[];
+  }
+): AlbumWallItem[] {
+  let list = [...baseItems];
+  if (options.sortMode === 'recent' && options.recentTracks && options.recentTracks.length > 0) {
+    const existingUrls = new Set(
+      list
+        .map((c) =>
+          c.source && typeof c.source === 'object' && 'uri' in c.source ? String(c.source.uri) : ''
+        )
+        .filter(Boolean)
+    );
+    const recentCovers: AlbumWallItem[] = [];
+    for (const track of options.recentTracks) {
+      if (!track.coverUrl || existingUrls.has(track.coverUrl)) continue;
+      existingUrls.add(track.coverUrl);
+      recentCovers.push({
+        id: `recent::${track.pluginId}::${track.id}`,
+        title: track.album || track.title,
+        artist: track.artist,
+        searchQuery: `${track.album || track.title} ${track.artist}`.trim(),
+        source: { uri: track.coverUrl },
+        accentColor: pickAccentForKey(`${track.pluginId}::${track.id}`),
+        track,
+      });
+      if (recentCovers.length >= 24) break;
+    }
+    list = [...recentCovers, ...list];
+  } else if (options.sortMode === 'color') {
+    list.sort((a, b) => hexToHue(a.accentColor) - hexToHue(b.accentColor));
+  }
+
+  if (options.pinnedIds.length > 0) {
+    const pinOrder = new Map(options.pinnedIds.map((id, idx) => [id, idx]));
+    list.sort((a, b) => {
+      const pa = pinOrder.has(a.id) ? pinOrder.get(a.id)! : 99999;
+      const pb = pinOrder.has(b.id) ? pinOrder.get(b.id)! : 99999;
+      return pa - pb;
+    });
+  }
+  return list;
+}
+
 let hydratePromise: Promise<void> | null = null;
 let writeChain: Promise<void> = Promise.resolve();
 
@@ -193,6 +266,8 @@ function persistState(snapshot: PersistedAlbumWallState): Promise<void> {
 export const useAlbumWallStore = create<AlbumWallStoreState>((set, get) => ({
   includeBuiltin: true,
   importedPlaylists: [],
+  pinnedIds: [],
+  sortMode: 'classic',
   hydrated: false,
 
   hydrate: async () => {
@@ -254,7 +329,14 @@ export const useAlbumWallStore = create<AlbumWallStoreState>((set, get) => ({
             });
           }
         }
-        set({ includeBuiltin, importedPlaylists, hydrated: true });
+        const pinnedIds = Array.isArray(parsed.pinnedIds)
+          ? parsed.pinnedIds.filter((x): x is string => typeof x === 'string')
+          : [];
+        const sortMode: AlbumWallSortMode =
+          parsed.sortMode === 'recent' || parsed.sortMode === 'color'
+            ? parsed.sortMode
+            : 'classic';
+        set({ includeBuiltin, importedPlaylists, pinnedIds, sortMode, hydrated: true });
       } catch {
         set({ hydrated: true });
       }
@@ -271,7 +353,34 @@ export const useAlbumWallStore = create<AlbumWallStoreState>((set, get) => ({
     await persistState({
       includeBuiltin,
       importedPlaylists: get().importedPlaylists,
+      pinnedIds: get().pinnedIds,
+      sortMode: get().sortMode,
     });
+  },
+
+  setSortMode: async (sortMode) => {
+    if (get().sortMode === sortMode) return;
+    set({ sortMode });
+    await persistState({
+      includeBuiltin: get().includeBuiltin,
+      importedPlaylists: get().importedPlaylists,
+      pinnedIds: get().pinnedIds,
+      sortMode,
+    });
+  },
+
+  togglePinCover: async (id) => {
+    const prev = get().pinnedIds;
+    const exists = prev.includes(id);
+    const next = exists ? prev.filter((x) => x !== id) : [id, ...prev].slice(0, 30);
+    set({ pinnedIds: next });
+    await persistState({
+      includeBuiltin: get().includeBuiltin,
+      importedPlaylists: get().importedPlaylists,
+      pinnedIds: next,
+      sortMode: get().sortMode,
+    });
+    return !exists;
   },
 
   importPlaylistTracks: async ({ key, name, pluginId, playlistId, tracks }) => {

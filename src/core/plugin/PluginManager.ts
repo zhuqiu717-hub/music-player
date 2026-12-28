@@ -15,6 +15,7 @@ import type {
   RadioCategoryGroup,
   SafePluginCallResult,
   TrackComment,
+  TrackPlayReportPayload,
 } from '@/types/plugin';
 import { createPluginHttpClient } from './pluginHttp';
 import { evaluatePluginScript, validateMusicPlugin } from './pluginRuntime';
@@ -614,6 +615,45 @@ export class PluginManager {
       return Boolean(await plugin.toggleFavoriteTrack(item, like));
     });
   }
+
+  async safeReportTrackPlay(
+    item: MusicItem,
+    payload: TrackPlayReportPayload
+  ): Promise<SafePluginCallResult<boolean>> {
+    return this.runIsolated(item.pluginId, 'reportTrackPlay', async (plugin) => {
+      if (typeof plugin.reportTrackPlay !== 'function') {
+        return false;
+      }
+      return Boolean(await plugin.reportTrackPlay(item, payload));
+    });
+  }
+
+  async safeManipulatePlaylistTracks(
+    pluginId: string,
+    playlistId: string,
+    tracks: MusicItem[],
+    op: 'add' | 'remove'
+  ): Promise<SafePluginCallResult<boolean>> {
+    return this.runIsolated(pluginId, 'manipulatePlaylistTracks', async (plugin) => {
+      if (typeof plugin.manipulatePlaylistTracks !== 'function') {
+        throw new Error('该音源插件暂不支持写入自建歌单');
+      }
+      return Boolean(await plugin.manipulatePlaylistTracks(playlistId, tracks, op));
+    });
+  }
+
+  async safeCreateUserPlaylist(
+    pluginId: string,
+    name: string
+  ): Promise<SafePluginCallResult<PlaylistItem | null>> {
+    return this.runIsolated(pluginId, 'createUserPlaylist', async (plugin) => {
+      if (typeof plugin.createUserPlaylist !== 'function') {
+        throw new Error('该音源插件暂不支持新建歌单');
+      }
+      return plugin.createUserPlaylist(name);
+    });
+  }
+
   async safeStartQrLogin(
     pluginId: string
   ): Promise<SafePluginCallResult<PluginQrLoginSession>> {

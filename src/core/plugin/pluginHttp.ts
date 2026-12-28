@@ -1,3 +1,4 @@
+import { recordApiDiagnostic } from '@/services/diagnostics/apiDiagnostics';
 import type {
   PluginHttpClient,
   PluginHttpRequestOptions,
@@ -138,6 +139,7 @@ export function createPluginHttpClient(
       ? setTimeout(() => controller.abort(), timeoutMs)
       : null;
 
+    const startedAt = Date.now();
     try {
       const res = await fetchImpl(options.url, {
         method,
@@ -171,6 +173,14 @@ export function createPluginHttpClient(
           : (headers['set-cookie'] ?? '');
       const body = await res.text();
 
+      recordApiDiagnostic({
+        url: options.url,
+        method,
+        status: res.status,
+        ok: res.ok,
+        durationMs: Date.now() - startedAt,
+        error: res.ok ? undefined : `HTTP ${res.status}`,
+      });
       return {
         ok: res.ok,
         status: res.status,
@@ -189,6 +199,14 @@ export function createPluginHttpClient(
           : err instanceof Error
             ? err.message
             : String(err);
+      recordApiDiagnostic({
+        url: options.url,
+        method,
+        status: 0,
+        ok: false,
+        durationMs: Date.now() - startedAt,
+        error: message,
+      });
       return {
         ok: false,
         status: 0,

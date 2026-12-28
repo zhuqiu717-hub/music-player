@@ -10,6 +10,7 @@ import type {
   PluginQrPollResult,
   PluginRuntimeContext,
   TrackComment,
+  TrackPlayReportPayload,
 } from '@/types/plugin';
 import { formatDateYmd, toHttpsUrl } from '@/utils/mediaHelpers';
 
@@ -1446,6 +1447,131 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
         );
       }
       return false;
+    },
+
+    async manipulatePlaylistTracks(
+      playlistId: string,
+      tracks: MusicItem[],
+      op: 'add' | 'remove'
+    ): Promise<boolean> {
+      const cred = hasLoggedInCred();
+      if (!cred) {
+        throw new Error('请先在设置中扫码登录酷狗音乐，再管理自建歌单');
+      }
+      const listid = Number(playlistId);
+      if (!Number.isSafeInteger(listid) || listid <= 0) {
+        throw new Error('无效的酷狗歌单 ID');
+      }
+      const entries = tracks
+        .map((item) => {
+          const hash = String(item.extra?.hash || item.extra?.hash128 || item.id || '').trim();
+          if (!hash) return null;
+          return {
+            hash,
+            name: String(item.extra?.fileName || `${item.artist} - ${item.title}`),
+            timelen: item.duration ?? 0,
+            album_id: Number(item.extra?.albumId || 0) || 0,
+            mixsongid: Number(item.extra?.mixSongId || 0) || 0,
+            fileid: Number(item.extra?.fileId || 0) || 0,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      if (entries.length === 0) return false;
+
+      if (op === 'add') {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const body = await requestKugouJson(
+          'https://gateway.kugou.com/cloudlist.service/v6/add_song',
+          {
+            method: 'POST',
+            credOverride: cred,
+            params: { last_time: nowSec, last_area: 'gztx' },
+            bodyObj: {
+              userid: cred.userid,
+              token: cred.token,
+              listid,
+              list_ver: 0,
+              type: 0,
+              slow_upload: 1,
+              scene: 'false;null',
+              data: entries.map((e, idx) => ({
+                number: idx + 1,
+                name: e.name,
+                hash: e.hash,
+                size: 0,
+                sort: 0,
+                timelen: e.timelen,
+                bitrate: 0,
+                album_id: e.album_id,
+                mixsongid: e.mixsongid,
+              })),
+            },
+          }
+        );
+        if (isKugouAuthError(body)) {
+          throw new Error('酷狗音乐登录态已过期，请重新扫码登录');
+        }
+        return Number(body?.status) === 1;
+      }
+
+      const body = await requestKugouJson('https://gateway.kugou.com/v4/del_song', {
+        method: 'POST',
+        router: 'cloudlist.service.kugou.com',
+        credOverride: cred,
+        bodyObj: {
+          userid: cred.userid,
+          token: cred.token,
+          listid,
+          type: 0,
+          data: entries.map((e) => ({
+            hash: e.hash,
+            name: e.name,
+            mixsongid: e.mixsongid || undefined,
+            album_id: String(e.album_id),
+          })),
+        },
+      });
+      if (isKugouAuthError(body)) {
+        throw new Error('酷狗音乐登录态已过期，请重新扫码登录');
+      }
+      return Number(body?.status) === 1;
+    },
+
+    async reportTrackPlay(
+      item: MusicItem,
+      payload: TrackPlayReportPayload
+    ): Promise<boolean> {
+      // 酷狗播放历史上传每次 pc=1 累加次数，仅在有效听歌/播完阶段上报一次
+      if (payload.stage !== 'complete') return false;
+      const cred = hasLoggedInCred();
+      if (!cred) return false;
+
+      const mxid = Number(item.extra?.mixSongId || 0);
+      if (!Number.isSafeInteger(mxid) || mxid <= 0) return false;
+
+      const body = await requestKugouJson(
+        'https://gateway.kugou.com/playhistory/v1/upload_songs',
+        {
+          method: 'POST',
+          credOverride: cred,
+          bodyObj: {
+            songs: [
+              {
+                mxid,
+                op: 1,
+                ot: Math.floor(Date.now() / 1000),
+                pc: 1,
+              },
+            ],
+          },
+        }
+      );
+      if (isKugouAuthError(body)) return false;
+      return (
+        Number(body?.status) === 1 ||
+        Number(body?.error_code ?? body?.errcode ?? -1) === 0
+      );
     },
 
     async getComments(item: MusicItem): Promise<TrackComment[]> {

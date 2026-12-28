@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
+import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
@@ -32,6 +33,7 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   intensity = 'player',
 }: AmbientBackdropProps) {
   const isAppActive = useIsAppActive();
+  const fluidEnabled = useSettingsStore((s) => s.fluidGradientBackground);
   const isPlayer = intensity === 'player';
   // 模糊底图强制拉取 150–180px 极小缩略图（解码像素量降 16 倍），观感柔焦不变且 GPU 采样开销降 80%+
   const lowResArtworkUri = useMemo(
@@ -41,14 +43,16 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   const [prevArtwork, setPrevArtwork] = useState<string | undefined>(undefined);
   const [activeArtwork, setActiveArtwork] = useState<string | undefined>(lowResArtworkUri);
   const fadeAnim = useRef(new Animated.Value(1)).current;
-  // 双轨异步缓慢流动（纯原生驱动，后台自动暂停）
+  // 三轨素数周期异步流体渐变（纯原生驱动，后台或关闭时自动暂停）
   const driftA = useRef(new Animated.Value(0)).current;
   const driftB = useRef(new Animated.Value(0)).current;
+  const driftC = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!isAppActive) {
+    if (!isAppActive || !fluidEnabled) {
       driftA.stopAnimation();
       driftB.stopAnimation();
+      driftC.stopAnimation();
       return;
     }
     const loopA = Animated.loop(
@@ -83,13 +87,31 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
         }),
       ])
     );
+    const loopC = Animated.loop(
+      Animated.sequence([
+        Animated.timing(driftC, {
+          toValue: 1,
+          duration: 18700,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(driftC, {
+          toValue: 0,
+          duration: 18700,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
     loopA.start();
     loopB.start();
+    loopC.start();
     return () => {
       loopA.stop();
       loopB.stop();
+      loopC.stop();
     };
-  }, [driftA, driftB, isAppActive]);
+  }, [driftA, driftB, driftC, fluidEnabled, isAppActive]);
 
   const targetOpacity = isPlayer ? 0.86 : 0.88;
 
@@ -151,8 +173,28 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
         inputRange: [0, 0.5, 1],
         outputRange: [0.42, 0.7, 0.42],
       }),
+      wave3Tx: driftC.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-36, 36],
+      }),
+      wave3Ty: driftC.interpolate({
+        inputRange: [0, 1],
+        outputRange: [-28, 28],
+      }),
+      wave3Scale: driftC.interpolate({
+        inputRange: [0, 0.5, 1],
+        outputRange: [1.04, 1.32, 1.04],
+      }),
+      wave3Rotate: driftC.interpolate({
+        inputRange: [0, 1],
+        outputRange: ['-18deg', '16deg'],
+      }),
+      wave3Opacity: driftC.interpolate({
+        inputRange: [0, 0.5, 1],
+        outputRange: [0.28, 0.62, 0.28],
+      }),
     }),
-    [fadeAnim, driftA, driftB, targetOpacity]
+    [fadeAnim, driftA, driftB, driftC, targetOpacity]
   );
 
   useEffect(() => {
@@ -280,6 +322,39 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
+
+      {/* 第三层实时流体网格弥散光幕：提取封面主色与撞色以素数周期慢速呼吸流动 */}
+      {fluidEnabled ? (
+        <Animated.View
+          pointerEvents="none"
+          renderToHardwareTextureAndroid
+          style={[
+            styles.oversizedFluidLayer,
+            {
+              opacity: animStyles.wave3Opacity,
+              transform: [
+                { translateX: animStyles.wave3Tx },
+                { translateY: animStyles.wave3Ty },
+                { rotate: animStyles.wave3Rotate },
+                { scale: animStyles.wave3Scale },
+              ],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[
+              'rgba(0, 0, 0, 0)',
+              auraColor,
+              secondaryColor,
+              'rgba(0, 0, 0, 0)',
+            ]}
+            locations={[0.08, 0.36, 0.66, 0.94]}
+            start={{ x: 0.15, y: 0.9 }}
+            end={{ x: 0.85, y: 0.1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      ) : null}
 
       {/* 极轻暗角保护白色歌词可读性 */}
       <LinearGradient

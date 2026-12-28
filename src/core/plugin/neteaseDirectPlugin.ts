@@ -15,8 +15,9 @@ import type {
   PluginQrPollResult,
   PluginRuntimeContext,
   TrackComment,
+  TrackPlayReportPayload,
 } from '@/types/plugin';
-import { encryptNeteaseWeapi } from './neteaseWeapiCrypto';
+import { encryptNeteaseEapi, encryptNeteaseWeapi } from './neteaseWeapiCrypto';
 
 export const NETEASE_DIRECT_PLUGIN_ID = 'netease-music-direct';
 export const NETEASE_DAILY_30_PLAYLIST_ID = 'netease-daily-30';
@@ -954,6 +955,144 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
         cookie
       );
       return like;
+    },
+
+    async manipulatePlaylistTracks(
+      playlistId: string,
+      tracks: MusicItem[],
+      op: 'add' | 'remove'
+    ): Promise<boolean> {
+      const cookie = hasValidCookie();
+      if (!cookie) {
+        throw new Error('请先在设置中扫码登录网易云音乐，再管理自建歌单');
+      }
+      const pid = Number(playlistId);
+      if (!Number.isSafeInteger(pid) || pid <= 0) {
+        throw new Error('无效的网易云歌单 ID');
+      }
+      const songIds = tracks
+        .map((t) => Number(t.extra?.songId || t.id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0);
+      if (songIds.length === 0) return false;
+
+      await callWeapi(
+        'playlist/manipulate/tracks',
+        {
+          op: op === 'add' ? 'add' : 'del',
+          pid,
+          trackIds: JSON.stringify(songIds),
+          imme: 'true',
+        },
+        cookie
+      );
+      return true;
+    },
+
+    async createUserPlaylist(name: string): Promise<PlaylistItem | null> {
+      const cookie = hasValidCookie();
+      if (!cookie) {
+        throw new Error('请先在设置中扫码登录网易云音乐，再新建歌单');
+      }
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error('歌单名称不能为空');
+      const { body } = await callWeapi(
+        'playlist/create',
+        { name: trimmed, privacy: 0, type: 'NORMAL' },
+        cookie
+      );
+      const created = body?.playlist;
+      const id = String(created?.id || body?.id || '').trim();
+      if (!id) return null;
+      return {
+        id,
+        pluginId: NETEASE_DIRECT_PLUGIN_ID,
+        name: String(created?.name || trimmed),
+        coverUrl: toHttpsUrl(created?.coverImgUrl),
+        trackCount: Number(created?.trackCount || 0),
+        category: 'created',
+      };
+    },
+
+    async reportTrackPlay(
+      item: MusicItem,
+      payload: TrackPlayReportPayload
+    ): Promise<boolean> {
+      const cookie = hasValidCookie();
+      if (!cookie) return false;
+
+      const songId = Number(item.extra?.songId || item.id);
+      if (!Number.isSafeInteger(songId) || songId <= 0) return false;
+
+      const sourceId = String(item.extra?.albumId || songId);
+      const logs = JSON.stringify([
+        payload.stage === 'start'
+          ? {
+              action: 'startplay',
+              json: {
+                id: songId,
+                type: 'song',
+                mainsite: '1',
+                mainsiteWeb: '1',
+                content: `id=${sourceId}`,
+              },
+            }
+          : {
+              action: 'play',
+              json: {
+                type: 'song',
+                wifi: 0,
+                download: 0,
+                id: songId,
+                time: Math.max(1, Math.floor(payload.playedSec || 0)),
+                end: 'playend',
+                source: 'list',
+                sourceId,
+                mainsite: '1',
+                mainsiteWeb: '1',
+                content: `id=${sourceId}`,
+              },
+            },
+      ]);
+
+      // 网易云 2026 听歌排行/最近播放仅接受 clientlog.music.163.com 的 EAPI + macOS 桌面端身份（os=osx）
+      const scrobbleCookie = mergeCookieStrings(cookie, [
+        'os=osx',
+        'appver=3.1.10.5100',
+        'osver=15.5',
+        'channel=netease',
+      ]);
+      const eapiHeader = JSON.stringify({
+        os: 'osx',
+        appver: '3.1.10.5100',
+        osver: '15.5',
+        channel: 'netease',
+        requestId: `${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      });
+      const encryptedParams = encryptNeteaseEapi('/api/feedback/weblog', {
+        logs,
+        header: eapiHeader,
+        e_r: false,
+      });
+
+      const res = await context.http.request({
+        url: 'https://clientlog.music.163.com/eapi/feedback/weblog',
+        method: 'POST',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) NeteaseMusic/3.1.10.5100',
+          Cookie: scrobbleCookie,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: `params=${encodeURIComponent(encryptedParams)}`,
+      });
+
+      if (!res.ok) return false;
+      try {
+        const parsed = JSON.parse(res.body) as Record<string, any>;
+        return Number(parsed?.code) === 200;
+      } catch {
+        return res.status >= 200 && res.status < 300;
+      }
     },
 
     async getComments(item: MusicItem): Promise<TrackComment[]> {

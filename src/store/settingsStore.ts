@@ -29,6 +29,10 @@ interface SettingsStoreState extends PersistedSettingsState {
   setAmbientEdgeGlow: (enabled: boolean) => Promise<void>;
   previewAmbientEdgeIntensity: (intensity: number) => void;
   setAmbientEdgeIntensity: (intensity: number) => Promise<void>;
+  setSyncPlayCount: (enabled: boolean) => Promise<void>;
+  setCrossfadeDurationSec: (seconds: number) => Promise<void>;
+  setLoudnessNormalization: (enabled: boolean) => Promise<void>;
+  setFluidGradientBackground: (enabled: boolean) => Promise<void>;
   resetBackgroundToDefault: () => Promise<void>;
 }
 
@@ -50,6 +54,10 @@ function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
     customTextColor: state.customTextColor,
     ambientEdgeGlow: state.ambientEdgeGlow,
     ambientEdgeIntensity: state.ambientEdgeIntensity,
+    syncPlayCount: state.syncPlayCount,
+    crossfadeDurationSec: state.crossfadeDurationSec,
+    loudnessNormalization: state.loudnessNormalization,
+    fluidGradientBackground: state.fluidGradientBackground,
   };
 }
 
@@ -116,6 +124,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     customTextColor: undefined,
     ambientEdgeGlow: true,
     ambientEdgeIntensity: 0.65,
+    syncPlayCount: true,
+    crossfadeDurationSec: 1,
+    loudnessNormalization: true,
+    fluidGradientBackground: true,
     hydrated: false,
 
     hydrate: async () => {
@@ -279,6 +291,31 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       if (get().ambientEdgeIntensity !== clamped) {
         set({ ambientEdgeIntensity: clamped });
       }
+      await flushSave();
+    },
+
+    setSyncPlayCount: async (syncPlayCount) => {
+      if (get().syncPlayCount === syncPlayCount) return;
+      set({ syncPlayCount });
+      await flushSave();
+    },
+
+    setCrossfadeDurationSec: async (seconds) => {
+      const clamped = Math.max(0, Math.min(5, Math.round(seconds)));
+      if (get().crossfadeDurationSec === clamped) return;
+      set({ crossfadeDurationSec: clamped });
+      await flushSave();
+    },
+
+    setLoudnessNormalization: async (loudnessNormalization) => {
+      if (get().loudnessNormalization === loudnessNormalization) return;
+      set({ loudnessNormalization });
+      await flushSave();
+    },
+
+    setFluidGradientBackground: async (fluidGradientBackground) => {
+      if (get().fluidGradientBackground === fluidGradientBackground) return;
+      set({ fluidGradientBackground });
       await flushSave();
     },
   };

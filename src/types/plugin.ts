@@ -148,6 +148,19 @@ export interface PluginAuthProvider {
   ) => Promise<{ valid: boolean; profile?: PluginAccountProfile }>;
 }
 
+export type TrackPlayReportStage = 'start' | 'complete';
+
+export interface TrackPlayReportPayload {
+  /** 'start' 表示起播（同步最近播放），'complete' 表示达到有效听歌阈值或播完（同步播放次数/听歌排行） */
+  stage: TrackPlayReportStage;
+  /** 本次实际累计播放时长（秒） */
+  playedSec: number;
+  /** 歌曲总时长（秒，可选） */
+  durationSec?: number;
+  /** 触发原因 */
+  reason?: 'start' | 'threshold' | 'finish' | 'switch';
+}
+
 export interface MusicPlugin {
   id: string;
   name: string;
@@ -178,6 +191,17 @@ export interface MusicPlugin {
   getHeartRecommendTracks?(): Promise<MusicItem[]>;
   getSimilarTracks?(item: MusicItem): Promise<MusicItem[]>;
   toggleFavoriteTrack?(item: MusicItem, like: boolean): Promise<boolean>;
+
+  // 自建歌单写入能力（可选实现：向指定歌单批量添加/移出歌曲、新建自建歌单）
+  manipulatePlaylistTracks?(
+    playlistId: string,
+    tracks: MusicItem[],
+    op: 'add' | 'remove'
+  ): Promise<boolean>;
+  createUserPlaylist?(name: string): Promise<PlaylistItem | null>;
+
+  // 播放次数 / 听歌历史同步至账号端（可选实现）
+  reportTrackPlay?(item: MusicItem, payload: TrackPlayReportPayload): Promise<boolean>;
 
   // 评论区与 MV 链接（可选实现）
   getComments?(item: MusicItem): Promise<TrackComment[]>;

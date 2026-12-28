@@ -331,4 +331,61 @@ describe('NetEase Direct Plugin & Weapi Crypto', () => {
     expect(unlikeRes.ok).toBe(true);
     expect(unlikeRes.data).toBe(false);
   });
+
+  it('reportTrackPlay 应通过 clientlog.music.163.com EAPI + os=osx 身份上报起播与播放次数', async () => {
+    const manager = new PluginManager();
+    manager.registerBuiltin(createNeteaseDirectPlugin);
+
+    const track = {
+      id: '186016',
+      pluginId: NETEASE_DIRECT_PLUGIN_ID,
+      title: '晴天',
+      artist: '周杰伦',
+      duration: 269000,
+      extra: { songId: '186016', albumId: 18905 },
+    };
+
+    // 未登录时静默返回 false
+    const unauth = await manager.safeReportTrackPlay(track, {
+      stage: 'complete',
+      playedSec: 45,
+    });
+    expect(unauth.ok).toBe(true);
+    expect(unauth.data).toBe(false);
+
+    manager.setConfig(NETEASE_DIRECT_PLUGIN_ID, {
+      cookie: 'MUSIC_U=mock_music_u_token; __csrf=mock_csrf',
+    });
+
+    const captured: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push({
+        url: String(input),
+        headers: (init?.headers || {}) as Record<string, string>,
+        body: String(init?.body || ''),
+      });
+      return mockFetchResp({ code: 200, data: 'success' });
+    }) as typeof fetch;
+
+    const startRes = await manager.safeReportTrackPlay(track, {
+      stage: 'start',
+      playedSec: 0,
+    });
+    const completeRes = await manager.safeReportTrackPlay(track, {
+      stage: 'complete',
+      playedSec: 120,
+      durationSec: 269,
+    });
+
+    expect(startRes.ok).toBe(true);
+    expect(startRes.data).toBe(true);
+    expect(completeRes.ok).toBe(true);
+    expect(completeRes.data).toBe(true);
+    expect(captured).toHaveLength(2);
+    expect(captured[0].url).toBe('https://clientlog.music.163.com/eapi/feedback/weblog');
+    expect(captured[0].headers.Cookie).toContain('MUSIC_U=mock_music_u_token');
+    expect(captured[0].headers.Cookie).toContain('os=osx');
+    expect(captured[0].body.startsWith('params=')).toBe(true);
+    expect(captured[1].url).toBe('https://clientlog.music.163.com/eapi/feedback/weblog');
+  });
 });

@@ -44,6 +44,10 @@ export interface PersistedSettingsState extends LyricDisplayPreferences {
   customTextColor?: string;
   ambientEdgeGlow: boolean;
   ambientEdgeIntensity: number;
+  syncPlayCount: boolean;
+  crossfadeDurationSec: number;
+  loudnessNormalization: boolean;
+  fluidGradientBackground: boolean;
 }
 
 export interface PersistedQueueState {
@@ -210,6 +214,10 @@ export const appStorage = {
       fontScale: 1,
       ambientEdgeGlow: true,
       ambientEdgeIntensity: 0.65,
+      syncPlayCount: true,
+      crossfadeDurationSec: 1,
+      loudnessNormalization: true,
+      fluidGradientBackground: true,
     };
     const saved = await readJson<unknown>(STORAGE_KEYS.SETTINGS, null);
     if (!isPlainObject(saved)) return defaults;

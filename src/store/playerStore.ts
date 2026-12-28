@@ -14,15 +14,25 @@ import {
   getPlaybackClock,
   publishPlaybackClock,
 } from '@/services/audio/playbackClock';
+import {
+  computeNormalizedVolume,
+  startVolumeRamp,
+  type VolumeRampHandle,
+} from '@/services/audio/audioDynamics';
 import { appStorage } from '@/services/storage/storage';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
+import { useOfflineCacheStore } from '@/store/offlineCacheStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import {
+  registerSleepTimerExpireHandler,
+  useSleepTimerStore,
+} from '@/store/sleepTimerStore';
 import { unrefTimer } from '@/utils/timer';
 import type { ParsedLyric } from '@/types/lyric';
 import type { PlaybackStatus, PlayMode } from '@/types/player';
-import type { MusicItem } from '@/types/plugin';
+import type { MusicItem, TrackPlayReportPayload } from '@/types/plugin';
 
 const EMPTY_LYRIC: ParsedLyric = parseLyricData(null);
 
@@ -52,6 +62,8 @@ interface PlayerStoreState {
   seekTo: (positionMs: number) => Promise<void>;
   cyclePlayMode: () => Promise<void>;
   addToQueue: (track: MusicItem) => Promise<void>;
+  addTracksToQueue: (tracks: MusicItem[]) => Promise<number>;
+  insertNextInQueue: (tracks: MusicItem[]) => Promise<number>;
   removeFromQueue: (index: number) => Promise<void>;
   clearError: () => void;
 }
@@ -72,10 +84,20 @@ let activeBackupUrls: string[] = [];
 let activeBackupHeaders: Record<string, string> | undefined;
 let triedBackupCursor = 0;
 let triedCredentialRefresh = false;
+let activeVolumeRamp: VolumeRampHandle | null = null;
+let scrobbleSessionToken = -1;
+let scrobbleStartReported = false;
+let scrobbleCompleteReported = false;
+let scrobbleAccumulatedMs = 0;
+let scrobbleLastPosMs = 0;
+let scrobbleLastWallMs = 0;
 let playerHydratePromise: Promise<void> | null = null;
 let queueSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let queueWriteChain: Promise<void> = Promise.resolve();
 
+const SCROBBLE_THRESHOLD_MS = 30_000; // 标准歌曲累计听满 30 秒即同步一次播放次数到账号端
+const SCROBBLE_SHORT_TRACK_LIMIT_MS = 60_000;
+const SCROBBLE_SHORT_TRACK_MIN_MS = 10_000;
 const IDLE_STREAM_REFRESH_MS = 3 * 60 * 1000; // 暂停静置超过 3 分钟恢复播放时自动换新直链
 const BACKGROUND_CACHE_FLUSH_MS = 90 * 1000; // 切后台超过 90 秒回前台时清空预取短效直链
 const MAX_CONSECUTIVE_RESTRICTED_SKIPS = 5; // 自动切歌遇版权/VIP 受限曲目最多连续跳过 5 首防死循环
@@ -99,6 +121,54 @@ function formatPlaybackFailureMessage(rawMessage: string, isRemote: boolean): st
 function isRestrictedTrackError(msg?: string): boolean {
   if (!msg) return false;
   return /版权限制|需要会员|无法完整播放/.test(msg);
+}
+
+function resetScrobbleSession(token: number): void {
+  scrobbleSessionToken = token;
+  scrobbleStartReported = false;
+  scrobbleCompleteReported = false;
+  scrobbleAccumulatedMs = 0;
+  scrobbleLastPosMs = 0;
+  scrobbleLastWallMs = 0;
+}
+
+function dispatchTrackPlayReport(
+  track: MusicItem,
+  payload: TrackPlayReportPayload
+): void {
+  if (!useSettingsStore.getState().syncPlayCount) return;
+  if (typeof pluginManager.safeReportTrackPlay !== 'function') return;
+  void pluginManager.safeReportTrackPlay(track, payload).catch(() => {
+    // 账号端播放同步静默容错，绝不干扰本地播放
+  });
+}
+
+function reportTrackStartIfNeeded(track: MusicItem, durationMs: number): void {
+  if (scrobbleStartReported) return;
+  scrobbleStartReported = true;
+  dispatchTrackPlayReport(track, {
+    stage: 'start',
+    playedSec: 0,
+    durationSec: durationMs > 0 ? Math.round(durationMs / 1000) : undefined,
+    reason: 'start',
+  });
+}
+
+function reportTrackCompleteIfNeeded(
+  track: MusicItem,
+  durationMs: number,
+  reason: 'threshold' | 'finish'
+): void {
+  if (scrobbleCompleteReported) return;
+  scrobbleCompleteReported = true;
+  const effectivePlayedMs =
+    scrobbleAccumulatedMs > 0 ? scrobbleAccumulatedMs : durationMs || SCROBBLE_THRESHOLD_MS;
+  dispatchTrackPlayReport(track, {
+    stage: 'complete',
+    playedSec: Math.max(1, Math.round(effectivePlayedMs / 1000)),
+    durationSec: durationMs > 0 ? Math.round(durationMs / 1000) : undefined,
+    reason,
+  });
 }
 
 interface GlobalPlayerEventCleanup {
@@ -253,6 +323,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     if (!track) return;
 
     const loadToken = ++activeLoadToken;
+    resetScrobbleSession(loadToken);
     desiredPlaying = autoPlay;
     hasLoadedCurrentTrack = false;
     currentStreamNeedsRefresh = false;
@@ -300,7 +371,21 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       });
     }
 
-    // 切歌瞬间立即停掉旧曲目，避免在拉取新歌地址期间两首歌继续叠加
+    // 切歌前若开启淡入淡出且正在播放，先做 250–400ms 柔滑淡出再停掉旧曲目，避免爆音
+    activeVolumeRamp?.cancel();
+    activeVolumeRamp = null;
+    const fadeSec = useSettingsStore.getState().crossfadeDurationSec ?? 0;
+    if (fadeSec > 0 && hasLoadedCurrentTrack && get().status === 'playing') {
+      const fadeOutMs = Math.min(420, Math.round(fadeSec * 220));
+      const curVol = computeNormalizedVolume(
+        get().currentTrack,
+        useSettingsStore.getState().loudnessNormalization
+      );
+      const outRamp = startVolumeRamp((v) => audioService.setVolume(v), curVol, 0.05, fadeOutMs);
+      activeVolumeRamp = outRamp;
+      await outRamp.promise;
+      if (loadToken !== activeLoadToken) return;
+    }
     await audioService.stop();
     if (loadToken !== activeLoadToken) return;
 
@@ -323,7 +408,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       return freshRes;
     };
 
-    const cachedMedia = trackPrefetchCache.getCachedMedia(track, quality);
+    const offlineCached = useOfflineCacheStore.getState().getCachedSource(track);
+    const cachedMedia = offlineCached ?? trackPrefetchCache.getCachedMedia(track, quality);
     let mediaRes = cachedMedia
       ? {
           ok: true as const,
@@ -406,16 +492,40 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     };
 
     try {
+      const settingsSnap = useSettingsStore.getState();
+      const targetVolume = computeNormalizedVolume(track, settingsSnap.loudnessNormalization);
+      const fadeInMs = desiredPlaying ? Math.round((settingsSnap.crossfadeDurationSec ?? 0) * 1000) : 0;
+      if (fadeInMs > 0) {
+        await audioService.setVolume(0.08);
+      } else {
+        await audioService.setVolume(targetVolume);
+      }
       await loadResolvedSource(mediaRes.data);
       if (loadToken !== activeLoadToken) return;
       hasLoadedCurrentTrack = true;
       currentStreamNeedsRefresh = false;
+      if (fadeInMs > 0) {
+        activeVolumeRamp?.cancel();
+        activeVolumeRamp = startVolumeRamp(
+          (v) => audioService.setVolume(v),
+          0.08,
+          targetVolume,
+          fadeInMs
+        );
+      }
       set({
         status: desiredPlaying ? 'playing' : 'paused',
         errorMessage: null,
       });
       if (desiredPlaying) {
         useRecentPlayedStore.getState().recordTrack(track);
+        reportTrackStartIfNeeded(track, get().durationMs || track.duration || 0);
+        if (useOfflineCacheStore.getState().autoCacheOnPlay) {
+          void useOfflineCacheStore
+            .getState()
+            .cacheTrackFromSource(track, mediaRes.data, quality)
+            .catch(() => {});
+        }
       }
       syncAndroidMediaNotification({
         track,
@@ -451,6 +561,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
             });
             if (desiredPlaying) {
               useRecentPlayedStore.getState().recordTrack(track);
+              reportTrackStartIfNeeded(track, get().durationMs || track.duration || 0);
             }
             syncAndroidMediaNotification({
               track,
@@ -487,6 +598,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     if (!track) return;
 
     const loadToken = ++activeLoadToken;
+    resetScrobbleSession(loadToken);
     desiredPlaying = true;
     hasLoadedCurrentTrack = false;
     currentStreamNeedsRefresh = false;
@@ -540,6 +652,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         positionMs: 0,
         errorMessage: null,
       });
+      if (desiredPlaying) {
+        reportTrackStartIfNeeded(track, get().durationMs || track.duration || 0);
+      }
       syncAndroidMediaNotification({
         track,
         isPlaying: desiredPlaying,
@@ -578,6 +693,33 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
   const bindAudioEvents = () => {
     if (audioListenersBound) return;
     audioListenersBound = true;
+
+    registerSleepTimerExpireHandler(async () => {
+      const cur = get();
+      if (!desiredPlaying && cur.status !== 'playing') return;
+      desiredPlaying = false;
+      lastPausedAtMs = Date.now();
+      activeVolumeRamp?.cancel();
+      const curVol = computeNormalizedVolume(
+        cur.currentTrack,
+        useSettingsStore.getState().loudnessNormalization
+      );
+      const ramp = startVolumeRamp((v) => audioService.setVolume(v), curVol, 0.02, 600);
+      activeVolumeRamp = ramp;
+      await ramp.promise;
+      await audioService.pause();
+      await audioService.setVolume(curVol);
+      set({ status: 'paused' });
+      if (cur.currentTrack) {
+        syncAndroidMediaNotification({
+          track: cur.currentTrack,
+          isPlaying: false,
+          positionMs: getPlaybackClock().positionMs,
+          durationMs: getPlaybackClock().durationMs || cur.durationMs,
+          force: true,
+        });
+      }
+    });
 
     // 清理热更新前遗留的旧闭包监听器，彻底杜绝旧 playMode 幽灵切歌
     globalPlayerEvents.__TABLET_MUSIC_UNSUB_PROGRESS__?.();
@@ -742,7 +884,45 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         durationMs: nextDurationMs,
       });
 
+      const effectiveDurationMs = nextDurationMs || state.currentTrack.duration || 0;
+      if (snapshot.isPlaying && !snapshot.isBuffering && desiredPlaying) {
+        if (scrobbleSessionToken !== activeLoadToken) {
+          resetScrobbleSession(activeLoadToken);
+        }
+        reportTrackStartIfNeeded(state.currentTrack, effectiveDurationMs);
+        const now = Date.now();
+        const posDelta = snapshot.positionMs - scrobbleLastPosMs;
+        if (posDelta > 0 && posDelta <= 10_000) {
+          scrobbleAccumulatedMs += posDelta;
+        } else if (scrobbleLastWallMs > 0) {
+          scrobbleAccumulatedMs += Math.min(3_000, Math.max(0, now - scrobbleLastWallMs));
+        }
+        scrobbleLastPosMs = snapshot.positionMs;
+        scrobbleLastWallMs = now;
+
+        const thresholdMs =
+          effectiveDurationMs > 0 && effectiveDurationMs < SCROBBLE_SHORT_TRACK_LIMIT_MS
+            ? Math.max(SCROBBLE_SHORT_TRACK_MIN_MS, Math.floor(effectiveDurationMs * 0.7))
+            : SCROBBLE_THRESHOLD_MS;
+        if (scrobbleAccumulatedMs >= thresholdMs) {
+          reportTrackCompleteIfNeeded(state.currentTrack, effectiveDurationMs, 'threshold');
+        }
+      } else {
+        scrobbleLastWallMs = 0;
+        if (!snapshot.isPlaying && !snapshot.isBuffering) {
+          scrobbleLastPosMs = snapshot.positionMs;
+        }
+      }
+
       if (snapshot.didJustFinish && desiredPlaying) {
+        reportTrackCompleteIfNeeded(state.currentTrack, effectiveDurationMs, 'finish');
+        if (useSleepTimerStore.getState().consumeEndOfTrack()) {
+          desiredPlaying = false;
+          lastPausedAtMs = Date.now();
+          void audioService.pause();
+          set({ status: 'paused' });
+          return;
+        }
         const mode = get().playMode;
         if (mode === 'loop') {
           void replayCurrentTrack();
@@ -927,7 +1107,11 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (playerHydratePromise) return playerHydratePromise;
 
       playerHydratePromise = (async () => {
-        await Promise.all([audioService.init(), trackPrefetchCache.hydrateL2()]);
+        await Promise.all([
+          audioService.init(),
+          trackPrefetchCache.hydrateL2(),
+          useOfflineCacheStore.getState().hydrate(),
+        ]);
         bindAudioEvents();
 
         const savedQueue = await appStorage.loadQueueState();
@@ -1166,6 +1350,37 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const nextQueue = [...queue, track];
       set({ queue: nextQueue });
       await appStorage.saveQueueState({ queue: nextQueue, currentIndex });
+    },
+
+    addTracksToQueue: async (tracks) => {
+      const { queue, currentIndex } = get();
+      const existingKeys = new Set(queue.map((item) => `${item.pluginId}::${item.id}`));
+      const toAdd = tracks.filter((t) => !existingKeys.has(`${t.pluginId}::${t.id}`));
+      if (toAdd.length === 0) return 0;
+      const nextQueue = [...queue, ...toAdd];
+      set({ queue: nextQueue });
+      await appStorage.saveQueueState({ queue: nextQueue, currentIndex });
+      return toAdd.length;
+    },
+
+    insertNextInQueue: async (tracks) => {
+      if (tracks.length === 0) return 0;
+      const { queue, currentIndex } = get();
+      if (queue.length === 0 || currentIndex < 0) {
+        await get().playQueue(tracks, 0);
+        return tracks.length;
+      }
+      const incomingKeys = new Set(tracks.map((t) => `${t.pluginId}::${t.id}`));
+      const head = queue.slice(0, currentIndex + 1);
+      const tail = queue
+        .slice(currentIndex + 1)
+        .filter((item) => !incomingKeys.has(`${item.pluginId}::${item.id}`));
+      const headKeys = new Set(head.map((item) => `${item.pluginId}::${item.id}`));
+      const filteredIncoming = tracks.filter((t) => !headKeys.has(`${t.pluginId}::${t.id}`));
+      const nextQueue = [...head, ...filteredIncoming, ...tail];
+      set({ queue: nextQueue });
+      await appStorage.saveQueueState({ queue: nextQueue, currentIndex });
+      return filteredIncoming.length;
     },
 
     removeFromQueue: async (index) => {

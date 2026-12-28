@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Easing,
   FlatList,
@@ -22,8 +23,10 @@ import { AlbumWallMarquee } from '@/components/wall/AlbumWallMarquee';
 import type { AlbumWallItem } from '@/data/albumWallCovers';
 import { useResponsive } from '@/hooks/useResponsive';
 import {
+  arrangeAlbumWallItems,
   buildAlbumWallItems,
   useAlbumWallStore,
+  type AlbumWallSortMode,
 } from '@/store/albumWallStore';
 import {
   CUSTOM_HERO_PLUGIN_ID,
@@ -33,6 +36,7 @@ import {
 import { buildPlaylistKey, useLibraryStore } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePluginStore } from '@/store/pluginStore';
+import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { theme } from '@/theme/tokens';
 import type { MusicItem } from '@/types/plugin';
 
@@ -76,8 +80,12 @@ export default function AlbumWallScreen() {
 
   const includeBuiltin = useAlbumWallStore((s) => s.includeBuiltin);
   const importedPlaylists = useAlbumWallStore((s) => s.importedPlaylists);
+  const pinnedIds = useAlbumWallStore((s) => s.pinnedIds);
+  const sortMode = useAlbumWallStore((s) => s.sortMode);
   const hydrateWall = useAlbumWallStore((s) => s.hydrate);
   const setIncludeBuiltin = useAlbumWallStore((s) => s.setIncludeBuiltin);
+  const setSortMode = useAlbumWallStore((s) => s.setSortMode);
+  const togglePinCover = useAlbumWallStore((s) => s.togglePinCover);
   const importPlaylistTracks = useAlbumWallStore((s) => s.importPlaylistTracks);
   const removeImportedPlaylist = useAlbumWallStore((s) => s.removeImportedPlaylist);
   const resetToBuiltin = useAlbumWallStore((s) => s.resetToBuiltin);
@@ -86,6 +94,7 @@ export default function AlbumWallScreen() {
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
   const customShelves = useCustomHeroStore((s) => s.shelves);
   const plugins = usePluginStore((s) => s.plugins);
+  const recentTracks = useRecentPlayedStore((s) => s.tracks);
   const playTrack = usePlayerStore((s) => s.playTrack);
 
   useEffect(() => {
@@ -93,8 +102,12 @@ export default function AlbumWallScreen() {
   }, [hydrateWall]);
 
   const baseCovers = useMemo(
-    () => buildAlbumWallItems(importedPlaylists, includeBuiltin),
-    [importedPlaylists, includeBuiltin]
+    () =>
+      arrangeAlbumWallItems(
+        buildAlbumWallItems(importedPlaylists, includeBuiltin),
+        { sortMode, pinnedIds, recentTracks }
+      ),
+    [importedPlaylists, includeBuiltin, sortMode, pinnedIds, recentTracks]
   );
 
   const [shuffleSeed, setShuffleSeed] = useState(0);
@@ -102,6 +115,56 @@ export default function AlbumWallScreen() {
     () => (shuffleSeed === 0 ? baseCovers : shuffleCovers(baseCovers)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [baseCovers, shuffleSeed]
+  );
+
+  const handleCycleSortMode = useCallback(() => {
+    const order: AlbumWallSortMode[] = ['classic', 'recent', 'color'];
+    const next = order[(order.indexOf(sortMode) + 1) % order.length];
+    setShuffleSeed(0);
+    void setSortMode(next);
+  }, [sortMode, setSortMode]);
+
+  const handleLongPressAlbum = useCallback(
+    (item: AlbumWallItem) => {
+      const isPinned = pinnedIds.includes(item.id);
+      const coverUri =
+        item.source && typeof item.source === 'object' && 'uri' in item.source
+          ? String(item.source.uri)
+          : '';
+      Alert.alert(item.title, `${item.artist} · 快捷操作`, [
+        {
+          text: isPinned ? '取消置顶' : '置顶到封面墙首排',
+          onPress: () => void togglePinCover(item.id),
+        },
+        {
+          text: '查看专辑详情',
+          onPress: () =>
+            router.push({
+              pathname: '/entity',
+              params: {
+                type: 'album',
+                name: encodeURIComponent(item.title),
+                artist: encodeURIComponent(item.artist),
+                pluginId: encodeURIComponent(item.track?.pluginId || ''),
+                coverUrl: encodeURIComponent(coverUri),
+              },
+            }),
+        },
+        ...(item.track
+          ? [
+              {
+                text: '立即播放',
+                onPress: () => {
+                  void playTrack(item.track!);
+                  router.push('/player');
+                },
+              },
+            ]
+          : []),
+        { text: '取消', style: 'cancel' },
+      ]);
+    },
+    [pinnedIds, togglePinCover, router, playTrack]
   );
 
   const [paused, setPaused] = useState(false);
@@ -295,6 +358,7 @@ export default function AlbumWallScreen() {
         tilted={tilted}
         paused={paused || modalPaused}
         onSelectItem={handleSelectAlbum}
+        onLongPressItem={handleLongPressAlbum}
       />
 
       {/* 顶部/底部柔和暗角，提升悬浮控制条可读性 */}
@@ -433,6 +497,21 @@ export default function AlbumWallScreen() {
           >
             <Ionicons name="layers-outline" size={16} color="#FFFFFF" />
             <Text style={styles.dockBtnText}>{tilted ? '微倾' : '平铺'}</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleCycleSortMode}
+            style={({ pressed }) => [
+              styles.dockBtn,
+              sortMode !== 'classic' && styles.dockBtnActive,
+              pressed && styles.btnPressed,
+            ]}
+            accessibilityLabel="切换专辑墙智能排布"
+          >
+            <Ionicons name="color-palette-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.dockBtnText}>
+              {sortMode === 'recent' ? '常听' : sortMode === 'color' ? '色系' : '经典'}
+            </Text>
           </Pressable>
 
           <Pressable
