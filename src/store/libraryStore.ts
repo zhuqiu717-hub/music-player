@@ -98,10 +98,19 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     usePluginStore.getState().syncFromManager();
     // 忽略过期并发拉取，避免登录前旧请求覆盖登录后最新歌单
     if (seq !== playlistsFetchSeq) return;
-    set({
-      playlists,
-      errors: mergeLibraryErrors([], errors),
-      loadingPlaylists: false,
+    set((state) => {
+      // 若歌单接口本身未返回封面（如酷狗「我喜欢」），自动用已拉取曲目的首张有效封面回填
+      const hydratedPlaylists = playlists.map((pl) => {
+        if (pl.coverUrl) return pl;
+        const cachedTracks = state.tracksByKey[buildPlaylistKey(pl.pluginId, pl.id)];
+        const fallbackCover = cachedTracks?.find((t) => Boolean(t.coverUrl))?.coverUrl;
+        return fallbackCover ? { ...pl, coverUrl: fallbackCover } : pl;
+      });
+      return {
+        playlists: hydratedPlaylists,
+        errors: mergeLibraryErrors([], errors),
+        loadingPlaylists: false,
+      };
     });
   },
 
@@ -120,10 +129,19 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     usePluginStore.getState().syncFromManager();
 
     if (result.ok && result.data) {
+      const firstTrackCover = result.data.find((t) => Boolean(t.coverUrl))?.coverUrl;
       set((state) => {
         const nextMap = { ...state.loadingTracksMap };
         delete nextMap[key];
+        const nextPlaylists = firstTrackCover
+          ? state.playlists.map((pl) =>
+              pl.pluginId === pluginId && pl.id === playlistId && !pl.coverUrl
+                ? { ...pl, coverUrl: firstTrackCover }
+                : pl
+            )
+          : state.playlists;
         return {
+          playlists: nextPlaylists,
           tracksByKey: {
             ...state.tracksByKey,
             [key]: result.data!,

@@ -127,6 +127,7 @@ export const AlbumEdgeBackdrop = React.memo(function AlbumEdgeBackdrop({
   return (
     <View
       pointerEvents="none"
+      renderToHardwareTextureAndroid
       style={[StyleSheet.absoluteFill, { opacity, overflow: 'hidden' }]}
       onLayout={(e) => {
         const w = Math.round(e.nativeEvent.layout.width);

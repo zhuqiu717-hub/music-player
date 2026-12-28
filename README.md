@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.3-blue)
+![Version](https://img.shields.io/badge/version-1.3.4-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.3` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.3.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.3/TabletMusicPlayer-v1.3.3.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3)
-- **历史版本**：[Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.4` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.4.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.4/TabletMusicPlayer-v1.3.4.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4)
+- **历史版本**：[Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -244,6 +244,18 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.4` (2026-12-28)
+- **Android 原生主动申请最高刷新率（120Hz / 144Hz）**
+  - `plugins/withAndroidNativeEnhancements.js` 在 `MainActivity` 启动时主动向系统申请当前分辨率下最高 `refreshRate`，避免被厂商智能刷新率默认锁在 `60Hz`
+- **洗牌随机播放引擎升级（不重复 + 历史回退）**
+  - `playerStore` 重构随机队列逻辑：单轮内绝不重复，跨轮首尾不连播同一首，点击「上一首」精准按随机历史回退，再点「下一首」恢复队尾
+  - 新增对应单元测试（**19 套 / 70 项全部通过**，`typecheck` 0 错误）
+- **迷你播放条无缝循环滑切重构**
+  - `MiniPlayerBar` 升级为首尾补齐的无缝循环 `FlatList`（`[最后一首, ...queue, 第一首]`），支持丝滑手势左右切歌与外部切歌实时对齐，并拆分 `MiniPlayerControls` / `TrackSlotContent` 降低重渲染
+- **酷狗封面补全与全界面动效打磨**
+  - `kugouDirectPlugin` 自动升级封面地址至 HTTPS（`imgessl.kugou.com`），过滤「我喜欢」占位图交由首曲真实封面回填，并批量调用 `get_res_privilege/lite` 补全云歌单缺失的高清封面
+  - 优化 `OriginMotionView`、`AmbientEdgeGlow`、首页、每日刷歌、播放页、专辑墙与导航外壳的多处动效及布局细节
 
 ### `v1.3.3` (2026-12-28)
 - **播放容错与多级自愈阶梯**

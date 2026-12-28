@@ -65,6 +65,8 @@ const QQ_MOBILE_QUICK_STATIONS: RadioStationItem[] = [
   { id: '444', title: '欧美流行', groupName: '流派' },
 ];
 
+const EMPTY_FAVORITE_TRACKS: MusicItem[] = [];
+
 interface DailySwipeStats {
   date: string;
   trackIds: string[];
@@ -144,8 +146,23 @@ export default function DailySwipeScreen() {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
 
-  const playlists = useLibraryStore((s) => s.playlists);
-  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
+  const platformFavoritePlaylist = useLibraryStore(
+    (s) =>
+      s.playlists.find(
+        (p) => p.pluginId === sourcePluginId && p.category === 'favorite'
+      ) ?? null
+  );
+  const favoritePlaylistKey = platformFavoritePlaylist
+    ? buildPlaylistKey(
+        platformFavoritePlaylist.pluginId,
+        platformFavoritePlaylist.id
+      )
+    : null;
+  const favoriteTracks = useLibraryStore((s) =>
+    favoritePlaylistKey
+      ? (s.tracksByKey[favoritePlaylistKey] ?? EMPTY_FAVORITE_TRACKS)
+      : EMPTY_FAVORITE_TRACKS
+  );
   const fetchPlaylistTracks = useLibraryStore((s) => s.fetchPlaylistTracks);
   const applyLocalFavoriteToggle = useLibraryStore(
     (s) => s.applyLocalFavoriteToggle
@@ -161,14 +178,6 @@ export default function DailySwipeScreen() {
     void hydrateFeedback();
   }, [hydrateFeedback]);
 
-  const platformFavoritePlaylist = useMemo(
-    () =>
-      playlists.find(
-        (p) => p.pluginId === sourcePluginId && p.category === 'favorite'
-      ) ?? null,
-    [playlists, sourcePluginId]
-  );
-
   useEffect(() => {
     if (platformFavoritePlaylist) {
       void fetchPlaylistTracks(
@@ -178,17 +187,10 @@ export default function DailySwipeScreen() {
     }
   }, [platformFavoritePlaylist, fetchPlaylistTracks]);
 
-  const favoriteTracks = useMemo(() => {
-    if (!platformFavoritePlaylist) return [];
-    return (
-      tracksByKey[
-        buildPlaylistKey(
-          platformFavoritePlaylist.pluginId,
-          platformFavoritePlaylist.id
-        )
-      ] ?? []
-    );
-  }, [platformFavoritePlaylist, tracksByKey]);
+  const favoriteKeySet = useMemo(
+    () => new Set(favoriteTracks.map((t) => `${t.pluginId}::${t.id}`)),
+    [favoriteTracks]
+  );
 
   const [optimisticLikedMap, setOptimisticLikedMap] = useState<
     Record<string, boolean>
@@ -209,7 +211,9 @@ export default function DailySwipeScreen() {
   activeIndexRef.current = activeIndex;
   const loadingMoreRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const brushedPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trackStartedAtRef = useRef<number>(0);
   const pendingAutoAdvanceRef = useRef(false);
   const brushedIdsRef = useRef<string[]>([]);
@@ -249,8 +253,14 @@ export default function DailySwipeScreen() {
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (brushedPersistTimerRef.current) {
+        clearTimeout(brushedPersistTimerRef.current);
+        brushedPersistTimerRef.current = null;
+      }
       setKeepScreenOn(false);
     };
   }, []);
@@ -291,15 +301,21 @@ export default function DailySwipeScreen() {
       const key = `${track.pluginId}::${track.id}`;
       setBrushedIds((prev) => {
         if (prev.includes(key)) return prev;
-        const next = [...prev, key];
-        const payload: DailySwipeStats = {
-          date: getTodayDateKey(),
-          trackIds: next.slice(-500),
-        };
-        void AsyncStorage.setItem(
-          statsStorageKey,
-          JSON.stringify(payload)
-        ).catch(() => {});
+        const next = prev.length >= 500 ? [...prev.slice(-499), key] : [...prev, key];
+        if (brushedPersistTimerRef.current) {
+          clearTimeout(brushedPersistTimerRef.current);
+        }
+        brushedPersistTimerRef.current = setTimeout(() => {
+          brushedPersistTimerRef.current = null;
+          const payload: DailySwipeStats = {
+            date: getTodayDateKey(),
+            trackIds: next,
+          };
+          void AsyncStorage.setItem(
+            statsStorageKey,
+            JSON.stringify(payload)
+          ).catch(() => {});
+        }, 600);
         return next;
       });
     },
@@ -438,8 +454,18 @@ export default function DailySwipeScreen() {
           if (seq !== loadSeqRef.current) return;
 
           if (uniqueNew.length > 0) {
-            const nextList = [...prevList, ...uniqueNew];
+            const combined = [...prevList, ...uniqueNew];
+            let trimCount = 0;
+            if (combined.length > 160 && activeIndexRef.current > 40) {
+              trimCount = activeIndexRef.current - 20;
+            }
+            const nextList = trimCount > 0 ? combined.slice(trimCount) : combined;
             setTracks(nextList);
+            if (trimCount > 0 && !pendingAutoAdvanceRef.current) {
+              const adjustedIdx = Math.max(0, activeIndexRef.current - trimCount);
+              activeIndexRef.current = adjustedIdx;
+              setActiveIndex(adjustedIdx);
+            }
 
             // 同步扩展播放队列，确保自动播完当前批最后一首时无缝衔接新刷出的推荐歌曲
             const playerState = usePlayerStore.getState();
@@ -463,7 +489,8 @@ export default function DailySwipeScreen() {
 
             if (pendingAutoAdvanceRef.current) {
               pendingAutoAdvanceRef.current = false;
-              const nextIdx = prevList.length;
+              const nextIdx = Math.max(0, nextList.length - uniqueNew.length);
+              activeIndexRef.current = nextIdx;
               setActiveIndex(nextIdx);
               startPlayingTrackAt(nextList, nextIdx);
             }
@@ -719,10 +746,8 @@ export default function DailySwipeScreen() {
     if (typeof optimisticLikedMap[trackKey] === 'boolean') {
       return optimisticLikedMap[trackKey];
     }
-    return favoriteTracks.some(
-      (t) => t.id === activeTrack.id && t.pluginId === activeTrack.pluginId
-    );
-  }, [activeTrack, optimisticLikedMap, favoriteTracks]);
+    return favoriteKeySet.has(trackKey);
+  }, [activeTrack, optimisticLikedMap, favoriteKeySet]);
 
   const handleToggleFavorite = useCallback(async () => {
     if (!activeTrack || likingBusy) return;
@@ -744,6 +769,7 @@ export default function DailySwipeScreen() {
         recordPositiveSeed(activeTrack);
         // 手机端正向即时反馈：点红心后异步拉取相似歌曲穿插到后续刷歌队列中
         void pluginManager.safeGetSimilarTracks(activeTrack).then((simRes) => {
+          if (!isMountedRef.current) return;
           if (!simRes.ok || !simRes.data || simRes.data.length === 0) return;
           const fb = useRecommendationFeedbackStore.getState();
           const rankedSim = fb.filterAndRankTracks(simRes.data).slice(0, 3);
@@ -954,6 +980,7 @@ export default function DailySwipeScreen() {
           </View>
         ) : (
           <Animated.View
+            renderToHardwareTextureAndroid
             style={[
               styles.swipeCard,
               isLandscape && styles.swipeCardLandscape,

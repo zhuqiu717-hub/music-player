@@ -158,7 +158,7 @@ export default function LibraryScreen() {
   const accountSlots = useAccountVaultStore((s) => s.slots);
   const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const status = usePlayerStore((s) => s.status);
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
   const playTrack = usePlayerStore((s) => s.playTrack);
   const playQueue = usePlayerStore((s) => s.playQueue);
 
@@ -593,100 +593,244 @@ export default function LibraryScreen() {
         />
       }
     >
-      <View style={[styles.pageHeader, !isTablet && styles.pageHeaderCompact]}>
-        <View style={styles.titleBlock}>
-          {showPlatformSwitcher ? (
-            <View
-              style={[
-                styles.platformSwitcher,
-                { backgroundColor: colors.surfaceMuted },
+      {isTablet ? (
+        <View style={styles.pageHeader}>
+          <View style={styles.titleBlock}>
+            {showPlatformSwitcher ? (
+              <View
+                style={[
+                  styles.platformSwitcher,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}
+              >
+                {connectedPlatforms.map((item) => {
+                  const active = effectivePlatform === item.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => setActiveMusicPlatform(item.id)}
+                      style={[
+                        styles.platformTab,
+                        active && { backgroundColor: colors.accent },
+                      ]}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text
+                        style={[
+                          styles.platformTabText,
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <View style={styles.pageTitleRow}>
+              <Text
+                style={[
+                  styles.pageTitleEn,
+                  {
+                    color: colors.textPrimary,
+                    fontSize: scaledFont(30, fontScale),
+                    lineHeight: scaledFont(38, fontScale),
+                  },
+                ]}
+              >
+                MUSIC
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.headerRightActions}>
+            <Pressable
+              onPress={() => router.push('/album-wall')}
+              accessibilityLabel="打开动态专辑墙"
+              style={({ pressed }) => [
+                styles.menuTrigger,
+                pressed && {
+                  backgroundColor: colors.accentSoft,
+                },
+                pressed && styles.menuTriggerPressed,
               ]}
             >
-              {connectedPlatforms.map((item) => {
-                const active = effectivePlatform === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => setActiveMusicPlatform(item.id)}
-                    style={[
-                      styles.platformTab,
-                      active && { backgroundColor: colors.accent },
-                    ]}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                  >
-                    <Text
+              <Ionicons
+                name="grid-outline"
+                size={20}
+                color={colors.textSecondary}
+              />
+            </Pressable>
+
+            <Pressable
+              onHoverIn={() => setMenuHovered(true)}
+              onHoverOut={() => setMenuHovered(false)}
+              onPress={() => (menuOpen ? closeMenu() : openMenu())}
+              accessibilityLabel="更多功能"
+              style={({ pressed }) => [
+                styles.menuTrigger,
+                (menuOpen || menuHovered || pressed) && {
+                  backgroundColor: colors.accentSoft,
+                },
+                pressed && styles.menuTriggerPressed,
+              ]}
+            >
+              <Ionicons
+                name="ellipsis-horizontal"
+                size={22}
+                color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push('/settings')}
+              accessibilityLabel="我的与账号登录"
+              style={({ pressed }) => [
+                styles.mineEntryPill,
+                {
+                  backgroundColor:
+                    connectedPlatforms.length === 0
+                      ? colors.accentSoft
+                      : colors.surfaceMuted,
+                },
+                pressed && styles.menuTriggerPressed,
+              ]}
+            >
+              <Ionicons
+                name="person-circle-outline"
+                size={18}
+                color={
+                  connectedPlatforms.length === 0
+                    ? colors.accent
+                    : colors.textPrimary
+                }
+              />
+              <Text
+                style={[
+                  styles.mineEntryText,
+                  {
+                    color:
+                      connectedPlatforms.length === 0
+                        ? colors.accent
+                        : colors.textPrimary,
+                  },
+                ]}
+              >
+                我的
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        /* 手机端极简顶部：去掉多余英文与说明副标题，平台切换与「我的」顶行对齐、标题与功能图标二行齐平 */
+        <View style={styles.phoneHeaderWrap}>
+          {showPlatformSwitcher ? (
+            <View style={styles.phoneHeaderTopRow}>
+              <View
+                style={[
+                  styles.platformSwitcher,
+                  styles.platformSwitcherCompact,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}
+              >
+                {connectedPlatforms.map((item) => {
+                  const active = effectivePlatform === item.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => setActiveMusicPlatform(item.id)}
                       style={[
-                        styles.platformTabText,
-                        {
-                          color: active
-                            ? colors.accentForeground
-                            : colors.textSecondary,
-                        },
+                        styles.platformTab,
+                        active && { backgroundColor: colors.accent },
                       ]}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
                     >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={[
+                          styles.platformTabText,
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Pressable
+                onPress={() => router.push('/settings')}
+                accessibilityLabel="我的与账号登录"
+                style={({ pressed }) => [
+                  styles.mineEntryPill,
+                  {
+                    backgroundColor:
+                      connectedPlatforms.length === 0
+                        ? colors.accentSoft
+                        : colors.surfaceMuted,
+                  },
+                  pressed && styles.menuTriggerPressed,
+                ]}
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={17}
+                  color={
+                    connectedPlatforms.length === 0
+                      ? colors.accent
+                      : colors.textPrimary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.mineEntryText,
+                    {
+                      color:
+                        connectedPlatforms.length === 0
+                          ? colors.accent
+                          : colors.textPrimary,
+                    },
+                  ]}
+                >
+                  我的
+                </Text>
+              </Pressable>
             </View>
           ) : null}
 
-          <View style={styles.pageTitleRow}>
-            <Text
-              style={[
-                styles.pageTitle,
-                {
-                  color: colors.textPrimary,
-                  fontSize: scaledFont(theme.typography.display.fontSize, fontScale),
-                  lineHeight: scaledFont(theme.typography.display.lineHeight, fontScale),
-                },
-              ]}
-            >
-              我的音乐
-            </Text>
+          <View style={styles.phoneHeaderMainRow}>
             <Text
               style={[
                 styles.pageTitleEn,
                 {
                   color: colors.textPrimary,
                   fontSize: scaledFont(27, fontScale),
-                  lineHeight: scaledFont(36, fontScale),
+                  lineHeight: scaledFont(34, fontScale),
                 },
               ]}
+              numberOfLines={1}
             >
               MUSIC
             </Text>
-          </View>
-          <Text
-            style={[
-              styles.pageSubtitle,
-              {
-                color: colors.textMuted,
-                fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
-                lineHeight: scaledFont(theme.typography.caption.lineHeight, fontScale),
-              },
-            ]}
-          >
-            直读已启用音源插件 · 下拉刷新同步歌单
-          </Text>
-        </View>
 
-        {/* 右上角：平板单行排布；手机端「我的」置顶、专辑墙与更多按钮放「我的」下方，避免挤压标题 */}
-        <View
-          style={[
-            styles.headerRightActions,
-            !isTablet && styles.headerRightActionsCompact,
-          ]}
-        >
-          {isTablet ? (
-            <>
+            <View style={styles.headerSubActions}>
               <Pressable
                 onPress={() => router.push('/album-wall')}
                 accessibilityLabel="打开动态专辑墙"
                 style={({ pressed }) => [
-                  styles.menuTrigger,
+                  styles.menuTriggerCompact,
                   pressed && {
                     backgroundColor: colors.accentSoft,
                   },
@@ -695,7 +839,7 @@ export default function LibraryScreen() {
               >
                 <Ionicons
                   name="grid-outline"
-                  size={20}
+                  size={19}
                   color={colors.textSecondary}
                 />
               </Pressable>
@@ -706,7 +850,7 @@ export default function LibraryScreen() {
                 onPress={() => (menuOpen ? closeMenu() : openMenu())}
                 accessibilityLabel="更多功能"
                 style={({ pressed }) => [
-                  styles.menuTrigger,
+                  styles.menuTriggerCompact,
                   (menuOpen || menuHovered || pressed) && {
                     backgroundColor: colors.accentSoft,
                   },
@@ -715,132 +859,54 @@ export default function LibraryScreen() {
               >
                 <Ionicons
                   name="ellipsis-horizontal"
-                  size={22}
+                  size={20}
                   color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
                 />
               </Pressable>
 
-              <Pressable
-                onPress={() => router.push('/settings')}
-                accessibilityLabel="我的与账号登录"
-                style={({ pressed }) => [
-                  styles.mineEntryPill,
-                  {
-                    backgroundColor:
-                      connectedPlatforms.length === 0
-                        ? colors.accentSoft
-                        : colors.surfaceMuted,
-                  },
-                  pressed && styles.menuTriggerPressed,
-                ]}
-              >
-                <Ionicons
-                  name="person-circle-outline"
-                  size={18}
-                  color={
-                    connectedPlatforms.length === 0
-                      ? colors.accent
-                      : colors.textPrimary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.mineEntryText,
-                    {
-                      color:
-                        connectedPlatforms.length === 0
-                          ? colors.accent
-                          : colors.textPrimary,
-                    },
-                  ]}
-                >
-                  我的
-                </Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Pressable
-                onPress={() => router.push('/settings')}
-                accessibilityLabel="我的与账号登录"
-                style={({ pressed }) => [
-                  styles.mineEntryPill,
-                  {
-                    backgroundColor:
-                      connectedPlatforms.length === 0
-                        ? colors.accentSoft
-                        : colors.surfaceMuted,
-                  },
-                  pressed && styles.menuTriggerPressed,
-                ]}
-              >
-                <Ionicons
-                  name="person-circle-outline"
-                  size={18}
-                  color={
-                    connectedPlatforms.length === 0
-                      ? colors.accent
-                      : colors.textPrimary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.mineEntryText,
-                    {
-                      color:
-                        connectedPlatforms.length === 0
-                          ? colors.accent
-                          : colors.textPrimary,
-                    },
-                  ]}
-                >
-                  我的
-                </Text>
-              </Pressable>
-
-              <View style={styles.headerSubActions}>
+              {!showPlatformSwitcher ? (
                 <Pressable
-                  onPress={() => router.push('/album-wall')}
-                  accessibilityLabel="打开动态专辑墙"
+                  onPress={() => router.push('/settings')}
+                  accessibilityLabel="我的与账号登录"
                   style={({ pressed }) => [
-                    styles.menuTriggerCompact,
-                    pressed && {
-                      backgroundColor: colors.accentSoft,
+                    styles.mineEntryPill,
+                    {
+                      backgroundColor:
+                        connectedPlatforms.length === 0
+                          ? colors.accentSoft
+                          : colors.surfaceMuted,
                     },
                     pressed && styles.menuTriggerPressed,
                   ]}
                 >
                   <Ionicons
-                    name="grid-outline"
-                    size={19}
-                    color={colors.textSecondary}
+                    name="person-circle-outline"
+                    size={17}
+                    color={
+                      connectedPlatforms.length === 0
+                        ? colors.accent
+                        : colors.textPrimary
+                    }
                   />
+                  <Text
+                    style={[
+                      styles.mineEntryText,
+                      {
+                        color:
+                          connectedPlatforms.length === 0
+                            ? colors.accent
+                            : colors.textPrimary,
+                      },
+                    ]}
+                  >
+                    我的
+                  </Text>
                 </Pressable>
-
-                <Pressable
-                  onHoverIn={() => setMenuHovered(true)}
-                  onHoverOut={() => setMenuHovered(false)}
-                  onPress={() => (menuOpen ? closeMenu() : openMenu())}
-                  accessibilityLabel="更多功能"
-                  style={({ pressed }) => [
-                    styles.menuTriggerCompact,
-                    (menuOpen || menuHovered || pressed) && {
-                      backgroundColor: colors.accentSoft,
-                    },
-                    pressed && styles.menuTriggerPressed,
-                  ]}
-                >
-                  <Ionicons
-                    name="ellipsis-horizontal"
-                    size={20}
-                    color={menuOpen || menuHovered ? colors.accent : colors.textSecondary}
-                  />
-                </Pressable>
-              </View>
-            </>
-          )}
+              ) : null}
+            </View>
+          </View>
         </View>
-      </View>
+      )}
 
       {errors.length > 0 ? (
         <View style={[styles.errorBanner, { backgroundColor: colors.dangerSoft }]}>
@@ -857,7 +923,7 @@ export default function LibraryScreen() {
         items={heroItems}
         loading={heroLoading}
         currentTrack={currentTrack}
-        isPlaying={status === 'playing'}
+        isPlaying={isPlaying}
         isWide={useTwoColumns}
         isPhone={isPhone}
         canBrowseCarousel={canBrowseHeroCarousel}
@@ -972,7 +1038,7 @@ export default function LibraryScreen() {
           {grouped.favorite.length > 0 ? (
             <View style={styles.sectionBlock}>
               <View style={commonStyles.sectionHeader}>
-                <View style={styles.sectionTitleGroup}>
+                <View style={styles.sectionTitleInlineRow}>
                   <Text
                     style={[
                       commonStyles.sectionTitle,
@@ -987,14 +1053,15 @@ export default function LibraryScreen() {
                   </Text>
                   <Text
                     style={[
-                      styles.sectionSubtitle,
+                      styles.sectionTitleEn,
                       {
-                        color: colors.textMuted,
-                        fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                        color: colors.textPrimary,
+                        fontSize: scaledFont(18, fontScale),
+                        lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
                       },
                     ]}
                   >
-                    直读账号收藏与喜欢曲库
+                    FAVORITES
                   </Text>
                 </View>
                 <Text style={[styles.countText, { color: colors.textMuted }]}>
@@ -1003,19 +1070,29 @@ export default function LibraryScreen() {
               </View>
 
               <View style={styles.grid}>
-                {grouped.favorite.map((playlist) => (
-                  <View
-                    key={`${playlist.pluginId}-${playlist.id}`}
-                    style={styles.gridItemFull}
-                  >
-                    <PlaylistCard
-                      playlist={playlist}
-                      pluginName={pluginNameMap[playlist.pluginId]}
-                      compact={!isTablet}
-                      onPress={() => openPlaylist(playlist)}
-                    />
-                  </View>
-                ))}
+                {grouped.favorite.map((playlist) => {
+                  const fallbackCover =
+                    playlist.coverUrl ||
+                    tracksByKey[buildPlaylistKey(playlist.pluginId, playlist.id)]?.find(
+                      (t) => Boolean(t.coverUrl)
+                    )?.coverUrl;
+                  const resolvedPlaylist = fallbackCover
+                    ? { ...playlist, coverUrl: fallbackCover }
+                    : playlist;
+                  return (
+                    <View
+                      key={`${playlist.pluginId}-${playlist.id}`}
+                      style={styles.gridItemFull}
+                    >
+                      <PlaylistCard
+                        playlist={resolvedPlaylist}
+                        pluginName={pluginNameMap[playlist.pluginId]}
+                        compact={!isTablet}
+                        onPress={() => openPlaylist(resolvedPlaylist)}
+                      />
+                    </View>
+                  );
+                })}
               </View>
             </View>
           ) : null}
@@ -1024,7 +1101,7 @@ export default function LibraryScreen() {
           {grouped.created.length > 0 ? (
             <View style={styles.sectionBlock}>
               <View style={commonStyles.sectionHeader}>
-                <View style={styles.sectionTitleGroup}>
+                <View style={styles.sectionTitleInlineRow}>
                   <Text
                     style={[
                       commonStyles.sectionTitle,
@@ -1039,14 +1116,15 @@ export default function LibraryScreen() {
                   </Text>
                   <Text
                     style={[
-                      styles.sectionSubtitle,
+                      styles.sectionTitleEn,
                       {
-                        color: colors.textMuted,
-                        fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                        color: colors.textPrimary,
+                        fontSize: scaledFont(18, fontScale),
+                        lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
                       },
                     ]}
                   >
-                    按情境整理的个人精选
+                    PLAYLISTS
                   </Text>
                 </View>
                 {grouped.created.length > 4 ? (
@@ -1087,7 +1165,7 @@ export default function LibraryScreen() {
           {/* 「收藏歌单」无边框直浮收纳夹：零边框零背景零卡片，直接浮于背景上，横屏独占整行 */}
           <View style={styles.sectionBlock}>
             <View style={commonStyles.sectionHeader}>
-              <View style={styles.sectionTitleGroup}>
+              <View style={styles.sectionTitleInlineRow}>
                 <Text
                   style={[
                     commonStyles.sectionTitle,
@@ -1102,14 +1180,15 @@ export default function LibraryScreen() {
                 </Text>
                 <Text
                   style={[
-                    styles.sectionSubtitle,
+                    styles.sectionTitleEn,
                     {
-                      color: colors.textMuted,
-                      fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(18, fontScale),
+                      lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
                     },
                   ]}
                 >
-                  来自已登录平台的全部收藏
+                  COLLECTED
                 </Text>
               </View>
               <Text style={[styles.countText, { color: colors.textMuted }]}>
@@ -1187,7 +1266,7 @@ export default function LibraryScreen() {
           {/* 「收藏专辑」无边框直浮收纳夹：同步三平台收藏的专辑 */}
           <View style={styles.sectionBlock}>
             <View style={commonStyles.sectionHeader}>
-              <View style={styles.sectionTitleGroup}>
+              <View style={styles.sectionTitleInlineRow}>
                 <Text
                   style={[
                     commonStyles.sectionTitle,
@@ -1202,14 +1281,15 @@ export default function LibraryScreen() {
                 </Text>
                 <Text
                   style={[
-                    styles.sectionSubtitle,
+                    styles.sectionTitleEn,
                     {
-                      color: colors.textMuted,
-                      fontSize: scaledFont(theme.typography.caption.fontSize, fontScale),
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(18, fontScale),
+                      lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
                     },
                   ]}
                 >
-                  来自已登录平台的全部收藏专辑
+                  ALBUMS
                 </Text>
               </View>
               <Text style={[styles.countText, { color: colors.textMuted }]}>
@@ -1375,7 +1455,7 @@ export default function LibraryScreen() {
             style={[
               styles.menuPopover,
               {
-                top: insets.top + (isTablet ? 68 : 102),
+                top: insets.top + (isTablet ? 68 : showPlatformSwitcher ? 96 : 60),
                 right: insets.right + (isTablet ? theme.spacing.xl : 16),
                 backgroundColor: colors.surfaceElevated,
                 opacity: menuAnim,
@@ -1474,18 +1554,32 @@ const styles = StyleSheet.create({
   },
   scrollContentCompact: {
     paddingHorizontal: 16,
-    paddingTop: theme.spacing.md,
-    gap: theme.spacing.lg,
+    paddingTop: theme.spacing.sm,
+    gap: theme.spacing.md,
+  },
+  phoneHeaderWrap: {
+    gap: 10,
+  },
+  phoneHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  phoneHeaderMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  platformSwitcherCompact: {
+    marginBottom: 0,
   },
   pageHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.md,
-  },
-  pageHeaderCompact: {
-    alignItems: 'flex-start',
-    gap: theme.spacing.sm,
   },
   titleBlock: {
     flex: 1,
@@ -1611,6 +1705,16 @@ const styles = StyleSheet.create({
   },
   sectionBlock: {
     gap: theme.spacing.xs,
+  },
+  sectionTitleInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  sectionTitleEn: {
+    fontWeight: '800',
+    letterSpacing: 1.0,
   },
   sectionTitleGroup: {
     flexDirection: 'row',

@@ -202,6 +202,20 @@ describe('Kugou Direct Plugin', () => {
         });
       }
 
+      if (url.includes('/v1/get_res_privilege/lite')) {
+        return mockFetchResp({
+          status: 1,
+          data: [
+            {
+              hash: 'B3A52A7A958BF0AED0EBFBA2E9A818B7',
+              trans_param: {
+                union_cover: 'http://imge.kugou.com/stdmusic/{size}/hydrated.jpg',
+              },
+            },
+          ],
+        });
+      }
+
       if (url.includes('/everyday_song_recommend')) {
         return mockFetchResp({
           status: 1,
@@ -267,7 +281,7 @@ describe('Kugou Direct Plugin', () => {
     const searchRes = await manager.safeSearch(KUGOU_DIRECT_PLUGIN_ID, '晴天');
     expect(searchRes.ok).toBe(true);
     expect(searchRes.data?.[0].title).toBe('晴天');
-    expect(searchRes.data?.[0].coverUrl).toBe('https://imge.kugou.com/stdmusic/400/cover.jpg');
+    expect(searchRes.data?.[0].coverUrl).toBe('https://imgessl.kugou.com/stdmusic/400/cover.jpg');
 
     const track = searchRes.data![0];
     const mediaRes = await manager.safeGetMediaSource(track, 'high');
@@ -306,6 +320,7 @@ describe('Kugou Direct Plugin', () => {
     const trRes = await manager.safeGetPlaylistTracks(KUGOU_DIRECT_PLUGIN_ID, '2');
     expect(trRes.ok).toBe(true);
     expect(trRes.data?.[0].title).toBe('晴天');
+    expect(trRes.data?.[0].coverUrl).toBe('https://imgessl.kugou.com/stdmusic/400/hydrated.jpg');
 
     const dailyRes = await manager.safeGetPlaylistTracks(
       KUGOU_DIRECT_PLUGIN_ID,

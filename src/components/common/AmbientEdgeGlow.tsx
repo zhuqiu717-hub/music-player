@@ -43,9 +43,7 @@ export const AmbientEdgeGlow = React.memo(function AmbientEdgeGlow() {
   const enabled = useSettingsStore((s) => s.ambientEdgeGlow);
   const intensity = useSettingsStore((s) => s.ambientEdgeIntensity);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const status = usePlayerStore((s) => s.status);
-
-  const isPlaying = status === 'playing';
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
   const shouldRenderTarget = enabled && Boolean(currentTrack);
   const [rendered, setRendered] = useState(shouldRenderTarget);
 

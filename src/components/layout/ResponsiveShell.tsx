@@ -26,7 +26,7 @@ import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 const RAIL_ITEM_SIZE = 58;
-const BOTTOM_RAIL_ITEM_SIZE = 50;
+const BOTTOM_RAIL_ITEM_SIZE = 42;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const OBSIDIAN_STARFIELD = require('../../../assets/backgrounds/obsidian-starfield.jpg');
 
@@ -116,11 +116,26 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   const renderBackdropLayers = () => {
     if (albumBackdropUri) {
       return (
-        <AlbumEdgeBackdrop
-          uri={albumBackdropUri}
-          blurRadius={backgroundBlur}
-          opacity={backgroundOpacity}
-        />
+        <>
+          <AlbumEdgeBackdrop
+            uri={albumBackdropUri}
+            blurRadius={backgroundBlur}
+            opacity={backgroundOpacity}
+          />
+          {/* 轻柔渐变降噪膜：压低高饱和/大字专辑封面的视觉噪点，让前景文字与 3D 专辑清晰浮出 */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              colors.isDark
+                ? ['rgba(8, 10, 18, 0.34)', 'rgba(8, 10, 18, 0.24)', 'rgba(8, 10, 18, 0.44)']
+                : ['rgba(255, 255, 255, 0.30)', 'rgba(255, 255, 255, 0.20)', 'rgba(255, 255, 255, 0.34)']
+            }
+            locations={[0, 0.48, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </>
       );
     }
     if (backgroundSource) {
@@ -542,70 +557,70 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
           style={[
             styles.bottomRailOuter,
             {
-              paddingBottom: Math.max(insets.bottom, 8) + 6,
-            },
+            paddingBottom: Math.max(insets.bottom, 6) + 4,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.bottomRailCard,
+            { backgroundColor: floatingNavBg },
           ]}
         >
-          <View
-            style={[
-              styles.bottomRailCard,
-              { backgroundColor: floatingNavBg },
-            ]}
-          >
-            <LinearGradient
-              pointerEvents="none"
-              colors={floatingNavEdgeColors}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
+          <LinearGradient
+            pointerEvents="none"
+            colors={floatingNavEdgeColors}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
 
-            <View style={styles.bottomRailNavList}>
-              {slotXs[activeNavIndex] !== undefined ? (
-                <Animated.View
-                  pointerEvents="none"
-                  style={[
-                    styles.bottomDropletMain,
-                    {
-                      backgroundColor: colors.sidebarActiveBg,
-                      transform: [
-                        { translateX: bottomMainX },
-                        { scaleX: bottomScaleX },
-                        { scaleY: bottomScaleY },
-                      ],
-                    },
+          <View style={styles.bottomRailNavList}>
+            {slotXs[activeNavIndex] !== undefined ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.bottomDropletMain,
+                  {
+                    backgroundColor: colors.sidebarActiveBg,
+                    transform: [
+                      { translateX: bottomMainX },
+                      { scaleX: bottomScaleX },
+                      { scaleY: bottomScaleY },
+                    ],
+                  },
+                ]}
+              />
+            ) : null}
+
+            {NAV_ITEMS.map((item, idx) => {
+              const active = activeKey === item.key;
+              return (
+                <Pressable
+                  key={item.key}
+                  onLayout={(e) => {
+                    const x = e.nativeEvent.layout.x;
+                    setSlotXs((prev) =>
+                      prev[idx] === x ? prev : { ...prev, [idx]: x }
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.bottomRailItem,
+                    pressed && !active && { backgroundColor: colors.surfaceSubtle },
                   ]}
-                />
-              ) : null}
-
-              {NAV_ITEMS.map((item, idx) => {
-                const active = activeKey === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    onLayout={(e) => {
-                      const x = e.nativeEvent.layout.x;
-                      setSlotXs((prev) =>
-                        prev[idx] === x ? prev : { ...prev, [idx]: x }
-                      );
-                    }}
-                    style={({ pressed }) => [
-                      styles.bottomRailItem,
-                      pressed && !active && { backgroundColor: colors.surfaceSubtle },
-                    ]}
-                    onPress={() => navigate(item.href)}
-                    accessibilityLabel={item.label}
-                  >
-                    <Ionicons
-                      name={active ? item.activeIcon : item.icon}
-                      size={24}
-                      color={active ? colors.sidebarActiveText : colors.textSecondary}
-                    />
-                  </Pressable>
-                );
-              })}
-            </View>
+                  onPress={() => navigate(item.href)}
+                  accessibilityLabel={item.label}
+                >
+                  <Ionicons
+                    name={active ? item.activeIcon : item.icon}
+                    size={22}
+                    color={active ? colors.sidebarActiveText : colors.textSecondary}
+                  />
+                </Pressable>
+              );
+            })}
           </View>
+        </View>
         </View>
       ) : null}
     </LinearGradient>
@@ -705,15 +720,15 @@ const styles = StyleSheet.create({
   },
   bottomRailOuter: {
     paddingHorizontal: theme.spacing.lg,
-    paddingTop: 6,
+    paddingTop: 4,
     alignItems: 'center',
     zIndex: 2,
   },
   bottomRailCard: {
     width: '100%',
-    maxWidth: 460,
-    height: 58,
-    borderRadius: 24,
+    maxWidth: 420,
+    height: 50,
+    borderRadius: 22,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -726,7 +741,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 32,
+    gap: 36,
     position: 'relative',
   },
   bottomDropletMain: {

@@ -10,6 +10,7 @@ interface CoverArtworkProps {
   size: number;
   borderRadius?: number;
   dark?: boolean;
+  fadeDuration?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -18,6 +19,7 @@ export const CoverArtwork = React.memo(function CoverArtwork({
   size,
   borderRadius = theme.radius.md,
   dark = false,
+  fadeDuration,
   style,
 }: CoverArtworkProps) {
   const { colors } = useThemeColors();
@@ -33,6 +35,8 @@ export const CoverArtwork = React.memo(function CoverArtwork({
   }, [optimizedUri]);
 
   const showImage = Boolean(optimizedUri && !failed);
+  const resolvedFadeDuration =
+    Platform.OS === 'android' ? (fadeDuration ?? 140) : undefined;
 
   return (
     <View
@@ -53,7 +57,7 @@ export const CoverArtwork = React.memo(function CoverArtwork({
           style={{ width: size, height: size, borderRadius }}
           resizeMode="cover"
           resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-          fadeDuration={Platform.OS === 'android' ? 140 : undefined}
+          fadeDuration={resolvedFadeDuration}
           onError={() => setFailed(true)}
         />
       ) : (

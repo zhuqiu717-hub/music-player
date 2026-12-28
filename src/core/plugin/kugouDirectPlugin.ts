@@ -72,7 +72,12 @@ function buildSignedQuery(
 
 function normalizeKugouCover(rawUrl?: string, size = 400): string | undefined {
   if (!rawUrl || typeof rawUrl !== 'string') return undefined;
-  const replaced = rawUrl.replace(/\{size\}/gi, String(size));
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  const withProto = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  const replaced = withProto
+    .replace(/\{size\}/gi, String(size))
+    .replace(/^http:\/\/imge\.kugou\.com\//i, 'https://imgessl.kugou.com/');
   return toHttpsUrl(replaced);
 }
 
@@ -262,9 +267,16 @@ function normalizeKugouSong(raw: Record<string, any>): MusicItem {
     raw.Image ||
     raw.sizable_cover ||
     raw.cover ||
+    raw.img ||
+    raw.image ||
+    raw.pic ||
+    raw.album_img ||
+    raw.info?.image ||
     raw.trans_param?.union_cover ||
     raw.albuminfo?.sizable_cover ||
-    raw.album_info?.sizable_cover;
+    raw.album_info?.sizable_cover ||
+    raw.base?.sizable_cover ||
+    raw.singerinfo?.[0]?.avatar;
 
   const durationSec = Number(
     raw.Duration ||
@@ -904,11 +916,20 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
           String(pl.list_create_userid || '') === cred.userid ||
           Number(pl.type) === 1;
 
+        const rawPlCover = pl.pic || pl.img || pl.cover || pl.sizable_cover || pl.intro_pic;
+        const normalizedPlCover = normalizeKugouCover(rawPlCover, 400);
+        // 酷狗系统「我喜欢」有时返回默认空白/占位图路径，过滤后交由首曲真实专辑封面自动回填
+        const usablePlCover =
+          normalizedPlCover &&
+          !/default|blank|placeholder|icon_love/i.test(normalizedPlCover)
+            ? normalizedPlCover
+            : undefined;
+
         playlists.push({
           id: listId,
           pluginId: KUGOU_DIRECT_PLUGIN_ID,
           name,
-          coverUrl: normalizeKugouCover(pl.pic || pl.img, 400),
+          coverUrl: usablePlCover,
           trackCount: Number(pl.count || 0) || undefined,
           category: isFav ? 'favorite' : isCreated ? 'created' : 'collected',
           description: pl.intro ? String(pl.intro) : undefined,
@@ -1003,6 +1024,76 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
           }
         }
         return added;
+      };
+
+      // 酷狗云歌单接口 /v4/get_list_all_file_v3 常省略单曲封面，批量调用 media.store.kugou.com 补全高清封面
+      const hydrateMissingCovers = async (tracks: MusicItem[]): Promise<MusicItem[]> => {
+        const missing = tracks
+          .filter((t) => !t.coverUrl && Boolean(t.extra?.hash || t.extra?.hash128 || t.id))
+          .slice(0, 320);
+        if (missing.length === 0) return tracks;
+
+        const coverByHash = new Map<string, string>();
+        const BATCH_SIZE = 80;
+        const batches: MusicItem[][] = [];
+        for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+          batches.push(missing.slice(i, i + BATCH_SIZE));
+        }
+
+        await Promise.all(
+          batches.map(async (chunk) => {
+            try {
+              const resource = chunk.map((t) => ({
+                type: 'audio',
+                hash: String(t.extra?.hash || t.extra?.hash128 || t.id).toUpperCase(),
+                album_id: Number(t.extra?.albumId || 0) || 0,
+              }));
+              const res = await context.http.request({
+                url: 'https://gateway.kugou.com/v1/get_res_privilege/lite',
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'User-Agent': KUGOU_ANDROID_UA,
+                  'x-router': 'media.store.kugou.com',
+                },
+                body: JSON.stringify({
+                  appid: Number(APPID_LITE),
+                  clientver: Number(CLIENTVER_LITE),
+                  behavior: 'play',
+                  need_hash_offset: 1,
+                  relate: 1,
+                  resource,
+                }),
+                timeoutMs: 8000,
+              });
+              if (!res.ok) return;
+              const body = JSON.parse(res.body) as Record<string, any>;
+              const list = Array.isArray(body?.data) ? body.data : [];
+              for (const item of list) {
+                const h = String(item?.hash || '').trim().toUpperCase();
+                const rawImg =
+                  item?.trans_param?.union_cover ||
+                  item?.info?.image ||
+                  item?.sizable_cover ||
+                  item?.image;
+                const url = normalizeKugouCover(rawImg, 400);
+                if (h && url) {
+                  coverByHash.set(h, url);
+                }
+              }
+            } catch {
+              // 封面补全失败不阻断曲目展示
+            }
+          })
+        );
+
+        if (coverByHash.size === 0) return tracks;
+        return tracks.map((t) => {
+          if (t.coverUrl) return t;
+          const h = String(t.extra?.hash || t.extra?.hash128 || t.id).toUpperCase();
+          const hydrated = coverByHash.get(h);
+          return hydrated ? { ...t, coverUrl: hydrated } : t;
+        });
       };
 
       // 收藏专辑通道：id 形如 album_<albumId>（兼容旧版 album:<albumId>）
@@ -1117,7 +1208,7 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
       }
 
       if (allTracks.length > 0) {
-        return allTracks;
+        return hydrateMissingCovers(allTracks);
       }
 
       // 兜底通道：通过 global_collection_id 调用 /pubsongs/v2/get_other_list_file_nofilt
@@ -1137,7 +1228,7 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
         globalCollectionId = `collection_3_${cred.userid}_${listIdNum}_0`;
       }
       if (!globalCollectionId) {
-        return allTracks;
+        return hydrateMissingCovers(allTracks);
       }
       const targetCollectionId = globalCollectionId;
 
@@ -1184,7 +1275,7 @@ export function createKugouDirectPlugin(context: PluginRuntimeContext): MusicPlu
         }
       }
 
-      return allTracks;
+      return hydrateMissingCovers(allTracks);
     },
 
     async toggleFavoriteTrack(item: MusicItem, like: boolean): Promise<boolean> {

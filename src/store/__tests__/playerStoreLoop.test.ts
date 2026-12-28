@@ -252,4 +252,43 @@ describe('playerStore single-track loop playback', () => {
     expect(usePlayerStore.getState().status).toBe('playing');
     expect(usePlayerStore.getState().errorMessage).toBeNull();
   });
+
+  it('随机播放模式在单轮内绝不重复，跨轮首尾不连播同一首，且上一首按随机历史回退', async () => {
+    const queue: MusicItem[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `shuffle-song-${idx}`,
+      pluginId: 'builtin-qq-direct',
+      title: `随机曲目 ${idx}`,
+      artist: '测试歌手',
+      duration: 200_000,
+    }));
+
+    await usePlayerStore.getState().playQueue(queue, 0);
+    while (usePlayerStore.getState().playMode !== 'shuffle') {
+      await usePlayerStore.getState().cyclePlayMode();
+    }
+
+    const roundOne: string[] = [usePlayerStore.getState().currentTrack!.id];
+    for (let i = 1; i < queue.length; i += 1) {
+      await usePlayerStore.getState().next();
+      roundOne.push(usePlayerStore.getState().currentTrack!.id);
+    }
+
+    // 第一轮 8 首必须互不重复
+    expect(new Set(roundOne).size).toBe(queue.length);
+
+    // 上一首应准确回退到上一首随机播过的曲目，再点下一首恢复到队尾
+    await usePlayerStore.getState().previous(true);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(roundOne[queue.length - 2]);
+    await usePlayerStore.getState().next();
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(roundOne[queue.length - 1]);
+
+    // 跨入第二轮：首曲绝不等于第一轮最后一首，且第二轮 8 首同样互不重复
+    const roundTwo: string[] = [];
+    for (let i = 0; i < queue.length; i += 1) {
+      await usePlayerStore.getState().next();
+      roundTwo.push(usePlayerStore.getState().currentTrack!.id);
+    }
+    expect(roundTwo[0]).not.toBe(roundOne[roundOne.length - 1]);
+    expect(new Set(roundTwo).size).toBe(queue.length);
+  });
 });

@@ -213,6 +213,21 @@ function withAndroidNativeEnhancements(config) {
           '        splashView.remove()',
           '      }',
           '    }',
+          '    // 主动向系统申请当前分辨率下的最高刷新率（120Hz/144Hz），避免被厂商智能刷新率默认锁 60Hz',
+          '    try {',
+          '      val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay',
+          '      if (activeDisplay != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {',
+          '        val curMode = activeDisplay.mode',
+          '        val bestMode = activeDisplay.supportedModes',
+          '          .filter { it.physicalWidth == curMode.physicalWidth && it.physicalHeight == curMode.physicalHeight }',
+          '          .maxByOrNull { it.refreshRate }',
+          '        if (bestMode != null && bestMode.modeId != curMode.modeId) {',
+          '          val params = window.attributes',
+          '          params.preferredDisplayModeId = bestMode.modeId',
+          '          window.attributes = params',
+          '        }',
+          '      }',
+          '    } catch (_: Throwable) {}',
         ].join('\n')
       );
     }

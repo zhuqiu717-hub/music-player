@@ -89,12 +89,28 @@ export default function FullScreenPlayer() {
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
   const clearError = usePlayerStore((s) => s.clearError);
 
-  const playlists = useLibraryStore((s) => s.playlists);
-  const tracksByKey = useLibraryStore((s) => s.tracksByKey);
-  const favoriteOverrides = useLibraryStore((s) => s.favoriteOverrides);
-  const favoriteBusyMap = useLibraryStore((s) => s.favoriteBusyMap);
   const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
   const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
+
+  const currentFavoriteBusy = useLibraryStore((s) =>
+    currentTrack ? Boolean(s.favoriteBusyMap[buildTrackFavoriteKey(currentTrack)]) : false
+  );
+  const isCurrentFavorited = useLibraryStore((s) => {
+    if (!currentTrack) return false;
+    const tKey = buildTrackFavoriteKey(currentTrack);
+    if (typeof s.favoriteOverrides[tKey] === 'boolean') {
+      return s.favoriteOverrides[tKey];
+    }
+    const fav = s.playlists.find(
+      (p) => p.pluginId === currentTrack.pluginId && p.category === 'favorite'
+    );
+    if (!fav) return false;
+    const list = s.tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
+    if (!list) return false;
+    return list.some(
+      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
+    );
+  });
 
   const showPlayerToast = useCallback(
     (text: string, icon?: keyof typeof Ionicons.glyphMap) => {
@@ -118,25 +134,6 @@ export default function FullScreenPlayer() {
   const canFavoriteCurrent = Boolean(
     currentTrack && supportsRemoteFavorite(currentTrack.pluginId)
   );
-  const currentFavoriteBusy = Boolean(
-    currentTrack && favoriteBusyMap[buildTrackFavoriteKey(currentTrack)]
-  );
-  const isCurrentFavorited = useMemo(() => {
-    if (!currentTrack) return false;
-    const tKey = buildTrackFavoriteKey(currentTrack);
-    if (typeof favoriteOverrides[tKey] === 'boolean') {
-      return favoriteOverrides[tKey];
-    }
-    const fav = playlists.find(
-      (p) => p.pluginId === currentTrack.pluginId && p.category === 'favorite'
-    );
-    if (!fav) return false;
-    const list = tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
-    if (!list) return false;
-    return list.some(
-      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
-    );
-  }, [currentTrack, favoriteOverrides, playlists, tracksByKey]);
 
   const handleToggleCurrentFavorite = useCallback(async () => {
     if (!currentTrack || !canFavoriteCurrent) return;
@@ -955,17 +952,23 @@ export default function FullScreenPlayer() {
         </View>
       ) : null}
 
-      <QueueModal visible={queueVisible} onClose={handleCloseQueue} />
-      <CommentsModal
-        visible={commentsVisible}
-        track={currentTrack}
-        onClose={handleCloseComments}
-      />
-      <MvPlayerModal
-        visible={mvVisible}
-        track={currentTrack}
-        onClose={handleCloseMv}
-      />
+      {queueVisible ? (
+        <QueueModal visible onClose={handleCloseQueue} />
+      ) : null}
+      {commentsVisible ? (
+        <CommentsModal
+          visible
+          track={currentTrack}
+          onClose={handleCloseComments}
+        />
+      ) : null}
+      {mvVisible ? (
+        <MvPlayerModal
+          visible
+          track={currentTrack}
+          onClose={handleCloseMv}
+        />
+      ) : null}
     </View>
   );
 }

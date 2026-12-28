@@ -42,6 +42,7 @@ const LOAD_MORE_THRESHOLD = 3;
 const VISIBLE_SLOTS = 5;
 const MAX_INLINE_CUSTOM_SHELVES = 2;
 const DOUBLE_TAP_WINDOW_MS = 270;
+const cachedFanWidthByLayout: Record<string, number> = {};
 
 export interface HeroDeckItem {
   key: string;
@@ -215,6 +216,7 @@ const HeroDeckSlideItem = React.memo(function HeroDeckSlideItem({
               size={cardSize}
               borderRadius={theme.radius.lg}
               dark={isDark}
+              fadeDuration={0}
             />
             {item.kind === 'album' &&
             (item.trackCount ?? item.tracks.length) > 1 ? (
@@ -333,7 +335,10 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
   const { width: viewportW, height: viewportH } = useResponsive();
   const pathname = usePathname();
   const isCoveredByPlayer = pathname === '/player';
-  const [fanWidth, setFanWidth] = useState(0);
+  const layoutCacheKey = `${Math.round(viewportW)}x${Math.round(viewportH)}:${isWide ? 1 : 0}`;
+  const [fanWidth, setFanWidth] = useState<number>(
+    () => cachedFanWidthByLayout[layoutCacheKey] ?? 0
+  );
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
 
   const isFavoriteMode = activeSelection === FAVORITE_HERO_SELECTION;
@@ -356,9 +361,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
     [isFavoriteMode, activeShelf, overflowShelves]
   );
 
-  const headerEyebrow = isFavoriteMode
-    ? 'FAVORITE COLLECTION'
-    : 'CUSTOM CURATION';
+  const headerEnLabel = isFavoriteMode ? 'FAVORITES' : 'CURATED';
   const headerTitle = isFavoriteMode
     ? '我的喜欢'
     : (activeShelf?.name ?? '自定义精选');
@@ -752,36 +755,59 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
         <View style={styles.fanHeader}>
           <View style={styles.fanHeaderTopRow}>
             <View style={styles.fanTitleBlock}>
-              <Text
-                style={[
-                  styles.fanEyebrow,
-                  {
-                    color: colors.accent,
-                    fontSize: scaledFont(10, fontScale),
-                  },
-                ]}
-              >
-                {headerEyebrow}
-              </Text>
-              <Text
-                style={[
-                  styles.fanTitle,
-                  {
-                    color: colors.textPrimary,
-                    fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale),
-                    lineHeight: scaledFont(theme.typography.titleMd.lineHeight, fontScale),
-                  },
-                ]}
-                numberOfLines={1}
-              >
-                {headerTitle}
-              </Text>
+              <View style={styles.fanTitleInlineRow}>
+                <Text
+                  style={[
+                    styles.fanTitle,
+                    {
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(
+                        isPhone ? 19 : theme.typography.titleMd.fontSize,
+                        fontScale
+                      ),
+                      lineHeight: scaledFont(
+                        isPhone ? 24 : theme.typography.titleMd.lineHeight,
+                        fontScale
+                      ),
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {headerTitle}
+                </Text>
+                <Text
+                  style={[
+                    styles.fanTitleEn,
+                    {
+                      color: colors.textPrimary,
+                      fontSize: scaledFont(isPhone ? 17 : 18, fontScale),
+                      lineHeight: scaledFont(isPhone ? 24 : 26, fontScale),
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {headerEnLabel}
+                </Text>
+                {isPhone && items.length > 0 ? (
+                  <Text
+                    style={[
+                      styles.fanTitleCount,
+                      {
+                        color: colors.textMuted,
+                        fontSize: scaledFont(12, fontScale),
+                      },
+                    ]}
+                  >
+                    {items.length}
+                  </Text>
+                ) : null}
+              </View>
             </View>
 
             <View style={styles.fanHeaderActions}>
               {!isFavoriteMode ? (
                 <FramelessButton
-                  label="添加/管理"
+                  label={isPhone ? '管理' : '添加/管理'}
                   icon="add-outline"
                   size="sm"
                   active
@@ -790,7 +816,7 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
               ) : null}
               {canBrowseCarousel ? (
                 <FramelessButton
-                  label={!isFavoriteMode ? '滚动浏览' : '专辑滚动浏览'}
+                  label={isPhone ? '全部' : !isFavoriteMode ? '滚动浏览' : '专辑滚动浏览'}
                   trailingIcon="arrow-forward"
                   size="sm"
                   onPress={onOpenBrowseCarousel}
@@ -798,21 +824,6 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
               ) : null}
             </View>
           </View>
-
-          {items.length > 1 ? (
-            <Text
-              style={[
-                styles.gestureHint,
-                {
-                  color: colors.textMuted,
-                  fontSize: scaledFont(11, fontScale),
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {focusedIndex + 1}/{items.length} · 滑动翻阅 · 双击放大
-            </Text>
-          ) : null}
         </View>
 
         {/* 无边框横向选项栏：「喜欢」 + 多个自定义分组 + 新建自定义按钮 */}
@@ -927,7 +938,10 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
             style={[styles.fanCanvas, { height: fanLayout.canvasHeight }]}
             onLayout={(e) => {
               const w = Math.round(e.nativeEvent.layout.width);
-              if (w > 0 && Math.abs(w - fanWidth) > 2) setFanWidth(w);
+              if (w > 0) {
+                cachedFanWidthByLayout[layoutCacheKey] = w;
+                if (Math.abs(w - fanWidth) > 2) setFanWidth(w);
+              }
             }}
           >
             <Animated.FlatList
@@ -973,7 +987,10 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
             ]}
             onLayout={(e) => {
               const w = Math.round(e.nativeEvent.layout.width);
-              if (w > 0 && Math.abs(w - fanWidth) > 2) setFanWidth(w);
+              if (w > 0) {
+                cachedFanWidthByLayout[layoutCacheKey] = w;
+                if (Math.abs(w - fanWidth) > 2) setFanWidth(w);
+              }
             }}
           >
             {loading ? (
@@ -1033,133 +1050,135 @@ export const LayeredHeroDeck = React.memo(function LayeredHeroDeck({
         )}
       </View>
 
-      {/* 深空黑曜轻度虚化星空 + 鲜活专辑封面双色真实取色光晕（无边框通透质感） */}
-      <Pressable
-        style={({ pressed }) => [
-          styles.darkSpotlight,
-          isWide && styles.darkSpotlightWide,
-          { backgroundColor: artworkPalette.backdropTint },
-          pressed && { opacity: 0.94, transform: [{ scale: 0.992 }] },
-        ]}
-        onPress={() => {
-          if (currentTrack) {
-            onOpenPlayer();
-          } else if (items[0]) {
-            onSelectItem(items[0]);
-          }
-        }}
-      >
-        <Image
-          source={OBSIDIAN_STARFIELD}
-          blurRadius={Platform.OS === 'web' ? 12 : 9}
-          resizeMode="cover"
-          style={[StyleSheet.absoluteFill, styles.spotlightBlurBg]}
-        />
-
-        <LinearGradient
-          colors={[
-            artworkPalette.auraRgba,
-            'rgba(10, 14, 24, 0.30)',
-            artworkPalette.secondaryRgba,
+      {/* 手机端已有底部悬浮播放条（且支持左右滑动切歌），隐藏首页重复的「正在播放」大卡片以释放首屏呼吸感；平板保留双栏展示 */}
+      {!isPhone ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.darkSpotlight,
+            isWide && styles.darkSpotlightWide,
+            { backgroundColor: artworkPalette.backdropTint },
+            pressed && { opacity: 0.94, transform: [{ scale: 0.992 }] },
           ]}
-          start={{ x: 0.04, y: 0.0 }}
-          end={{ x: 0.96, y: 1.0 }}
-          style={[StyleSheet.absoluteFill, { opacity: 0.78 }]}
-        />
-
-        <LinearGradient
-          colors={[
-            'rgba(8, 10, 18, 0.14)',
-            'rgba(8, 10, 18, 0.24)',
-            'rgba(6, 8, 14, 0.52)',
-          ]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <LinearGradient
-          colors={[
-            'rgba(255, 255, 255, 0.14)',
-            'rgba(255, 255, 255, 0.0)',
-            'rgba(255, 255, 255, 0.0)',
-            'rgba(255, 255, 255, 0.08)',
-          ]}
-          locations={[0, 0.2, 0.84, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <View style={styles.darkTopRow}>
-          <View style={styles.liveLabelRow}>
-            <MiniLiveEqualizer
-              isPlaying={isPlaying}
-              paused={isCoveredByPlayer}
-              color={isPlaying ? artworkPalette.glowColor : 'rgba(255,255,255,0.46)'}
-            />
-            <Text style={styles.liveChipText}>
-              {currentTrack ? (isPlaying ? '正在播放' : '已暂停') : '准备就绪'}
-            </Text>
-          </View>
-          <Ionicons
-            name="arrow-up-outline"
-            size={18}
-            color="rgba(255, 255, 255, 0.78)"
-            style={{ transform: [{ rotate: '45deg' }] }}
+          onPress={() => {
+            if (currentTrack) {
+              onOpenPlayer();
+            } else if (items[0]) {
+              onSelectItem(items[0]);
+            }
+          }}
+        >
+          <Image
+            source={OBSIDIAN_STARFIELD}
+            blurRadius={Platform.OS === 'web' ? 12 : 9}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, styles.spotlightBlurBg]}
           />
-        </View>
 
-        <View style={styles.darkHeaderBody}>
-          <View
-            style={[
-              styles.coverStage,
-              { width: spotlightCoverSize, height: spotlightCoverSize },
+          <LinearGradient
+            colors={[
+              artworkPalette.auraRgba,
+              'rgba(10, 14, 24, 0.30)',
+              artworkPalette.secondaryRgba,
             ]}
-          >
-            <Animated.View style={{ transform: [{ scale: coverBreathScale }] }}>
-              <CoverArtwork
-                uri={spotlightTrack?.coverUrl}
-                size={spotlightCoverSize}
-                borderRadius={theme.radius.lg}
-                dark
-                style={theme.shadows.artwork}
+            start={{ x: 0.04, y: 0.0 }}
+            end={{ x: 0.96, y: 1.0 }}
+            style={[StyleSheet.absoluteFill, { opacity: 0.78 }]}
+          />
+
+          <LinearGradient
+            colors={[
+              'rgba(8, 10, 18, 0.14)',
+              'rgba(8, 10, 18, 0.24)',
+              'rgba(6, 8, 14, 0.52)',
+            ]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+
+          <LinearGradient
+            colors={[
+              'rgba(255, 255, 255, 0.14)',
+              'rgba(255, 255, 255, 0.0)',
+              'rgba(255, 255, 255, 0.0)',
+              'rgba(255, 255, 255, 0.08)',
+            ]}
+            locations={[0, 0.2, 0.84, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+
+          <View style={styles.darkTopRow}>
+            <View style={styles.liveLabelRow}>
+              <MiniLiveEqualizer
+                isPlaying={isPlaying}
+                paused={isCoveredByPlayer}
+                color={isPlaying ? artworkPalette.glowColor : 'rgba(255,255,255,0.46)'}
               />
-            </Animated.View>
+              <Text style={styles.liveChipText}>
+                {currentTrack ? (isPlaying ? '正在播放' : '已暂停') : '准备就绪'}
+              </Text>
+            </View>
+            <Ionicons
+              name="arrow-up-outline"
+              size={18}
+              color="rgba(255, 255, 255, 0.78)"
+              style={{ transform: [{ rotate: '45deg' }] }}
+            />
           </View>
 
-          <View style={styles.darkMetaBlock}>
-            <Text
+          <View style={styles.darkHeaderBody}>
+            <View
               style={[
-                styles.darkTitle,
-                { fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale) },
+                styles.coverStage,
+                { width: spotlightCoverSize, height: spotlightCoverSize },
               ]}
-              numberOfLines={2}
             >
-              {spotlightTrack ? spotlightTrack.title : '等待选择曲目'}
-            </Text>
-            <Text
-              style={[
-                styles.darkSubtitle,
-                { fontSize: scaledFont(theme.typography.caption.fontSize, fontScale) },
-              ]}
-              numberOfLines={1}
-            >
-              {spotlightTrack
-                ? `${spotlightTrack.artist}${spotlightTrack.album ? ` · ${spotlightTrack.album}` : ''}`
-                : '点击任意专辑封面即刻起播'}
-            </Text>
-          </View>
-        </View>
+              <Animated.View style={{ transform: [{ scale: coverBreathScale }] }}>
+                <CoverArtwork
+                  uri={spotlightTrack?.coverUrl}
+                  size={spotlightCoverSize}
+                  borderRadius={theme.radius.lg}
+                  dark
+                  style={theme.shadows.artwork}
+                />
+              </Animated.View>
+            </View>
 
-        <SpotlightRollingLyrics
-          isPlaying={isPlaying}
-          paused={isCoveredByPlayer}
-          accentColor={artworkPalette.glowColor}
-          textColor="#FFFFFF"
-          subtextColor="rgba(255, 255, 255, 0.74)"
-        />
-      </Pressable>
+            <View style={styles.darkMetaBlock}>
+              <Text
+                style={[
+                  styles.darkTitle,
+                  { fontSize: scaledFont(theme.typography.titleMd.fontSize, fontScale) },
+                ]}
+                numberOfLines={2}
+              >
+                {spotlightTrack ? spotlightTrack.title : '等待选择曲目'}
+              </Text>
+              <Text
+                style={[
+                  styles.darkSubtitle,
+                  { fontSize: scaledFont(theme.typography.caption.fontSize, fontScale) },
+                ]}
+                numberOfLines={1}
+              >
+                {spotlightTrack
+                  ? `${spotlightTrack.artist}${spotlightTrack.album ? ` · ${spotlightTrack.album}` : ''}`
+                  : '点击任意专辑封面即刻起播'}
+              </Text>
+            </View>
+          </View>
+
+          <SpotlightRollingLyrics
+            isPlaying={isPlaying}
+            paused={isCoveredByPlayer}
+            accentColor={artworkPalette.glowColor}
+            textColor="#FFFFFF"
+            subtextColor="rgba(255, 255, 255, 0.74)"
+          />
+        </Pressable>
+      ) : null}
 
       {/* 双击专辑封面弹出的「眼前放大精赏」浮层 */}
       <Modal
@@ -1487,8 +1506,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.4,
   },
+  fanTitleInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
   fanTitle: {
     ...theme.typography.titleMd,
+  },
+  fanTitleEn: {
+    fontWeight: '800',
+    letterSpacing: 1.0,
+  },
+  fanTitleCount: {
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   modeSwitchScroll: {
     flexGrow: 0,

@@ -125,6 +125,97 @@ function scheduleSaveQueueState(queue: MusicItem[], currentIndex: number): void 
   );
 }
 
+// Fisher-Yates 无重复洗牌袋：确保单轮随机中每首歌严格只播一次，跨轮首尾不连播同一首
+let shuffleOrder: number[] = [];
+let shuffleCursor = -1;
+let shuffleQueueRef: MusicItem[] | null = null;
+
+function resetShuffleDeck(): void {
+  shuffleOrder = [];
+  shuffleCursor = -1;
+  shuffleQueueRef = null;
+}
+
+function buildShuffleOrder(length: number, startIndex?: number): number[] {
+  const pool: number[] = [];
+  for (let i = 0; i < length; i += 1) {
+    if (i !== startIndex) {
+      pool.push(i);
+    }
+  }
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  if (typeof startIndex === 'number' && startIndex >= 0 && startIndex < length) {
+    return [startIndex, ...pool];
+  }
+  return pool;
+}
+
+function ensureShuffleDeck(queue: MusicItem[], currentIndex: number): void {
+  const safeCurrent = Math.max(0, Math.min(currentIndex, queue.length - 1));
+  if (
+    shuffleQueueRef !== queue ||
+    shuffleOrder.length !== queue.length ||
+    shuffleCursor < 0 ||
+    shuffleCursor >= shuffleOrder.length
+  ) {
+    shuffleOrder = buildShuffleOrder(queue.length, safeCurrent);
+    shuffleCursor = 0;
+    shuffleQueueRef = queue;
+    return;
+  }
+  if (shuffleOrder[shuffleCursor] !== safeCurrent) {
+    const foundAt = shuffleOrder.indexOf(safeCurrent);
+    if (foundAt > shuffleCursor) {
+      const nextPos = shuffleCursor + 1;
+      const tmp = shuffleOrder[nextPos];
+      shuffleOrder[nextPos] = shuffleOrder[foundAt];
+      shuffleOrder[foundAt] = tmp;
+      shuffleCursor = nextPos;
+    } else if (foundAt >= 0) {
+      shuffleCursor = foundAt;
+    } else {
+      shuffleOrder = buildShuffleOrder(queue.length, safeCurrent);
+      shuffleCursor = 0;
+    }
+  }
+}
+
+function pickNextShuffleIndex(queue: MusicItem[], currentIndex: number): number {
+  if (queue.length <= 1) return 0;
+  ensureShuffleDeck(queue, currentIndex);
+  if (shuffleCursor + 1 < shuffleOrder.length) {
+    shuffleCursor += 1;
+    return shuffleOrder[shuffleCursor];
+  }
+  const nextOrder = buildShuffleOrder(queue.length);
+  if (nextOrder.length > 1 && nextOrder[0] === currentIndex) {
+    const swapIdx = 1 + Math.floor(Math.random() * (nextOrder.length - 1));
+    const tmp = nextOrder[0];
+    nextOrder[0] = nextOrder[swapIdx];
+    nextOrder[swapIdx] = tmp;
+  }
+  shuffleOrder = nextOrder;
+  shuffleCursor = 0;
+  shuffleQueueRef = queue;
+  return shuffleOrder[0];
+}
+
+function pickPrevShuffleIndex(queue: MusicItem[], currentIndex: number): number {
+  if (queue.length <= 1) return 0;
+  ensureShuffleDeck(queue, currentIndex);
+  if (shuffleCursor > 0) {
+    shuffleCursor -= 1;
+    return shuffleOrder[shuffleCursor];
+  }
+  shuffleCursor = shuffleOrder.length - 1;
+  return shuffleOrder[shuffleCursor];
+}
+
 export const usePlayerStore = create<PlayerStoreState>((set, get) => {
   const resolveLyricAsync = (track: MusicItem, loadToken: number): void => {
     void pluginManager
@@ -272,14 +363,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         isRestrictedTrackError(errMsg)
       ) {
         const mode = get().playMode;
-        let skipNextIndex: number;
-        if (mode === 'shuffle') {
-          do {
-            skipNextIndex = Math.floor(Math.random() * targetQueue.length);
-          } while (skipNextIndex === targetIndex);
-        } else {
-          skipNextIndex = (targetIndex + 1) % targetQueue.length;
-        }
+        const skipNextIndex =
+          mode === 'shuffle'
+            ? pickNextShuffleIndex(targetQueue, targetIndex)
+            : (targetIndex + 1) % targetQueue.length;
         await loadAndPlayIndex(
           targetQueue,
           skipNextIndex,
@@ -662,14 +749,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         } else {
           const { queue, currentIndex } = get();
           if (queue.length > 0) {
-            let nextIndex: number;
-            if (mode === 'shuffle' && queue.length > 1) {
-              do {
-                nextIndex = Math.floor(Math.random() * queue.length);
-              } while (nextIndex === currentIndex);
-            } else {
-              nextIndex = (currentIndex + 1) % queue.length;
-            }
+            const nextIndex =
+              mode === 'shuffle' && queue.length > 1
+                ? pickNextShuffleIndex(queue, currentIndex)
+                : (currentIndex + 1) % queue.length;
             // 自然播完自动切下一首：启用受限曲目自动跳过（restrictedSkipDepth = 1）
             void loadAndPlayIndex(queue, nextIndex, true, 1);
           }
@@ -913,7 +996,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     playQueue: async (tracks, startIndex = 0) => {
       if (tracks.length === 0) return;
       const safeIndex = Math.max(0, Math.min(startIndex, tracks.length - 1));
-      await loadAndPlayIndex([...tracks], safeIndex, true);
+      const nextQueue = tracks === get().queue ? tracks : [...tracks];
+      await loadAndPlayIndex(nextQueue, safeIndex, true);
     },
 
     playTrack: async (track, replaceQueue) => {
@@ -1006,20 +1090,16 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const { queue, currentIndex, playMode } = get();
       if (queue.length === 0) return;
 
-      let nextIndex: number;
-      if (playMode === 'shuffle' && queue.length > 1) {
-        do {
-          nextIndex = Math.floor(Math.random() * queue.length);
-        } while (nextIndex === currentIndex);
-      } else {
-        nextIndex = (currentIndex + 1) % queue.length;
-      }
+      const nextIndex =
+        playMode === 'shuffle' && queue.length > 1
+          ? pickNextShuffleIndex(queue, currentIndex)
+          : (currentIndex + 1) % queue.length;
 
       await loadAndPlayIndex(queue, nextIndex, true);
     },
 
     previous: async (forcePrevious = false) => {
-      const { queue, currentIndex, positionMs } = get();
+      const { queue, currentIndex, positionMs, playMode } = get();
       if (queue.length === 0) return;
 
       const latestPos = Math.max(positionMs, getPlaybackClock().positionMs);
@@ -1029,7 +1109,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         return;
       }
 
-      const prevIndex = (currentIndex - 1 + queue.length) % queue.length;
+      const prevIndex =
+        playMode === 'shuffle' && queue.length > 1
+          ? pickPrevShuffleIndex(queue, currentIndex)
+          : (currentIndex - 1 + queue.length) % queue.length;
       await loadAndPlayIndex(queue, prevIndex, true);
     },
 
@@ -1070,6 +1153,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const current = get().playMode;
       const nextMode = order[(order.indexOf(current) + 1) % order.length];
       audioService.setLooping(nextMode === 'loop');
+      if (nextMode === 'shuffle') {
+        resetShuffleDeck();
+      }
       set({ playMode: nextMode });
       await useSettingsStore.getState().setPlayMode(nextMode);
     },
@@ -1092,6 +1178,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         activeLoadToken += 1;
         desiredPlaying = false;
         hasLoadedCurrentTrack = false;
+        resetShuffleDeck();
         currentStreamNeedsRefresh = false;
         recoveryTokenId = -1;
         recoveryCountForToken = 0;

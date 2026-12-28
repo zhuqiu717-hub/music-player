@@ -23,6 +23,7 @@ interface DiscoveryCardProps {
   subtitle: string;
   onPress: () => void;
   rightSlot?: React.ReactNode;
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -37,6 +38,7 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
   subtitle,
   onPress,
   rightSlot,
+  compact = false,
   style,
 }: DiscoveryCardProps) {
   const { colors, fontScale } = useAppTheme();
@@ -46,6 +48,7 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
+        compact && styles.cardCompact,
         style,
         pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] },
       ]}
@@ -57,10 +60,20 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
         style={StyleSheet.absoluteFill}
       />
       <View style={styles.topRow}>
-        <View style={[styles.badge, { backgroundColor: badgeBg }]}>
-          <Ionicons name={badgeIcon} size={13} color={badgeIconColor} />
+        <View
+          style={[
+            styles.badge,
+            compact && styles.badgeCompact,
+            { backgroundColor: badgeBg },
+          ]}
+        >
+          <Ionicons name={badgeIcon} size={compact ? 11 : 13} color={badgeIconColor} />
           <Text
-            style={[styles.badgeText, { color: badgeTextColor }]}
+            style={[
+              styles.badgeText,
+              compact && styles.badgeTextCompact,
+              { color: badgeTextColor },
+            ]}
             numberOfLines={1}
           >
             {badgeText}
@@ -68,9 +81,9 @@ const DiscoveryCard = React.memo(function DiscoveryCard({
         </View>
         {rightSlot !== undefined ? (
           rightSlot
-        ) : (
+        ) : !compact ? (
           <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-        )}
+        ) : null}
       </View>
       <Text
         style={[
@@ -188,12 +201,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(79, 70, 229, 0.14)'}
             badgeIcon="sparkles"
             badgeIconColor={colors.isDark ? '#A5B4FC' : '#4F46E5'}
-            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
+            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · DAILY`}
             badgeTextColor={colors.isDark ? '#E0E7FF' : '#4338CA'}
             title="每日推荐 30 首"
             subtitle={isTablet ? 'QQ 音乐个性化日推 · 3D 专辑与列表畅听' : 'QQ 音乐专属日推'}
             onPress={onOpenQqDaily30}
-            style={!isTablet && styles.cardCompact}
+            compact={!isTablet}
           />
           <DiscoveryCard
             colorsGradient={
@@ -209,7 +222,7 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             title="每日刷歌"
             subtitle="上滑无限刷歌"
             onPress={onOpenQqDailySwipe}
-            style={!isTablet && styles.cardCompact}
+            compact={!isTablet}
           />
         </View>
       ) : null}
@@ -226,12 +239,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(225, 29, 72, 0.14)'}
               badgeIcon="sparkles"
               badgeIconColor={colors.isDark ? '#FDA4AF' : '#E11D48'}
-              badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
+              badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · DAILY`}
               badgeTextColor={colors.isDark ? '#FFE4E6' : '#BE123C'}
               title="每日推荐 30 首"
               subtitle={isTablet ? '网易云个性化日推 · 3D 专辑与排序列表' : '网易云专属日推'}
               onPress={onOpenNeteaseDaily30}
-              style={!isTablet && styles.cardCompact}
+              compact={!isTablet}
             />
             <DiscoveryCard
               colorsGradient={
@@ -247,7 +260,7 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               title="日推刷歌"
               subtitle="上滑无限刷歌"
               onPress={onOpenNeteaseDailySwipe}
-              style={!isTablet && styles.cardCompact}
+              compact={!isTablet}
             />
             {isTablet ? (
               <DiscoveryCard
@@ -262,7 +275,8 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
               {...heartCardProps}
               badgeText="心动模式 · 网易云"
               subtitle="基于你红心收藏的「我喜欢的音乐」实时延展"
-              style={[styles.cardCompact, styles.compactHeartCard]}
+              compact
+              style={styles.compactHeartCard}
             />
           ) : null}
         </View>
@@ -279,12 +293,12 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             badgeBg={colors.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(2, 132, 199, 0.14)'}
             badgeIcon="sparkles"
             badgeIconColor={colors.isDark ? '#7DD3FC' : '#0284C7'}
-            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · 日推`}
+            badgeText={isTablet ? `${todayDateLabel} · DAILY 30` : `${todayDateLabel} · DAILY`}
             badgeTextColor={colors.isDark ? '#E0F2FE' : '#0369A1'}
             title="每日推荐 30 首"
             subtitle={isTablet ? '酷狗音乐个性化日推 · 3D 专辑与列表畅听' : '酷狗专属日推'}
             onPress={onOpenKugouDaily30}
-            style={!isTablet && styles.cardCompact}
+            compact={!isTablet}
           />
           <DiscoveryCard
             colorsGradient={
@@ -300,7 +314,7 @@ export const HomeDiscoveryStrip = React.memo(function HomeDiscoveryStrip({
             title="每日刷歌"
             subtitle="上滑无限刷歌"
             onPress={onOpenKugouDailySwipe}
-            style={!isTablet && styles.cardCompact}
+            compact={!isTablet}
           />
         </View>
       ) : null}
@@ -349,11 +363,20 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
   },
+  badgeCompact: {
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3.5,
+  },
   badgeText: {
     fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.3,
     flexShrink: 1,
+  },
+  badgeTextCompact: {
+    fontSize: 10,
+    letterSpacing: 0.1,
   },
   title: {
     fontWeight: '800',

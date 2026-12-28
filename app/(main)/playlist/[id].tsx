@@ -131,7 +131,7 @@ export default function PlaylistDetailScreen() {
   const clearRecentPlayed = useRecentPlayedStore((s) => s.clearAll);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const status = usePlayerStore((s) => s.status);
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
   const playQueue = usePlayerStore((s) => s.playQueue);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
 
@@ -441,7 +441,7 @@ export default function PlaylistDetailScreen() {
           track={item}
           index={index}
           isActive={isActive}
-          isPlaying={isActive && status === 'playing'}
+          isPlaying={isActive && isPlaying}
           highlighted={highlightedTrackKey === tKey}
           dark
           isFavorite={canFav && favoriteKeySet.has(tKey)}
@@ -458,7 +458,7 @@ export default function PlaylistDetailScreen() {
     [
       currentTrack?.id,
       currentTrack?.pluginId,
-      status,
+      isPlaying,
       highlightedTrackKey,
       favoriteKeySet,
       favoriteBusyMap,
@@ -863,7 +863,7 @@ export default function PlaylistDetailScreen() {
             viewportWidth={stageSize.width}
             viewportHeight={stageSize.height}
             activeTrackId={currentTrack?.id}
-            isPlaying={status === 'playing'}
+            isPlaying={isPlaying}
             perspectiveMode={perspectiveMode}
             locateRequest={carouselLocate}
             isFocusedFavorite={

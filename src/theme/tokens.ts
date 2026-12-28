@@ -116,30 +116,33 @@ export const theme = {
   shadows: {
     soft: (Platform.OS === 'web'
       ? { boxShadow: '0px 10px 30px rgba(17, 20, 28, 0.055)' }
-      : {
-          shadowColor: '#11141C',
-          shadowOffset: { width: 0, height: 8 },
-          shadowOpacity: 0.06,
-          shadowRadius: 18,
-          elevation: 3,
-        }) as ViewStyle,
+      : Platform.OS === 'android'
+        ? { boxShadow: '0px 6px 18px rgba(17, 20, 28, 0.08)' }
+        : {
+            shadowColor: '#11141C',
+            shadowOffset: { width: 0, height: 8 },
+            shadowOpacity: 0.06,
+            shadowRadius: 18,
+          }) as ViewStyle,
     float: (Platform.OS === 'web'
       ? { boxShadow: '0px 16px 42px rgba(12, 16, 26, 0.16)' }
-      : {
-          shadowColor: '#0A0D14',
-          shadowOffset: { width: 0, height: 12 },
-          shadowOpacity: 0.18,
-          shadowRadius: 24,
-          elevation: 10,
-        }) as ViewStyle,
+      : Platform.OS === 'android'
+        ? { boxShadow: '0px 10px 26px rgba(10, 13, 20, 0.18)' }
+        : {
+            shadowColor: '#0A0D14',
+            shadowOffset: { width: 0, height: 12 },
+            shadowOpacity: 0.18,
+            shadowRadius: 24,
+          }) as ViewStyle,
     artwork: (Platform.OS === 'web'
       ? { boxShadow: '0px 24px 56px rgba(0, 0, 0, 0.42)' }
-      : {
-          shadowColor: '#000000',
-          shadowOffset: { width: 0, height: 18 },
-          shadowOpacity: 0.36,
-          shadowRadius: 30,
-          elevation: 14,
-        }) as ViewStyle,
+      : Platform.OS === 'android'
+        ? { boxShadow: '0px 14px 28px rgba(0, 0, 0, 0.34)' }
+        : {
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 18 },
+            shadowOpacity: 0.36,
+            shadowRadius: 30,
+          }) as ViewStyle,
   },
 } as const;

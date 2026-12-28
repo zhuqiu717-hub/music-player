@@ -69,7 +69,7 @@ export default function SearchScreen() {
   const plugins = usePluginStore((s) => s.plugins);
   const syncFromManager = usePluginStore((s) => s.syncFromManager);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const status = usePlayerStore((s) => s.status);
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
   const playTrack = usePlayerStore((s) => s.playTrack);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
   const playlists = useLibraryStore((s) => s.playlists);
@@ -289,7 +289,7 @@ export default function SearchScreen() {
           track={item}
           index={index}
           isActive={isActive}
-          isPlaying={isActive && status === 'playing'}
+          isPlaying={isActive && isPlaying}
           pluginLabel={pluginNameMap[item.pluginId] ?? item.pluginId}
           isFavorite={canFav && favoriteKeySet.has(tKey)}
           favoriteBusy={Boolean(favoriteBusyMap[tKey])}
@@ -305,7 +305,7 @@ export default function SearchScreen() {
     [
       currentTrack?.id,
       currentTrack?.pluginId,
-      status,
+      isPlaying,
       pluginNameMap,
       favoriteKeySet,
       favoriteBusyMap,
