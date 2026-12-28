@@ -24,6 +24,7 @@ import {
 } from '@/components/music/LayeredHeroDeck';
 import { LocalImportModal } from '@/components/music/LocalImportModal';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
+import { SleepTimerModal } from '@/components/player/SleepTimerModal';
 import {
   KUGOU_DAILY_30_PLAYLIST_ID,
   KUGOU_DIRECT_PLUGIN_ID,
@@ -55,6 +56,10 @@ import {
   RECENT_PLAYED_PLUGIN_ID,
   useRecentPlayedStore,
 } from '@/store/recentPlayedStore';
+import {
+  formatSleepCountdown,
+  useSleepTimerStore,
+} from '@/store/sleepTimerStore';
 import { commonStyles } from '@/theme/commonStyles';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useAppTheme } from '@/theme/useAppTheme';
@@ -78,7 +83,10 @@ export default function LibraryScreen() {
   const { colors, fontScale } = useAppTheme();
   const [localImportVisible, setLocalImportVisible] = useState(false);
   const [customManagerVisible, setCustomManagerVisible] = useState(false);
+  const [sleepModalVisible, setSleepModalVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const sleepTimerMode = useSleepTimerStore((s) => s.mode);
+  const sleepRemainingSec = useSleepTimerStore((s) => s.remainingSec);
   const [menuHovered, setMenuHovered] = useState(false);
   const [drawerCategory, setDrawerCategory] = useState<PlaylistItem['category'] | null>(null);
   const [activeMusicPlatform, setActiveMusicPlatform] = useState<
@@ -543,6 +551,18 @@ export default function LibraryScreen() {
             onPress: () => closeMenu(() => router.push('/daily-swipe')),
           },
         ]),
+    {
+      key: 'sleep-timer',
+      label: '睡眠定时',
+      hint:
+        sleepTimerMode === 'countdown'
+          ? formatSleepCountdown(sleepRemainingSec)
+          : sleepTimerMode === 'end_of_track'
+            ? '播完当前曲'
+            : '未开启',
+      icon: sleepTimerMode !== 'off' ? 'moon' : 'moon-outline',
+      onPress: () => closeMenu(() => setSleepModalVisible(true)),
+    },
     {
       key: 'recent-played',
       label: '最近播放',
@@ -1514,6 +1534,11 @@ export default function LibraryScreen() {
           </Animated.View>
         </Pressable>
       </Modal>
+
+      <SleepTimerModal
+        visible={sleepModalVisible}
+        onClose={() => setSleepModalVisible(false)}
+      />
 
       <CustomHeroManagerModal
         visible={customManagerVisible}

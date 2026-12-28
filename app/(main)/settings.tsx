@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Platform,
@@ -20,10 +20,6 @@ import { ThemePickerSection } from '@/components/settings/ThemePickerSection';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { audioService } from '@/services/audio/AudioService';
 import { useLibraryStore } from '@/store/libraryStore';
-import {
-  getTotalCacheSizeMb,
-  useOfflineCacheStore,
-} from '@/store/offlineCacheStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
@@ -78,22 +74,11 @@ export default function SettingsScreen() {
   const setLoudnessNormalization = useSettingsStore((s) => s.setLoudnessNormalization);
   const setFluidGradientBackground = useSettingsStore((s) => s.setFluidGradientBackground);
 
-  const autoCacheOnPlay = useOfflineCacheStore((s) => s.autoCacheOnPlay);
-  const cacheEntries = useOfflineCacheStore((s) => s.entries);
-  const maxCacheMb = useOfflineCacheStore((s) => s.maxCacheMb);
-  const hydrateCache = useOfflineCacheStore((s) => s.hydrate);
-  const setAutoCacheOnPlay = useOfflineCacheStore((s) => s.setAutoCacheOnPlay);
-  const clearAllCache = useOfflineCacheStore((s) => s.clearAllCache);
-
   const sleepMode = useSleepTimerStore((s) => s.mode);
   const sleepRemainingSec = useSleepTimerStore((s) => s.remainingSec);
 
   const [importVisible, setImportVisible] = useState(false);
   const [sleepModalVisible, setSleepModalVisible] = useState(false);
-
-  useEffect(() => {
-    void hydrateCache();
-  }, [hydrateCache]);
   const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
 
@@ -230,7 +215,7 @@ export default function SettingsScreen() {
                   },
                 ]}
               >
-                基础色板、选色卡、背景磨砂、字体大小与边缘氛围灯
+                基础色板、选色卡、背景磨砂、极光发光、字号与边缘氛围灯
               </Text>
             </View>
           </View>
@@ -649,51 +634,6 @@ export default function SettingsScreen() {
                 />
               ))}
             </View>
-          </View>
-        </View>
-      </View>
-
-      {/* 3.5 边听边存与离线下载管理 */}
-      <View style={styles.sectionBlock}>
-        <Text style={[commonStyles.sectionTitle, { color: colors.textPrimary }]}>
-          边听边存与离线缓存
-        </Text>
-        <View style={[styles.engineCard, { backgroundColor: colors.surface }]}>
-          <View style={styles.prefRow}>
-            <View style={styles.prefText}>
-              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
-                边听边存
-              </Text>
-              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
-                起播后自动缓存曲目直链/离线音频，上限 {maxCacheMb} MB（LRU 自动淘汰）
-              </Text>
-            </View>
-            <Switch
-              value={autoCacheOnPlay}
-              onValueChange={(v) => void setAutoCacheOnPlay(v)}
-              trackColor={{
-                false: colors.surfaceMuted,
-                true: colors.accent,
-              }}
-            />
-          </View>
-          <View style={styles.prefRow}>
-            <View style={styles.prefText}>
-              <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
-                已缓存 {Object.keys(cacheEntries).length} 首 · 约 {getTotalCacheSizeMb(cacheEntries)} MB
-              </Text>
-              <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
-                优先命中离线缓存秒播，减少弱网缓冲与直链过期
-              </Text>
-            </View>
-            <FramelessButton
-              label="清空缓存"
-              size="sm"
-              onPress={() => {
-                void clearAllCache();
-                Alert.alert('缓存已清空', '所有已缓存音频索引与离线文件已释放');
-              }}
-            />
           </View>
         </View>
       </View>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useIsFocused } from 'expo-router';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
@@ -33,7 +34,9 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   intensity = 'player',
 }: AmbientBackdropProps) {
   const isAppActive = useIsAppActive();
+  const isFocused = useIsFocused();
   const fluidEnabled = useSettingsStore((s) => s.fluidGradientBackground);
+  const shouldAnimate = isAppActive && isFocused && fluidEnabled;
   const isPlayer = intensity === 'player';
   // 模糊底图强制拉取 150–180px 极小缩略图（解码像素量降 16 倍），观感柔焦不变且 GPU 采样开销降 80%+
   const lowResArtworkUri = useMemo(
@@ -49,7 +52,7 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   const driftC = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!isAppActive || !fluidEnabled) {
+    if (!shouldAnimate) {
       driftA.stopAnimation();
       driftB.stopAnimation();
       driftC.stopAnimation();
@@ -111,7 +114,7 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
       loopB.stop();
       loopC.stop();
     };
-  }, [driftA, driftB, driftC, fluidEnabled, isAppActive]);
+  }, [driftA, driftB, driftC, shouldAnimate]);
 
   const targetOpacity = isPlayer ? 0.86 : 0.88;
 

@@ -48,6 +48,7 @@ export interface PersistedSettingsState extends LyricDisplayPreferences {
   crossfadeDurationSec: number;
   loudnessNormalization: boolean;
   fluidGradientBackground: boolean;
+  auroraGlowUi: boolean;
 }
 
 export interface PersistedQueueState {
@@ -218,6 +219,7 @@ export const appStorage = {
       crossfadeDurationSec: 1,
       loudnessNormalization: true,
       fluidGradientBackground: true,
+      auroraGlowUi: true,
     };
     const saved = await readJson<unknown>(STORAGE_KEYS.SETTINGS, null);
     if (!isPlainObject(saved)) return defaults;

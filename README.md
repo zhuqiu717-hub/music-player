@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.5-blue)
+![Version](https://img.shields.io/badge/version-1.3.6-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.5` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.5.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.5/TabletMusicPlayer-v1.3.5.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5)
-- **历史版本**：[Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.6` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.6.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.6/TabletMusicPlayer-v1.3.6.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.6](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6)
+- **历史版本**：[Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5) · [Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -162,7 +162,8 @@
 tablet-music-player/
 ├── app/                          # Expo Router 页面路由
 │   ├── _layout.tsx               # 根布局与全局初始化
-│   ├── (main)/                   # 主标签页（首页、搜索、歌单详情、专辑/歌手实体页、设置）
+│   ├── (main)/                   # 主标签页（首页、搜索、歌单详情、设置）
+│   ├── entity.tsx                # 根级全屏专辑 / 歌手实体详情模态页
 │   ├── player.tsx                # 全屏播放页（封面、逐字歌词、控制栏、MV/评论/队列）
 │   ├── daily-swipe.tsx           # 全屏电台滑卡探索页（猜你喜欢 / 多分类电台）
 │   └── album-wall.tsx            # 全屏流动专辑墙页面
@@ -171,7 +172,7 @@ tablet-music-player/
 │   └── native-android/           # 模块化 Kotlin 源码与 Android 启动样式资源
 ├── src/
 │   ├── components/
-│   │   ├── common/               # 动态背景、专辑边缘延伸（AlbumEdgeBackdrop）、边缘氛围灯、封面、滑动条、转场动效
+│   │   ├── common/               # 动态背景、专辑边缘延伸（AlbumEdgeBackdrop）、极光玻璃质感、边缘氛围灯、封面、滑动条、转场动效
 │   │   ├── home/                 # 首页发现入口条、最近播放区块
 │   │   ├── layout/               # 响应式外壳、底部迷你播放条
 │   │   ├── music/                # 3D 专辑轮播、Hero 卡片、歌单卡、加入歌单弹窗、曲目排序栏、本地导入
@@ -187,9 +188,9 @@ tablet-music-player/
 │   │   ├── diagnostics/          # 接口诊断与脱敏报告导出服务
 │   │   ├── localImportService.ts # 本地音频批量导入服务
 │   │   └── storage/              # 持久化存储封装
-│   ├── store/                    # Zustand 状态库（播放、曲库、最近播放、推荐反馈、睡眠定时、离线缓存、设置、账号、本地库、专辑墙等）
+│   ├── store/                    # Zustand 状态库（播放、曲库、最近播放、推荐反馈、睡眠定时、界面协同、设置、账号、本地库、专辑墙等）
 │   ├── theme/                    # 色板、动效参数、响应式主题 Hook
-│   └── utils/                    # JPEG 主色提取、媒体工具、中文自然排序、评论排序、音频标签解析、二维码矩阵等
+│   └── utils/                    # JPEG 主色提取、媒体工具、中文自然排序、多歌手拆分、评论排序、音频标签解析、二维码矩阵等
 ├── assets/                       # 应用图标、启动图与专辑墙素材（本地测试音频/封面已忽略）
 └── .github/workflows/
     └── build-android-apk.yml     # GitHub Actions 自动构建 Android Release APK
@@ -246,14 +247,27 @@ npm test -- --watchAll=false
 
 ## 更新日志
 
+### `v1.3.6` (2026-12-28)
+- **极光玻璃质感与可选发光字效（`AuroraGlassSurface`）**
+  - 新增 `AuroraGlassOverlay` 与 `getGlowTextStyle`（支持 `frost` / `halo` / `sunset` / `heart` 风格与三档字光强度；关闭时零文字阴影）
+  - 歌单页、播放页与主题设置区全面接入极光磨砂质感选项
+- **多歌手拆分与根级全屏实体详情页（`app/entity.tsx`）**
+  - 将实体详情页升级为根级全屏模态路由 `app/entity.tsx`
+  - 新增 `artistParse`（`splitArtists`），支持 `/`、`、`、`,`、`&`、`feat.`、`ft.`、`x` 等多种多歌手分隔符，播放页点击任意歌手或专辑可直达详情页
+- **歌单页精简重构、按专辑排序与界面协同（`uiStore`）**
+  - `trackSort` 新增 **按专辑** 排序维度；歌单页顶部收拢为单行轻量工具胶囊栏
+  - 新增 `uiStore`：在歌单 3D 专辑滚动视图中自动隐藏底部迷你播放条，释放更沉浸的浏览视野
+- **代码瘦身与测试扩充**
+  - 移除未使用的 `offlineCacheStore` 及对应测试
+  - 单元测试由 25 套 / 91 项扩充至 **26 套 / 94 项全部通过**（`typecheck` 0 错误）
+
 ### `v1.3.5` (2026-12-28)
 - **全新专辑 / 歌手实体详情页与加入歌单弹窗**
-  - 新增 `app/(main)/entity.tsx`，支持查看专辑或歌手详情曲目并一键播放
+  - 新增 `app/entity.tsx`（根级全屏模态），支持查看专辑或歌手详情曲目并一键播放
   - 新增 `AddToPlaylistModal`，支持在歌单与实体页将单曲/批量曲目加入现有歌单或新建歌单
-- **睡眠定时、跨平台响度均衡与离线缓存管理**
+- **睡眠定时与跨平台响度均衡**
   - 新增 `SleepTimerModal` / `sleepTimerStore`：支持 15 / 30 / 45 / 60 / 90 分钟倒计时或播完当前曲自动停止
   - 新增 `audioDynamics` 响度均衡增益估算（ReplayGain 及 QQ / 网易云 / 酷狗 / 本地音量归一化），降低跨平台切歌音量落差
-  - 新增 `offlineCacheStore` 离线缓存管理（默认上限 500 MB）
 - **接口诊断面板、专辑墙与多平台插件完善**
   - 设置页新增 `DiagnosticsPanel` 与 `apiDiagnostics` 服务，实时汇总平台健康状态并支持一键导出/分享脱敏诊断报告
   - 持续完善三平台直连插件、`QrLoginModal`、歌单详情页、播放页、专辑墙编排与动态流体背景，以及听歌打卡上报

@@ -2,11 +2,11 @@ import type { MusicItem } from '@/types/plugin';
 import { sortIndexedTracks, sortTracks } from '@/utils/trackSort';
 
 const SAMPLE_TRACKS: MusicItem[] = [
-  { id: '1', pluginId: 'p', title: '晴天', artist: '周杰伦' },
-  { id: '2', pluginId: 'p', title: 'Yellow', artist: 'Coldplay' },
-  { id: '3', pluginId: 'p', title: '爱在西元前', artist: '周杰伦' },
-  { id: '4', pluginId: 'p', title: '100种生活', artist: '卢广仲' },
-  { id: '5', pluginId: 'p', title: 'Bright Lights', artist: 'Adam' },
+  { id: '1', pluginId: 'p', title: '晴天', artist: '周杰伦', album: '叶惠美' },
+  { id: '2', pluginId: 'p', title: 'Yellow', artist: 'Coldplay', album: 'Parachutes' },
+  { id: '3', pluginId: 'p', title: '爱在西元前', artist: '周杰伦', album: '范特西' },
+  { id: '4', pluginId: 'p', title: '100种生活', artist: '卢广仲', album: '100种生活' },
+  { id: '5', pluginId: 'p', title: 'Bright Lights', artist: 'Adam', album: '' },
 ];
 
 describe('trackSort', () => {
@@ -54,5 +54,13 @@ describe('trackSort', () => {
     const coldplayEntry = indexed.find((e) => e.item.artist === 'Coldplay');
     expect(adamEntry?.originalIndex).toBe(4);
     expect(coldplayEntry?.originalIndex).toBe(1);
+  });
+
+  it('按专辑名称排列应支持正序与倒序，并将空专辑名排在最后', () => {
+    const asc = sortTracks(SAMPLE_TRACKS, 'album', 'asc');
+    const desc = sortTracks(SAMPLE_TRACKS, 'album', 'desc');
+    expect(asc[asc.length - 1].id).toBe('5');
+    expect(desc[0].id).toBe('5');
+    expect(asc[0].id).toBe('4');
   });
 });

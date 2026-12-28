@@ -13,7 +13,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import {
+  AuroraGlassOverlay,
+  getGlowTextStyle,
+} from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
@@ -51,6 +56,7 @@ interface CoverSlideItemProps {
   scrollX: Animated.Value;
   isCenter: boolean;
   isFocusedPlaying: boolean;
+  glowEnabled: boolean;
   perspectiveMode: CarouselPerspective;
   onPressCenter: (track: MusicItem, index: number) => void;
   onPressSide: (index: number) => void;
@@ -66,6 +72,7 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
   scrollX,
   isCenter,
   isFocusedPlaying,
+  glowEnabled,
   perspectiveMode,
   onPressCenter,
   onPressSide,
@@ -156,6 +163,14 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
             dark
           />
           {isCenter ? (
+            <AuroraGlassOverlay
+              enabled={glowEnabled}
+              variant="sunset"
+              borderRadius={theme.radius.lg}
+              subtle
+            />
+          ) : null}
+          {isCenter ? (
             <View style={styles.centerPlayBadge}>
               <Ionicons
                 name={isFocusedPlaying ? 'volume-high' : 'play'}
@@ -209,6 +224,7 @@ const CoverSlideItem = React.memo(function CoverSlideItem({
   prev.scrollX === next.scrollX &&
   prev.isCenter === next.isCenter &&
   prev.isFocusedPlaying === next.isFocusedPlaying &&
+  prev.glowEnabled === next.glowEnabled &&
   prev.perspectiveMode === next.perspectiveMode &&
   prev.onPressCenter === next.onPressCenter &&
   prev.onPressSide === next.onPressSide
@@ -235,6 +251,7 @@ export function AlbumCarousel({
   onSelectTrack,
 }: AlbumCarouselProps) {
   const fontScale = useFontScale();
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
   const scrollX = useRef(new Animated.Value(0)).current;
   const listRef = useRef<React.ComponentRef<typeof Animated.FlatList<MusicItem>>>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -441,6 +458,7 @@ export function AlbumCarousel({
           scrollX={scrollX}
           isCenter={isCenter}
           isFocusedPlaying={isFocusedPlaying}
+          glowEnabled={auroraGlowUi}
           perspectiveMode={perspectiveMode}
           onPressCenter={onSelectTrack}
           onPressSide={scrollToIndex}
@@ -451,6 +469,7 @@ export function AlbumCarousel({
       focusedIndex,
       activeTrackId,
       isPlaying,
+      auroraGlowUi,
       itemSpacing,
       coverSize,
       reflectionHeight,
@@ -572,6 +591,7 @@ export function AlbumCarousel({
                 style={[
                   styles.trackTitle,
                   { fontSize: scaledFont(24, fontScale) },
+                  getGlowTextStyle(auroraGlowUi, { intensity: 'medium' }),
                 ]}
                 numberOfLines={1}
               >

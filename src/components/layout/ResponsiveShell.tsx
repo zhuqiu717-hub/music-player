@@ -21,6 +21,7 @@ import {
 import { MiniPlayerBar } from '@/components/layout/MiniPlayerBar';
 import { useResponsive } from '@/hooks/useResponsive';
 import { usePlayerStore } from '@/store/playerStore';
+import { useUiStore } from '@/store/uiStore';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -61,6 +62,17 @@ const NAV_ITEMS: NavItem[] = [
     activeIcon: 'person',
   },
 ];
+
+function isMainGroupPath(p: string): boolean {
+  return (
+    p === '/' ||
+    p === '/search' ||
+    p.startsWith('/search/') ||
+    p === '/settings' ||
+    p.startsWith('/settings/') ||
+    p.startsWith('/playlist/')
+  );
+}
 
 function resolveActiveKey(pathname: string): NavItem['key'] {
   if (pathname.startsWith('/search')) return 'search';
@@ -152,10 +164,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     return null;
   };
 
-  // 全屏播放页 (/player) 与主界面共享 playerOverlayProgress 物理动画值：
-  // 打开/关闭/跟手下拉播放页时，主界面不再触发独立的二次转场，而是与播放页逐帧同步浮现与聚焦。
-  const lastMainPathRef = useRef<string>(pathname === '/player' ? '/' : pathname);
-  if (pathname !== '/player') {
+  // 仅追踪 (main) 路由组内的主路径：打开 /player、/entity、/album-wall、/daily-swipe 等根级全屏模态页时，
+  // 绝不覆盖底层主路径，避免从模态页返回歌单沉浸页时底部导航栏或迷你播放条异常闪现/残留。
+  const isOnMainGroup = isMainGroupPath(pathname);
+  const lastMainPathRef = useRef<string>(isOnMainGroup ? pathname : '/');
+  if (isOnMainGroup) {
     lastMainPathRef.current = pathname;
   }
   const effectiveMainPath = lastMainPathRef.current;
@@ -165,7 +178,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     0,
     NAV_ITEMS.findIndex((item) => item.key === activeKey)
   );
-  const isPlaylistImmersion = effectiveMainPath.startsWith('/playlist/');
+  const activePlaylistOwnerId = useUiStore((s) => s.activePlaylistOwnerId);
+  const hideMiniPlayerInPlaylist = useUiStore((s) => s.hideMiniPlayerInPlaylist);
+  const isPlaylistImmersion =
+    effectiveMainPath.startsWith('/playlist/') || activePlaylistOwnerId !== null;
+  const showMiniPlayer = !(isPlaylistImmersion && hideMiniPlayerInPlaylist);
 
   // 仅保留轻微纵深微缩放，不再把主界面压暗或叠加暗遮罩，彻底消除退出播放页时的短暂暗淡闪烁
   const coupledMainTranslateY = playerOverlayProgress.interpolate({
@@ -178,11 +195,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   });
 
   useEffect(() => {
-    if (pathname !== '/player') {
+    if (isOnMainGroup) {
       playerOverlayProgress.stopAnimation();
       playerOverlayProgress.setValue(0);
     }
-  }, [pathname]);
+  }, [isOnMainGroup]);
 
   // 动态记录平板侧边栏 Y 坐标与手机底栏 X 坐标，分别驱动垂直 / 水平液滴流水状滑落动效
   const [slotYs, setSlotYs] = useState<Record<number, number>>({});
@@ -412,7 +429,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
       >
         {renderBackdropLayers()}
         {/* 四边氛围灯效置于背景之上、所有交互 UI 之下，避免覆盖底部播放条与左侧色点 */}
-        {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
+        {isOnMainGroup ? <AmbientEdgeGlow /> : null}
         <View
           style={[
             styles.sidebarOuter,
@@ -514,9 +531,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
               {children}
             </OriginMotionView>
           </View>
-          <MiniPlayerBar
-            bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
-          />
+          {showMiniPlayer ? (
+            <MiniPlayerBar
+              bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
+            />
+          ) : null}
         </Animated.View>
       </LinearGradient>
     );
@@ -530,7 +549,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
       style={[styles.compactRoot, { paddingTop: isPlaylistImmersion ? 0 : insets.top }]}
     >
       {renderBackdropLayers()}
-      {pathname !== '/player' ? <AmbientEdgeGlow /> : null}
+      {isOnMainGroup ? <AmbientEdgeGlow /> : null}
       <Animated.View
         style={[
           styles.contentSlot,
@@ -545,9 +564,11 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
         <OriginMotionView motionKey={effectiveMainPath} preset={motionPreset}>
           {children}
         </OriginMotionView>
-        <MiniPlayerBar
-          bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
-        />
+        {showMiniPlayer ? (
+          <MiniPlayerBar
+            bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
+          />
+        ) : null}
       </Animated.View>
 
       {/* 歌单页底部仅保留悬空音乐播放卡片；其余页面显示手机底部悬浮导轨 */}

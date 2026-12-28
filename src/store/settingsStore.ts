@@ -33,6 +33,7 @@ interface SettingsStoreState extends PersistedSettingsState {
   setCrossfadeDurationSec: (seconds: number) => Promise<void>;
   setLoudnessNormalization: (enabled: boolean) => Promise<void>;
   setFluidGradientBackground: (enabled: boolean) => Promise<void>;
+  setAuroraGlowUi: (enabled: boolean) => Promise<void>;
   resetBackgroundToDefault: () => Promise<void>;
 }
 
@@ -58,6 +59,7 @@ function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
     crossfadeDurationSec: state.crossfadeDurationSec,
     loudnessNormalization: state.loudnessNormalization,
     fluidGradientBackground: state.fluidGradientBackground,
+    auroraGlowUi: state.auroraGlowUi,
   };
 }
 
@@ -128,6 +130,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     crossfadeDurationSec: 1,
     loudnessNormalization: true,
     fluidGradientBackground: true,
+    auroraGlowUi: true,
     hydrated: false,
 
     hydrate: async () => {
@@ -316,6 +319,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     setFluidGradientBackground: async (fluidGradientBackground) => {
       if (get().fluidGradientBackground === fluidGradientBackground) return;
       set({ fluidGradientBackground });
+      await flushSave();
+    },
+
+    setAuroraGlowUi: async (auroraGlowUi) => {
+      if (get().auroraGlowUi === auroraGlowUi) return;
+      set({ auroraGlowUi });
       await flushSave();
     },
   };

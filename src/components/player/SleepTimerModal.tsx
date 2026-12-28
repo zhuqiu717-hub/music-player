@@ -2,6 +2,11 @@ import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  AuroraGlassOverlay,
+  getGlowTextStyle,
+} from '@/components/common/AuroraGlassSurface';
+import { useSettingsStore } from '@/store/settingsStore';
+import {
   formatSleepCountdown,
   useSleepTimerStore,
 } from '@/store/sleepTimerStore';
@@ -16,6 +21,8 @@ const PRESET_MINUTES = [15, 30, 45, 60, 90];
 
 export function SleepTimerModal({ visible, onClose }: SleepTimerModalProps) {
   const { colors } = useThemeColors();
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
+  const glowActive = auroraGlowUi && colors.isDark;
   const mode = useSleepTimerStore((s) => s.mode);
   const remainingSec = useSleepTimerStore((s) => s.remainingSec);
   const presetMinutes = useSleepTimerStore((s) => s.presetMinutes);
@@ -36,10 +43,21 @@ export function SleepTimerModal({ visible, onClose }: SleepTimerModalProps) {
           style={[styles.card, { backgroundColor: colors.surface }]}
           onPress={(e) => e.stopPropagation()}
         >
+          <AuroraGlassOverlay
+            enabled={glowActive}
+            variant="halo"
+            borderRadius={24}
+          />
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Ionicons name="moon-outline" size={20} color={colors.accent} />
-              <Text style={[styles.title, { color: colors.textPrimary }]}>
+              <Text
+                style={[
+                  styles.title,
+                  { color: colors.textPrimary },
+                  getGlowTextStyle(glowActive, { intensity: 'subtle' }),
+                ]}
+              >
                 睡眠定时器
               </Text>
             </View>
@@ -49,7 +67,20 @@ export function SleepTimerModal({ visible, onClose }: SleepTimerModalProps) {
           </View>
 
           <View style={[styles.statusBanner, { backgroundColor: colors.surfaceMuted }]}>
-            <Text style={[styles.statusText, { color: colors.textPrimary }]}>
+            <AuroraGlassOverlay
+              enabled={glowActive}
+              variant="frost"
+              borderRadius={14}
+            />
+            <Text
+              style={[
+                styles.statusText,
+                { color: colors.textPrimary },
+                mode !== 'off'
+                  ? getGlowTextStyle(glowActive, { intensity: 'strong' })
+                  : undefined,
+              ]}
+            >
               {mode === 'countdown'
                 ? `将在 ${formatSleepCountdown(remainingSec)} 后渐弱暂停`
                 : mode === 'end_of_track'
@@ -160,6 +191,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 20,
     gap: 16,
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
@@ -179,11 +211,13 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 14,
+    overflow: 'hidden',
   },
   statusText: {
     fontSize: 14,
     fontWeight: '600',
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   grid: {
     flexDirection: 'row',

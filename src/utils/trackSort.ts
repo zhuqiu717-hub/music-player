@@ -1,6 +1,6 @@
 import type { MusicItem } from '@/types/plugin';
 
-export type TrackSortMode = 'default' | 'title' | 'artist';
+export type TrackSortMode = 'default' | 'title' | 'artist' | 'album';
 export type TrackSortDirection = 'asc' | 'desc';
 
 let cachedCollator: Intl.Collator | null | undefined;
@@ -66,6 +66,14 @@ export function sortTracks<T extends MusicItem>(
       if (cmp === 0) {
         cmp = compareTrackText(a.item.title, b.item.title);
       }
+    } else if (mode === 'album') {
+      cmp = compareTrackText(a.item.album, b.item.album);
+      if (cmp === 0) {
+        cmp = compareTrackText(a.item.artist, b.item.artist);
+      }
+      if (cmp === 0) {
+        cmp = compareTrackText(a.item.title, b.item.title);
+      }
     }
     if (cmp !== 0) return cmp * sign;
     return a.idx - b.idx;
@@ -106,6 +114,14 @@ export function sortIndexedTracks<T extends MusicItem>(
       if (cmp === 0) {
         cmp = compareTrackText(a.item.title, b.item.title);
       }
+    } else if (mode === 'album') {
+      cmp = compareTrackText(a.item.album, b.item.album);
+      if (cmp === 0) {
+        cmp = compareTrackText(a.item.artist, b.item.artist);
+      }
+      if (cmp === 0) {
+        cmp = compareTrackText(a.item.title, b.item.title);
+      }
     }
     if (cmp !== 0) return cmp * sign;
     return a.originalIndex - b.originalIndex;
@@ -123,6 +139,9 @@ export function getTrackSortLabel(
   }
   if (mode === 'artist') {
     return direction === 'desc' ? '按歌手 ↓' : '按歌手 ↑';
+  }
+  if (mode === 'album') {
+    return direction === 'desc' ? '按专辑 ↓' : '按专辑 ↑';
   }
   return '默认排列';
 }

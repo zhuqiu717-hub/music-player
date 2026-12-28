@@ -5,6 +5,7 @@ import {
   Easing,
   PanResponder,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
+import { getGlowTextStyle } from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { AnimatedAlbumDeck } from '@/components/player/AnimatedAlbumDeck';
@@ -22,7 +24,6 @@ import { LyricView } from '@/components/player/LyricView';
 import { MvPlayerModal } from '@/components/player/MvPlayerModal';
 import { ProgressSlider } from '@/components/player/ProgressSlider';
 import { QueueModal } from '@/components/player/QueueModal';
-import { SleepTimerModal } from '@/components/player/SleepTimerModal';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useResponsive } from '@/hooks/useResponsive';
 import { setKeepScreenOn } from '@/services/audio/androidMediaNotification';
@@ -32,15 +33,14 @@ import {
   supportsRemoteFavorite,
   useLibraryStore,
 } from '@/store/libraryStore';
-import { buildCacheTrackKey, useOfflineCacheStore } from '@/store/offlineCacheStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { useSleepTimerStore } from '@/store/sleepTimerStore';
 import { originMotion } from '@/theme/motion';
 import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { PlayMode } from '@/types/player';
+import { splitArtists } from '@/utils/artistParse';
 import { useArtworkPalette } from '@/utils/artworkColor';
 
 function getPlayModeMeta(mode: PlayMode): {
@@ -57,6 +57,79 @@ function getPlayModeMeta(mode: PlayMode): {
   }
 }
 
+interface ArtistAlbumLinksProps {
+  artist: string;
+  album?: string;
+  pluginId: string;
+  coverUrl?: string;
+  fontSize: number;
+  textStyle: object;
+  onPressEntity: (params: Record<string, string>) => void;
+}
+
+const ArtistAlbumLinks = React.memo(function ArtistAlbumLinks({
+  artist,
+  album,
+  pluginId,
+  coverUrl,
+  fontSize,
+  textStyle,
+  onPressEntity,
+}: ArtistAlbumLinksProps) {
+  const artists = useMemo(() => splitArtists(artist), [artist]);
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ flexGrow: 0 }}
+      contentContainerStyle={{ alignItems: 'center', flexDirection: 'row' }}
+    >
+      {artists.map((singleArtist, idx) => (
+        <React.Fragment key={`${singleArtist}-${idx}`}>
+          {idx > 0 ? (
+            <Text style={[textStyle, { fontSize }]} numberOfLines={1}>
+              {' / '}
+            </Text>
+          ) : null}
+          <Pressable
+            onPress={() =>
+              onPressEntity({
+                type: 'artist',
+                name: encodeURIComponent(singleArtist),
+                pluginId: encodeURIComponent(pluginId),
+                coverUrl: encodeURIComponent(coverUrl || ''),
+                from: 'player',
+              })
+            }
+          >
+            <Text style={[textStyle, { fontSize }]} numberOfLines={1}>
+              {singleArtist}
+            </Text>
+          </Pressable>
+        </React.Fragment>
+      ))}
+      {album ? (
+        <Pressable
+          onPress={() =>
+            onPressEntity({
+              type: 'album',
+              name: encodeURIComponent(album),
+              artist: encodeURIComponent(artist),
+              pluginId: encodeURIComponent(pluginId),
+              coverUrl: encodeURIComponent(coverUrl || ''),
+              from: 'player',
+            })
+          }
+        >
+          <Text style={[textStyle, { fontSize }]} numberOfLines={1}>
+            {` · ${album}`}
+          </Text>
+        </Pressable>
+      ) : null}
+    </ScrollView>
+  );
+});
+
 /**
  * 全屏沉浸播放页（OriginOS 物理滑动转场 + 切歌封面左出下浮 + 纯音乐统一右侧留白）：
  * - 切歌时：旧专辑封面左移渐隐，新专辑封面从其下方伴随弹簧阻尼自然浮现
@@ -72,15 +145,8 @@ export default function FullScreenPlayer() {
   const [queueVisible, setQueueVisible] = useState(false);
   const [commentsVisible, setCommentsVisible] = useState(false);
   const [mvVisible, setMvVisible] = useState(false);
-  const [sleepTimerVisible, setSleepTimerVisible] = useState(false);
   const [addPlaylistVisible, setAddPlaylistVisible] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
-  const sleepTimerMode = useSleepTimerStore((s) => s.mode);
-  const downloadTrack = useOfflineCacheStore((s) => s.downloadTrack);
-  const preferredQuality = useSettingsStore((s) => s.preferredQuality);
-  const isCurrentCached = useOfflineCacheStore((s) =>
-    currentTrack ? Boolean(s.entries[buildCacheTrackKey(currentTrack)]) : false
-  );
   const [modeToast, setModeToast] = useState<string | null>(null);
   const [toastIcon, setToastIcon] = useState<keyof typeof Ionicons.glyphMap | null>(null);
   const modeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -160,6 +226,7 @@ export default function FullScreenPlayer() {
 
   const showTranslation = useSettingsStore((s) => s.showTranslation);
   const showRomanization = useSettingsStore((s) => s.showRomanization);
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
   const toggleTranslation = useSettingsStore((s) => s.toggleTranslation);
   const toggleRomanization = useSettingsStore((s) => s.toggleRomanization);
 
@@ -310,9 +377,20 @@ export default function FullScreenPlayer() {
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: true,
     }).start(() => {
-      router.back();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/');
+      }
     });
   }, [router]);
+
+  const handleOpenEntity = useCallback(
+    (params: Record<string, string>) => {
+      router.push({ pathname: '/entity', params });
+    },
+    [router]
+  );
 
   // 顶部手柄区支持跟手下拉收起：下拉每一像素都同步驱动底层主界面浮现与聚焦
   const handlePanResponder = useMemo(
@@ -767,75 +845,25 @@ export default function FullScreenPlayer() {
                             fontScale
                           ),
                         },
+                        getGlowTextStyle(auroraGlowUi, { intensity: 'medium' }),
                       ]}
                       numberOfLines={1}
                     >
                       {currentTrack.title}
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap' }}>
-                      <Pressable
-                        onPress={() =>
-                          router.push({
-                            pathname: '/entity',
-                            params: {
-                              type: 'artist',
-                              name: encodeURIComponent(currentTrack.artist),
-                              pluginId: encodeURIComponent(currentTrack.pluginId),
-                              coverUrl: encodeURIComponent(currentTrack.coverUrl || ''),
-                            },
-                          })
-                        }
-                      >
-                        <Text
-                          style={[
-                            styles.rightArtist,
-                            isCompactLandscape && styles.rightArtistCompact,
-                            {
-                              fontSize: scaledFont(
-                                isCompactLandscape ? 12 : 14,
-                                fontScale
-                              ),
-                            },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {currentTrack.artist}
-                        </Text>
-                      </Pressable>
-                      {currentTrack.album ? (
-                        <Pressable
-                          style={{ flexShrink: 1 }}
-                          onPress={() =>
-                            router.push({
-                              pathname: '/entity',
-                              params: {
-                                type: 'album',
-                                name: encodeURIComponent(currentTrack.album || ''),
-                                artist: encodeURIComponent(currentTrack.artist),
-                                pluginId: encodeURIComponent(currentTrack.pluginId),
-                                coverUrl: encodeURIComponent(currentTrack.coverUrl || ''),
-                              },
-                            })
-                          }
-                        >
-                          <Text
-                            style={[
-                              styles.rightArtist,
-                              isCompactLandscape && styles.rightArtistCompact,
-                              {
-                                fontSize: scaledFont(
-                                  isCompactLandscape ? 12 : 14,
-                                  fontScale
-                                ),
-                              },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {` · ${currentTrack.album}`}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
+                    <ArtistAlbumLinks
+                      artist={currentTrack.artist}
+                      album={currentTrack.album}
+                      pluginId={currentTrack.pluginId}
+                      coverUrl={currentTrack.coverUrl}
+                      fontSize={scaledFont(isCompactLandscape ? 12 : 14, fontScale)}
+                      textStyle={
+                        isCompactLandscape
+                          ? [styles.rightArtist, styles.rightArtistCompact]
+                          : styles.rightArtist
+                      }
+                      onPressEntity={handleOpenEntity}
+                    />
                   </View>
 
                   <Animated.View
@@ -856,42 +884,7 @@ export default function FullScreenPlayer() {
                         color="rgba(255,255,255,0.84)"
                       />
                     </Pressable>
-                    <Pressable
-                      style={[
-                        styles.ghostIconBtn,
-                        isCompactLandscape && styles.ghostIconBtnCompact,
-                      ]}
-                      onPress={() => {
-                        if (!currentTrack) return;
-                        void downloadTrack(currentTrack, preferredQuality).then((ok) => {
-                          showPlayerToast(
-                            ok ? '已离线缓存当前曲目' : '离线缓存失败',
-                            ok ? 'checkmark-circle-outline' : 'alert-circle-outline'
-                          );
-                        });
-                      }}
-                      accessibilityLabel="离线缓存当前曲目"
-                    >
-                      <Ionicons
-                        name={isCurrentCached ? 'checkmark-circle' : 'cloud-download-outline'}
-                        size={isCompactLandscape ? 17 : 20}
-                        color={isCurrentCached ? '#4ADE80' : 'rgba(255,255,255,0.84)'}
-                      />
-                    </Pressable>
-                    <Pressable
-                      style={[
-                        styles.ghostIconBtn,
-                        isCompactLandscape && styles.ghostIconBtnCompact,
-                      ]}
-                      onPress={() => setSleepTimerVisible(true)}
-                      accessibilityLabel="睡眠定时器"
-                    >
-                      <Ionicons
-                        name={sleepTimerMode !== 'off' ? 'moon' : 'moon-outline'}
-                        size={isCompactLandscape ? 16 : 19}
-                        color={sleepTimerMode !== 'off' ? '#FBBF24' : 'rgba(255,255,255,0.84)'}
-                      />
-                    </Pressable>
+
                     <Pressable
                       style={[
                         styles.ghostIconBtn,
@@ -985,35 +978,21 @@ export default function FullScreenPlayer() {
                     style={[
                       styles.portraitTitle,
                       { fontSize: scaledFont(18, fontScale) },
+                      getGlowTextStyle(auroraGlowUi, { intensity: 'medium' }),
                     ]}
                     numberOfLines={1}
                   >
                     {currentTrack.title}
                   </Text>
-                  <Pressable
-                    onPress={() =>
-                      router.push({
-                        pathname: '/entity',
-                        params: {
-                          type: 'artist',
-                          name: encodeURIComponent(currentTrack.artist),
-                          pluginId: encodeURIComponent(currentTrack.pluginId),
-                          coverUrl: encodeURIComponent(currentTrack.coverUrl || ''),
-                        },
-                      })
-                    }
-                  >
-                    <Text
-                      style={[
-                        styles.rightArtist,
-                        { fontSize: scaledFont(13, fontScale) },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {currentTrack.artist}
-                      {currentTrack.album ? ` · ${currentTrack.album}` : ''}
-                    </Text>
-                  </Pressable>
+                  <ArtistAlbumLinks
+                    artist={currentTrack.artist}
+                    album={currentTrack.album}
+                    pluginId={currentTrack.pluginId}
+                    coverUrl={currentTrack.coverUrl}
+                    fontSize={scaledFont(13, fontScale)}
+                    textStyle={styles.rightArtist}
+                    onPressEntity={handleOpenEntity}
+                  />
                 </Animated.View>
                 <Animated.View
                   pointerEvents={cleanMode ? 'none' : 'auto'}
@@ -1025,17 +1004,6 @@ export default function FullScreenPlayer() {
                     accessibilityLabel="加入自建歌单"
                   >
                     <Ionicons name="add-circle-outline" size={20} color="rgba(255,255,255,0.88)" />
-                  </Pressable>
-                  <Pressable
-                    style={styles.ghostIconBtn}
-                    onPress={() => setSleepTimerVisible(true)}
-                    accessibilityLabel="睡眠定时器"
-                  >
-                    <Ionicons
-                      name={sleepTimerMode !== 'off' ? 'moon' : 'moon-outline'}
-                      size={19}
-                      color={sleepTimerMode !== 'off' ? '#FBBF24' : 'rgba(255,255,255,0.88)'}
-                    />
                   </Pressable>
                   <Pressable
                     style={styles.ghostIconBtn}
@@ -1111,10 +1079,7 @@ export default function FullScreenPlayer() {
           onClose={handleCloseMv}
         />
       ) : null}
-      <SleepTimerModal
-        visible={sleepTimerVisible}
-        onClose={() => setSleepTimerVisible(false)}
-      />
+
       <AddToPlaylistModal
         visible={addPlaylistVisible && Boolean(currentTrack)}
         tracks={currentTrack ? [currentTrack] : []}

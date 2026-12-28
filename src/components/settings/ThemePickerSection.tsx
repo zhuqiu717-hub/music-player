@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
+import {
+  AuroraGlassOverlay,
+  getGlowTextStyle,
+} from '@/components/common/AuroraGlassSurface';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { LinearSlider } from '@/components/common/LinearSlider';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -50,8 +54,11 @@ export function ThemePickerSection() {
   } = useAppTheme();
   const [hexDraft, setHexDraft] = useState(customAccentHex ?? colors.accent);
   const [textHexDraft, setTextHexDraft] = useState(customTextColor ?? colors.textPrimary);
+  const [paletteExpanded, setPaletteExpanded] = useState(false);
   const [accentSwatchExpanded, setAccentSwatchExpanded] = useState(false);
   const [textColorExpanded, setTextColorExpanded] = useState(false);
+  const activePalette =
+    THEME_PALETTES.find((item) => item.id === paletteId) ?? THEME_PALETTES[0];
   const [glowPreview, setGlowPreview] = useState(ambientEdgeIntensity);
   const [blurPreview, setBlurPreview] = useState(backgroundBlur);
   const [opacityPreview, setOpacityPreview] = useState(backgroundOpacity);
@@ -103,6 +110,8 @@ export function ThemePickerSection() {
   const previewBackgroundBlur = useSettingsStore((s) => s.previewBackgroundBlur);
   const previewBackgroundOpacity = useSettingsStore((s) => s.previewBackgroundOpacity);
   const previewAmbientEdgeIntensity = useSettingsStore((s) => s.previewAmbientEdgeIntensity);
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
+  const setAuroraGlowUi = useSettingsStore((s) => s.setAuroraGlowUi);
   const resetBackgroundToDefault = useSettingsStore((s) => s.resetBackgroundToDefault);
 
   const applyHexDraft = (raw: string) => {
@@ -116,16 +125,44 @@ export function ThemePickerSection() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
-      <View style={styles.blockHeader}>
-        <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
-          光学基础色板
-        </Text>
-        <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
-          参考黑曜棱镜 · 三套深色与一套浅色，切换后立即生效并持久保存
-        </Text>
-      </View>
+      <Pressable
+        onPress={() => setPaletteExpanded((v) => !v)}
+        accessibilityRole="button"
+        accessibilityLabel={paletteExpanded ? '收起光学基础色板' : '展开光学基础色板'}
+        style={({ pressed }) => [
+          styles.collapsibleHeaderRow,
+          { backgroundColor: colors.surfaceMuted },
+          pressed && { opacity: 0.84 },
+        ]}
+      >
+        <View style={styles.collapsibleHeaderText}>
+          <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+            光学基础色板
+          </Text>
+          <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+            当前：{activePalette.name}（{activePalette.isDark ? '深色' : '浅色'}）· 三套深色与一套浅色
+          </Text>
+        </View>
+        <View style={styles.collapsibleHeaderRight}>
+          <View
+            style={[
+              styles.collapsibleSwatchDot,
+              { backgroundColor: activePalette.previewCanvas },
+            ]}
+          />
+          <Text style={[styles.collapsibleToggleText, { color: colors.textSecondary }]}>
+            {paletteExpanded ? '收起' : '展开色板'}
+          </Text>
+          <Ionicons
+            name={paletteExpanded ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color={colors.textMuted}
+          />
+        </View>
+      </Pressable>
 
-      <View style={styles.paletteGrid}>
+      {paletteExpanded ? (
+        <View style={styles.paletteGrid}>
         {THEME_PALETTES.map((item) => {
           const active = item.id === paletteId;
           return (
@@ -255,7 +292,8 @@ export function ThemePickerSection() {
             </Pressable>
           );
         })}
-      </View>
+        </View>
+      ) : null}
 
       <View style={styles.accentBlock}>
         <Pressable
@@ -666,6 +704,65 @@ export function ThemePickerSection() {
         </View>
       </View>
 
+      {/* 极光玻璃质感与发光字效（发光 / 不发光二选一 + 实时预览） */}
+      <View style={styles.accentBlock}>
+        <View style={styles.edgeGlowRow}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={[styles.blockTitle, { color: colors.textPrimary }]}>
+              极光玻璃与发光字效
+            </Text>
+            <Text style={[styles.blockSubtitle, { color: colors.textMuted }]}>
+              控制迷你播放条、3D 专辑封面、高亮歌词与睡眠定时弹窗的极光玻璃折射与字体微辉光
+            </Text>
+          </View>
+          <View style={styles.glowModeRow}>
+            <FramelessButton
+              label="发光"
+              icon="sparkles-outline"
+              size="sm"
+              active={auroraGlowUi}
+              onPress={() => void setAuroraGlowUi(true)}
+            />
+            <FramelessButton
+              label="不发光"
+              size="sm"
+              active={!auroraGlowUi}
+              onPress={() => void setAuroraGlowUi(false)}
+            />
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.auroraPreviewCard,
+            {
+              backgroundColor: colors.isDark ? '#0B1320' : '#182234',
+            },
+          ]}
+        >
+          <AuroraGlassOverlay
+            enabled={auroraGlowUi}
+            variant="halo"
+            borderRadius={16}
+          />
+          <View style={styles.auroraPreviewContent}>
+            <Text
+              style={[
+                styles.auroraPreviewTitle,
+                getGlowTextStyle(auroraGlowUi, { intensity: 'strong' }),
+              ]}
+            >
+              Chordy7 · 极光玻璃预览
+            </Text>
+            <Text style={styles.auroraPreviewSub}>
+              {auroraGlowUi
+                ? '当前为发光模式：深底极光内光边 + 高纯度微辉光字效'
+                : '当前为不发光模式：纯净扁平玻璃，关闭所有边缘与文字发光'}
+            </Text>
+          </View>
+        </View>
+      </View>
+
       {/* 屏幕边缘音乐氛围灯开关 + 线性光效强弱滑动条 */}
       <View style={styles.accentBlock}>
         <View style={styles.edgeGlowRow}>
@@ -720,6 +817,31 @@ const styles = StyleSheet.create({
     padding: theme.spacing.lg,
     gap: theme.spacing.lg,
     ...theme.shadows.soft,
+  },
+  glowModeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  auroraPreviewCard: {
+    position: 'relative',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    overflow: 'hidden',
+  },
+  auroraPreviewContent: {
+    gap: 4,
+  },
+  auroraPreviewTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  auroraPreviewSub: {
+    color: 'rgba(255, 255, 255, 0.72)',
+    fontSize: 12,
+    lineHeight: 17,
   },
   blockHeader: {
     gap: 3,

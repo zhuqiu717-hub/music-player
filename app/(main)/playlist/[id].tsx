@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -14,16 +15,16 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
+import { AuroraGlassOverlay } from '@/components/common/AuroraGlassSurface';
 import {
   AlbumCarousel,
   type CarouselPerspective,
 } from '@/components/music/AlbumCarousel';
 import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { TrackRow } from '@/components/music/TrackRow';
-import { TrackSortBar } from '@/components/music/TrackSortBar';
 import {
   KUGOU_DAILY_30_PLAYLIST_ID,
   KUGOU_DIRECT_PLUGIN_ID,
@@ -49,13 +50,13 @@ import {
   supportsRemoteFavorite,
   useLibraryStore,
 } from '@/store/libraryStore';
-import { useOfflineCacheStore } from '@/store/offlineCacheStore';
 import { usePlayerStore } from '@/store/playerStore';
 import {
   MAX_RECENT_PLAYED,
   RECENT_PLAYED_PLUGIN_ID,
   useRecentPlayedStore,
 } from '@/store/recentPlayedStore';
+import { useUiStore } from '@/store/uiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
@@ -66,6 +67,8 @@ import {
   type TrackSortDirection,
   type TrackSortMode,
 } from '@/utils/trackSort';
+
+let nextPlaylistUiOwnerId = 1;
 
 /**
  * 选歌 / 歌单详情页：
@@ -133,8 +136,6 @@ export default function PlaylistDetailScreen() {
   const customHeroShelves = useCustomHeroStore((s) => s.shelves);
   const recentPlayedTracks = useRecentPlayedStore((s) => s.tracks);
   const clearRecentPlayed = useRecentPlayedStore((s) => s.clearAll);
-  const downloadTracksBatch = useOfflineCacheStore((s) => s.downloadTracksBatch);
-  const preferredQuality = useSettingsStore((s) => s.preferredQuality);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
@@ -151,6 +152,20 @@ export default function PlaylistDetailScreen() {
   const [addModalTracks, setAddModalTracks] = useState<MusicItem[]>([]);
   const [sortMode, setSortMode] = useState<TrackSortMode>('default');
   const [sortDirection, setSortDirection] = useState<TrackSortDirection>('asc');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [sortMenuAnchor, setSortMenuAnchor] = useState<{ top: number; left: number }>({
+    top: 112,
+    left: 14,
+  });
+  const sortTriggerRef = useRef<React.ComponentRef<typeof View>>(null);
+  const sortMenuAnim = useRef(new Animated.Value(0)).current;
+  const playlistUiOwnerIdRef = useRef<number>(0);
+  if (playlistUiOwnerIdRef.current === 0) {
+    playlistUiOwnerIdRef.current = nextPlaylistUiOwnerId++;
+  }
+  const syncPlaylistUi = useUiStore((s) => s.syncPlaylistUi);
+  const clearPlaylistUi = useUiStore((s) => s.clearPlaylistUi);
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
   const [perspectiveMode, setPerspectiveMode] =
     useState<CarouselPerspective>('outside');
   const [focusedTrack, setFocusedTrack] = useState<MusicItem | null>(null);
@@ -177,11 +192,29 @@ export default function PlaylistDetailScreen() {
   }, []);
 
   useEffect(() => {
+    setSortMenuOpen(false);
+  }, [width, height]);
+
+  useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const ownerId = playlistUiOwnerIdRef.current;
+    syncPlaylistUi(ownerId, viewMode === 'carousel');
+    return () => {
+      clearPlaylistUi(ownerId);
+    };
+  }, [viewMode, syncPlaylistUi, clearPlaylistUi]);
+
+  useFocusEffect(
+    useCallback(() => {
+      syncPlaylistUi(playlistUiOwnerIdRef.current, viewMode === 'carousel');
+    }, [viewMode, syncPlaylistUi])
+  );
 
   useEffect(() => {
     if (pluginId && supportsRemoteFavorite(pluginId)) {
@@ -218,6 +251,10 @@ export default function PlaylistDetailScreen() {
 
   const switchViewMode = (nextMode: 'carousel' | 'list') => {
     if (nextMode === viewMode) return;
+    if (nextMode === 'carousel' && batchMode) {
+      setBatchMode(false);
+      setSelectedKeys(new Set());
+    }
     setViewMode(nextMode);
     modeAnim.stopAnimation();
     modeAnim.setValue(0);
@@ -282,6 +319,9 @@ export default function PlaylistDetailScreen() {
     setFocusedTrack(null);
     setSortMode('default');
     setSortDirection('asc');
+    setSortMenuOpen(false);
+    setBatchMode(false);
+    setSelectedKeys(new Set());
     setLocateBarOpen(false);
     setLocateQuery('');
     setLocateMatchCursor(0);
@@ -418,6 +458,37 @@ export default function PlaylistDetailScreen() {
     []
   );
 
+  const openSortMenu = useCallback(() => {
+    const MENU_WIDTH = 164;
+    const trigger = sortTriggerRef.current;
+    const showAt = (top: number, left: number) => {
+      const clampedLeft = Math.max(12, Math.min(left, Math.max(12, width - MENU_WIDTH - 12)));
+      setSortMenuAnchor({ top, left: clampedLeft });
+      setSortMenuOpen(true);
+      sortMenuAnim.stopAnimation();
+      sortMenuAnim.setValue(0);
+      Animated.spring(sortMenuAnim, {
+        toValue: 1,
+        damping: 22,
+        stiffness: 340,
+        mass: 0.7,
+        useNativeDriver: true,
+      }).start();
+    };
+
+    if (trigger && typeof trigger.measureInWindow === 'function') {
+      trigger.measureInWindow((x, y, _w, h) => {
+        if (h > 0) {
+          showAt(y + h + 6, x);
+        } else {
+          showAt(insets.top + 96, isTablet ? 64 : 14);
+        }
+      });
+    } else {
+      showAt(insets.top + 96, isTablet ? 64 : 14);
+    }
+  }, [insets.top, isTablet, sortMenuAnim, width]);
+
   const handleClearRecent = useCallback(() => {
     Alert.alert('清空最近播放', '确定要清空最近播放的 50 首历史记录吗？', [
       { text: '取消', style: 'cancel' },
@@ -478,32 +549,32 @@ export default function PlaylistDetailScreen() {
 
   const handleBatchInsertNext = useCallback(() => {
     if (selectedTracks.length === 0) return;
-    const added = insertNextInQueue(selectedTracks);
-    showToast(`已将 ${added} 首设为下一首播放`);
+    const batch = selectedTracks;
     setBatchMode(false);
     setSelectedKeys(new Set());
+    void insertNextInQueue(batch)
+      .then((added) => {
+        showToast(added > 0 ? `已将 ${added} 首设为下一首播放` : '所选曲目已在当前或下一首位置');
+      })
+      .catch(() => {
+        showToast('插入下一首失败，请重试');
+      });
   }, [insertNextInQueue, selectedTracks, showToast]);
 
   const handleBatchAddQueue = useCallback(() => {
     if (selectedTracks.length === 0) return;
-    const added = addTracksToQueue(selectedTracks);
-    showToast(`已将 ${added} 首加入播放队列`);
+    const batch = selectedTracks;
     setBatchMode(false);
     setSelectedKeys(new Set());
+    void addTracksToQueue(batch)
+      .then((added) => {
+        showToast(added > 0 ? `已将 ${added} 首加入播放队列` : '所选曲目均已在播放队列中');
+      })
+      .catch(() => {
+        showToast('加入播放队列失败，请重试');
+      });
   }, [addTracksToQueue, selectedTracks, showToast]);
 
-  const handleBatchDownload = useCallback(async () => {
-    if (selectedTracks.length === 0) return;
-    const count = selectedTracks.length;
-    showToast(`开始离线缓存 ${count} 首歌曲...`);
-    setBatchMode(false);
-    setSelectedKeys(new Set());
-    const okCount = await downloadTracksBatch(selectedTracks, preferredQuality);
-    const failedCount = Math.max(0, count - okCount);
-    showToast(
-      `缓存完成：成功 ${okCount} 首${failedCount > 0 ? `，失败 ${failedCount} 首` : ''}`
-    );
-  }, [downloadTracksBatch, preferredQuality, selectedTracks, showToast]);
 
   const canRemoveFromCurrentPlaylist = Boolean(
     matchedPlaylist && matchedPlaylist.category === 'created' && !isLocalVirtualPlaylist
@@ -719,97 +790,6 @@ export default function PlaylistDetailScreen() {
               <Ionicons name="play" size={15} color="#FFFFFF" />
             </Pressable>
 
-            {tracks.length > 0 ? (
-              <Pressable
-                style={[
-                  styles.capsuleAction,
-                  !isTablet && styles.capsuleActionCompact,
-                  locateBarOpen && styles.capsuleActionActive,
-                ]}
-                onPress={() => {
-                  setLocateBarOpen((prev) => {
-                    const next = !prev;
-                    if (!next) setLocateQuery('');
-                    return next;
-                  });
-                }}
-                accessibilityLabel="在歌单内快速定位歌曲"
-              >
-                <Ionicons name="search-outline" size={16} color="#FFFFFF" />
-              </Pressable>
-            ) : null}
-
-            {tracks.length > 0 ? (
-              <Pressable
-                style={[
-                  styles.capsuleAction,
-                  !isTablet && styles.capsuleActionCompact,
-                  batchMode && styles.capsuleActionActive,
-                ]}
-                onPress={toggleBatchMode}
-                accessibilityLabel={batchMode ? '退出批量选择' : '批量操作歌曲'}
-              >
-                <Ionicons
-                  name={batchMode ? 'close-outline' : 'checkbox-outline'}
-                  size={16}
-                  color="#FFFFFF"
-                />
-              </Pressable>
-            ) : null}
-
-            {currentPlayingIndex >= 0 ? (
-              <Pressable
-                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
-                onPress={handleLocateCurrentPlaying}
-                accessibilityLabel="定位到当前播放歌曲"
-              >
-                <Ionicons name="locate-outline" size={16} color="#F472B6" />
-              </Pressable>
-            ) : null}
-
-            {isDynamicRecommendPlaylist ? (
-              <Pressable
-                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
-                disabled={isLoading}
-                onPress={() => void fetchPlaylistTracks(pluginId, playlistId, true)}
-                accessibilityLabel="刷新推荐"
-              >
-                <Ionicons name="refresh" size={15} color="#FFFFFF" />
-              </Pressable>
-            ) : null}
-
-            {isRecentPlayedPlaylist && tracks.length > 0 ? (
-              <Pressable
-                style={[styles.capsuleAction, !isTablet && styles.capsuleActionCompact]}
-                onPress={handleClearRecent}
-                accessibilityLabel="清空最近播放"
-              >
-                <Ionicons name="trash-outline" size={15} color="#FFFFFF" />
-              </Pressable>
-            ) : null}
-
-            {isTablet && viewMode === 'carousel' ? (
-              <Pressable
-                style={[
-                  styles.perspectivePill,
-                  perspectiveMode === 'inside' && styles.capsuleActionActive,
-                ]}
-                onPress={() =>
-                  setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
-                }
-                accessibilityLabel="切换圆柱内外 3D 视角"
-              >
-                <Ionicons
-                  name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
-                  size={15}
-                  color="#FFFFFF"
-                />
-                <Text style={styles.perspectivePillText}>
-                  {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
-                </Text>
-              </Pressable>
-            ) : null}
-
             <Pressable
               style={[
                 styles.capsuleAction,
@@ -836,55 +816,132 @@ export default function PlaylistDetailScreen() {
           </View>
         </View>
 
-        {/* 手机窄屏第二行：清晰展示曲目数与圆柱内外视角切换，彻底杜绝多行折行挤压 */}
-        {!isTablet ? (
-          <View style={styles.compactSubRow}>
-            <Text style={styles.playlistCount} numberOfLines={1}>
-              {isRecentPlayedPlaylist
-                ? `最近 ${tracks.length}/${MAX_RECENT_PLAYED} 首`
-                : `${tracks.length} 首曲目`}{' '}
-              ·{' '}
-              {viewMode === 'carousel'
-                ? perspectiveMode === 'inside'
-                  ? '圆柱内视角'
-                  : '圆柱外视角'
-                : '列表模式'}
-            </Text>
+        {/* 单行轻量工具胶囊栏：将排序收进一颗菜单胶囊，列表与 3D 专辑滚动视图各只展示必要操作 */}
+        {tracks.length > 0 || isDynamicRecommendPlaylist ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[
+              styles.toolsStripContent,
+              !isTablet && styles.toolsStripContentCompact,
+            ]}
+          >
             {viewMode === 'carousel' ? (
               <Pressable
                 style={[
-                  styles.compactPerspectivePill,
+                  styles.toolPill,
                   perspectiveMode === 'inside' && styles.capsuleActionActive,
                 ]}
                 onPress={() =>
                   setPerspectiveMode((prev) => (prev === 'outside' ? 'inside' : 'outside'))
                 }
-                accessibilityLabel="切换圆柱内外 3D 视角"
+                accessibilityLabel="切换圆柱内外视角"
               >
                 <Ionicons
                   name={perspectiveMode === 'inside' ? 'eye-outline' : 'prism-outline'}
-                  size={14}
+                  size={13}
                   color="#FFFFFF"
                 />
-                <Text style={styles.perspectivePillText}>
+                <Text style={styles.toolPillText}>
                   {perspectiveMode === 'inside' ? '圆柱内' : '圆柱外'}
                 </Text>
               </Pressable>
             ) : null}
-          </View>
-        ) : null}
 
-        {/* 歌曲排序条：默认排列 / 按歌名 / 按歌手 */}
-        {rawTracks.length > 1 ? (
-          <View style={[styles.sortBarWrap, !isTablet && styles.sortBarWrapCompact]}>
-            <TrackSortBar
-              mode={sortMode}
-              direction={sortDirection}
-              onChange={handleSortChange}
-              dark
-              compact={!isTablet}
-            />
-          </View>
+            {rawTracks.length > 1 ? (
+              <View ref={sortTriggerRef} collapsable={false}>
+                <Pressable
+                  style={[
+                    styles.toolPill,
+                    (sortMode !== 'default' || sortMenuOpen) && styles.capsuleActionActive,
+                  ]}
+                  onPress={() => {
+                    if (sortMenuOpen) {
+                      setSortMenuOpen(false);
+                    } else {
+                      openSortMenu();
+                    }
+                  }}
+                  accessibilityLabel="选择排序方式"
+                >
+                  <Ionicons name="swap-vertical-outline" size={13} color="#FFFFFF" />
+                  <Text style={styles.toolPillText}>
+                    {sortMode === 'default'
+                      ? '默认排序'
+                      : sortMode === 'title'
+                        ? `歌名 ${sortDirection === 'desc' ? '↓' : '↑'}`
+                        : sortMode === 'artist'
+                          ? `歌手 ${sortDirection === 'desc' ? '↓' : '↑'}`
+                          : `专辑 ${sortDirection === 'desc' ? '↓' : '↑'}`}
+                  </Text>
+                  <Ionicons
+                    name={sortMenuOpen ? 'chevron-up' : 'chevron-down'}
+                    size={12}
+                    color="rgba(255,255,255,0.72)"
+                  />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {tracks.length > 0 ? (
+              <Pressable
+                style={[styles.toolPill, locateBarOpen && styles.capsuleActionActive]}
+                onPress={() => {
+                  setLocateBarOpen((prev) => {
+                    const next = !prev;
+                    if (!next) setLocateQuery('');
+                    return next;
+                  });
+                }}
+                accessibilityLabel="在歌单内检索"
+              >
+                <Ionicons name="search-outline" size={13} color="#FFFFFF" />
+                <Text style={styles.toolPillText}>检索</Text>
+              </Pressable>
+            ) : null}
+
+            {viewMode === 'list' && tracks.length > 0 ? (
+              <Pressable
+                style={[styles.toolPill, batchMode && styles.capsuleActionActive]}
+                onPress={toggleBatchMode}
+                accessibilityLabel={batchMode ? '退出批量' : '批量操作'}
+              >
+                <Ionicons
+                  name={batchMode ? 'close-outline' : 'checkbox-outline'}
+                  size={13}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.toolPillText}>
+                  {batchMode ? '退出' : '批量'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {currentPlayingIndex >= 0 ? (
+              <Pressable style={styles.toolPill} onPress={handleLocateCurrentPlaying}>
+                <Ionicons name="locate-outline" size={13} color="#F472B6" />
+                <Text style={styles.toolPillText}>定位</Text>
+              </Pressable>
+            ) : null}
+
+            {isDynamicRecommendPlaylist ? (
+              <Pressable
+                style={styles.toolPill}
+                disabled={isLoading}
+                onPress={() => void fetchPlaylistTracks(pluginId, playlistId, true)}
+              >
+                <Ionicons name="refresh" size={13} color="#FFFFFF" />
+                <Text style={styles.toolPillText}>刷新</Text>
+              </Pressable>
+            ) : null}
+
+            {isRecentPlayedPlaylist && tracks.length > 0 ? (
+              <Pressable style={styles.toolPill} onPress={handleClearRecent}>
+                <Ionicons name="trash-outline" size={13} color="#FFFFFF" />
+                <Text style={styles.toolPillText}>清空</Text>
+              </Pressable>
+            ) : null}
+          </ScrollView>
         ) : null}
 
         {/* 歌单内快速定位条：支持歌名/歌手/专辑/序号即时跳转，兼顾列表与 3D 专辑滚动 */}
@@ -1052,7 +1109,7 @@ export default function PlaylistDetailScreen() {
           <FlatList
             ref={flatListRef}
             data={tracks}
-            keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+            keyExtractor={(item, index) => `${item.pluginId}-${item.id}-${index}`}
             contentContainerStyle={[
               styles.listContent,
               !isTablet && styles.listContentCompact,
@@ -1097,8 +1154,18 @@ export default function PlaylistDetailScreen() {
         </Animated.View>
       )}
 
-      {batchMode ? (
-        <View style={[styles.batchBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+      {batchMode && viewMode === 'list' ? (
+        <View
+          style={[
+            styles.batchBar,
+            {
+              bottom:
+                Math.max(insets.bottom + 14, 22) +
+                (currentTrack ? theme.layout.miniPlayerHeight + 12 : 0),
+            },
+          ]}
+        >
+          <AuroraGlassOverlay enabled={auroraGlowUi} variant="frost" borderRadius={18} />
           <View style={styles.batchBarHeader}>
             <Pressable style={styles.batchSelectAllBtn} onPress={handleToggleSelectAll}>
               <Ionicons
@@ -1156,17 +1223,6 @@ export default function PlaylistDetailScreen() {
               <Ionicons name="add-circle-outline" size={15} color="#FFFFFF" />
               <Text style={styles.batchActionText}>加歌单</Text>
             </Pressable>
-            <Pressable
-              style={[
-                styles.batchActionBtn,
-                selectedTracks.length === 0 && styles.batchActionBtnDisabled,
-              ]}
-              disabled={selectedTracks.length === 0}
-              onPress={() => void handleBatchDownload()}
-            >
-              <Ionicons name="cloud-download-outline" size={15} color="#FFFFFF" />
-              <Text style={styles.batchActionText}>离线缓存</Text>
-            </Pressable>
             {canRemoveFromCurrentPlaylist ? (
               <Pressable
                 style={[
@@ -1188,15 +1244,129 @@ export default function PlaylistDetailScreen() {
       <AddToPlaylistModal
         visible={addModalTracks.length > 0}
         tracks={addModalTracks}
-        onClose={() => {
+        onClose={(succeeded) => {
           setAddModalTracks([]);
-          setBatchMode(false);
-          setSelectedKeys(new Set());
+          if (succeeded) {
+            setBatchMode(false);
+            setSelectedKeys(new Set());
+          }
         }}
       />
 
+      <Modal
+        visible={sortMenuOpen}
+        transparent
+        statusBarTranslucent
+        animationType="none"
+        onRequestClose={() => setSortMenuOpen(false)}
+      >
+        <Pressable
+          style={styles.sortPopoverBackdrop}
+          onPress={() => setSortMenuOpen(false)}
+        >
+          <Animated.View
+            style={[
+              styles.sortPopoverCard,
+              {
+                top: sortMenuAnchor.top,
+                left: sortMenuAnchor.left,
+                opacity: sortMenuAnim,
+                transform: [
+                  {
+                    translateY: sortMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-8, 0],
+                    }),
+                  },
+                  {
+                    scale: sortMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.94, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <AuroraGlassOverlay enabled={auroraGlowUi} variant="frost" borderRadius={16} />
+            {(
+              [
+                { mode: 'default', label: '默认排列', icon: 'list-outline' },
+                { mode: 'title', label: '按歌名', icon: 'musical-note-outline' },
+                { mode: 'artist', label: '按歌手', icon: 'person-outline' },
+                { mode: 'album', label: '按专辑', icon: 'disc-outline' },
+              ] as Array<{
+                mode: TrackSortMode;
+                label: string;
+                icon: keyof typeof Ionicons.glyphMap;
+              }>
+            ).map((opt) => {
+              const active = sortMode === opt.mode;
+              return (
+                <Pressable
+                  key={opt.mode}
+                  style={({ pressed }) => [
+                    styles.sortOptionRow,
+                    active && styles.sortOptionRowActive,
+                    pressed && { opacity: 0.78 },
+                  ]}
+                  onPress={() => {
+                    if (opt.mode === 'default') {
+                      handleSortChange('default', 'asc');
+                      setSortMenuOpen(false);
+                      return;
+                    }
+                    if (active) {
+                      handleSortChange(
+                        opt.mode,
+                        sortDirection === 'asc' ? 'desc' : 'asc'
+                      );
+                    } else {
+                      handleSortChange(opt.mode, 'asc');
+                    }
+                    setSortMenuOpen(false);
+                  }}
+                >
+                  <View style={styles.sortOptionLeft}>
+                    <Ionicons
+                      name={opt.icon}
+                      size={15}
+                      color={active ? '#FFFFFF' : 'rgba(255,255,255,0.72)'}
+                    />
+                    <Text
+                      style={[
+                        styles.sortOptionLabel,
+                        active && styles.sortOptionLabelActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </View>
+                  {active ? (
+                    <View style={styles.sortOptionRight}>
+                      {opt.mode !== 'default' ? (
+                        <Text style={styles.sortOptionDirText}>
+                          {sortDirection === 'desc' ? '↓' : '↑'}
+                        </Text>
+                      ) : null}
+                      <Ionicons name="checkmark" size={15} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        </Pressable>
+      </Modal>
+
       {feedbackToast ? (
-        <View pointerEvents="none" style={styles.toastWrap}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.toastWrap,
+            viewMode === 'carousel' && { bottom: Math.max(insets.bottom, 20) + 18 },
+          ]}
+        >
           <View style={styles.toastPill}>
             <Text style={styles.toastText}>{feedbackToast}</Text>
           </View>
@@ -1227,30 +1397,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
-  },
-  compactSubRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: 44,
-    gap: theme.spacing.sm,
-  },
-  sortBarWrap: {
-    paddingLeft: 48,
-    paddingTop: 2,
-  },
-  sortBarWrapCompact: {
-    paddingLeft: 44,
-    paddingTop: 0,
-  },
-  compactPerspectivePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 30,
-    paddingHorizontal: 11,
-    borderRadius: 15,
-    backgroundColor: 'rgba(15, 22, 32, 0.44)',
   },
   topLeft: {
     flexDirection: 'row',
@@ -1317,19 +1463,6 @@ const styles = StyleSheet.create({
   },
   capsuleActionActive: {
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
-  },
-  perspectivePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 18,
-  },
-  perspectivePillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   carouselStage: {
     flex: 1,
@@ -1438,8 +1571,90 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#FFFFFF',
   },
+  toolsStripContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 48,
+    paddingTop: 2,
+    paddingRight: 8,
+  },
+  toolsStripContentCompact: {
+    paddingLeft: 0,
+    paddingRight: 4,
+    paddingTop: 3,
+  },
+  toolPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(15, 22, 32, 0.46)',
+  },
+  toolPillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sortPopoverBackdrop: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  sortPopoverCard: {
+    position: 'absolute',
+    width: 164,
+    borderRadius: 16,
+    backgroundColor: 'rgba(18, 24, 36, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    padding: 5,
+    gap: 2,
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.38,
+    shadowRadius: 18,
+    elevation: 12,
+  },
+  sortOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 11,
+  },
+  sortOptionRowActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  sortOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sortOptionLabel: {
+    color: 'rgba(255, 255, 255, 0.82)',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  sortOptionLabelActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  sortOptionRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  sortOptionDirText: {
+    color: 'rgba(255, 255, 255, 0.82)',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   listContentBatch: {
-    paddingBottom: 148,
+    paddingBottom: theme.layout.miniPlayerHeight + 168,
   },
   batchRowWrap: {
     flexDirection: 'row',
@@ -1458,14 +1673,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 12,
     borderRadius: 18,
-    backgroundColor: 'rgba(13, 18, 30, 0.94)',
+    backgroundColor: 'rgba(13, 18, 30, 0.95)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
     paddingHorizontal: 14,
-    paddingTop: 10,
+    paddingVertical: 10,
     gap: 10,
+    overflow: 'hidden',
     zIndex: 35,
   },
   batchBarHeader: {

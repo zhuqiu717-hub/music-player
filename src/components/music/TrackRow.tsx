@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import { useResponsive } from '@/hooks/useResponsive';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
@@ -41,7 +42,9 @@ export const TrackRow = React.memo(function TrackRow({
   onAddToQueue,
 }: TrackRowProps) {
   const { colors } = useThemeColors();
+  const { isTablet } = useResponsive();
   const fontScale = useFontScale();
+  const isCompact = !isTablet;
   const [hovered, setHovered] = useState(false);
   const tagText = typeof track.extra?.tag === 'string' ? track.extra.tag : undefined;
 
@@ -73,6 +76,7 @@ export const TrackRow = React.memo(function TrackRow({
   if (track.album) subtitleParts.push(track.album);
   if (tagText) subtitleParts.push(tagText);
   if (pluginLabel) subtitleParts.push(pluginLabel);
+  if (isCompact && track.duration) subtitleParts.push(formatTimeMs(track.duration));
 
   return (
     <Pressable
@@ -80,23 +84,24 @@ export const TrackRow = React.memo(function TrackRow({
       onHoverOut={() => setHovered(false)}
       style={({ pressed }) => [
         styles.row,
+        isCompact && styles.rowCompact,
         { backgroundColor: pressed ? (dark ? 'rgba(255,255,255,0.12)' : colors.accentSoft) : rowBg },
       ]}
       onPress={onPress}
     >
       {index !== undefined ? (
-        <View style={styles.indexSlot}>
+        <View style={[styles.indexSlot, isCompact && styles.indexSlotCompact]}>
           {isActive ? (
             <Ionicons
               name={isPlaying ? 'volume-high' : 'musical-note'}
-              size={16}
+              size={isCompact ? 14 : 16}
               color={dark ? '#FFFFFF' : colors.accent}
             />
           ) : (
             <Text
               style={[
                 styles.indexText,
-                { color: mutedColor, fontSize: scaledFont(12, fontScale) },
+                { color: mutedColor, fontSize: scaledFont(isCompact ? 11 : 12, fontScale) },
               ]}
             >
               {String(index + 1).padStart(2, '0')}
@@ -107,7 +112,7 @@ export const TrackRow = React.memo(function TrackRow({
 
       <CoverArtwork
         uri={track.coverUrl}
-        size={46}
+        size={isCompact ? 42 : 46}
         borderRadius={theme.radius.sm}
         dark={dark || colors.isDark}
       />
@@ -116,7 +121,7 @@ export const TrackRow = React.memo(function TrackRow({
         <Text
           style={[
             styles.title,
-            { color: titleColor, fontSize: Math.round(15 * fontScale) },
+            { color: titleColor, fontSize: Math.round((isCompact ? 14.5 : 15) * fontScale) },
             isActive && styles.titleActive,
           ]}
           numberOfLines={1}
@@ -126,7 +131,7 @@ export const TrackRow = React.memo(function TrackRow({
         <Text
           style={[
             styles.subtitle,
-            { color: subColor, fontSize: Math.round(12 * fontScale) },
+            { color: subColor, fontSize: Math.round((isCompact ? 11.5 : 12) * fontScale) },
           ]}
           numberOfLines={1}
         >
@@ -134,7 +139,7 @@ export const TrackRow = React.memo(function TrackRow({
         </Text>
       </View>
 
-      {track.duration ? (
+      {!isCompact && track.duration ? (
         <Text
           style={[
             styles.duration,
@@ -150,6 +155,7 @@ export const TrackRow = React.memo(function TrackRow({
           disabled={favoriteBusy}
           style={({ pressed }) => [
             styles.addBtn,
+            isCompact && styles.addBtnCompact,
             pressed && {
               backgroundColor: dark ? 'rgba(255,255,255,0.14)' : colors.accentSoft,
             },
@@ -164,7 +170,7 @@ export const TrackRow = React.memo(function TrackRow({
         >
           <Ionicons
             name={isFavorite ? 'heart' : 'heart-outline'}
-            size={17}
+            size={isCompact ? 16 : 17}
             color={
               isFavorite
                 ? '#F472B6'
@@ -180,6 +186,7 @@ export const TrackRow = React.memo(function TrackRow({
         <Pressable
           style={({ pressed }) => [
             styles.addBtn,
+            isCompact && styles.addBtnCompact,
             pressed && {
               backgroundColor: dark ? 'rgba(255,255,255,0.14)' : colors.accentSoft,
             },
@@ -193,7 +200,7 @@ export const TrackRow = React.memo(function TrackRow({
         >
           <Ionicons
             name="add"
-            size={18}
+            size={isCompact ? 17 : 18}
             color={dark ? 'rgba(255,255,255,0.72)' : colors.textMuted}
           />
         </Pressable>
@@ -211,9 +218,17 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: theme.radius.md,
   },
+  rowCompact: {
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+  },
   indexSlot: {
     width: 26,
     alignItems: 'center',
+  },
+  indexSlotCompact: {
+    width: 20,
   },
   indexText: {
     ...theme.typography.caption,
@@ -221,6 +236,7 @@ const styles = StyleSheet.create({
   },
   info: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   title: {
@@ -242,5 +258,9 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  addBtnCompact: {
+    width: 28,
+    height: 28,
   },
 });

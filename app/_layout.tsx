@@ -92,6 +92,14 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: '#07090F' },
               }}
             />
+            <Stack.Screen
+              name="entity"
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'fade',
+                contentStyle: { backgroundColor: '#07090F' },
+              }}
+            />
           </Stack>
         </Animated.View>
       ) : (

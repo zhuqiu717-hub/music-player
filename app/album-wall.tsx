@@ -156,7 +156,7 @@ export default function AlbumWallScreen() {
                 text: '立即播放',
                 onPress: () => {
                   void playTrack(item.track!);
-                  router.push('/player');
+                  router.replace('/player');
                 },
               },
             ]

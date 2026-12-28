@@ -13,6 +13,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
+import {
+  AuroraGlassOverlay,
+  getGlowTextStyle,
+} from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import {
@@ -20,9 +24,11 @@ import {
   subscribePlaybackClock,
 } from '@/services/audio/playbackClock';
 import { usePlayerStore } from '@/store/playerStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
+import { useArtworkPalette } from '@/utils/artworkColor';
 
 /** 独立进度细线组件：直接订阅 store 并用原生 scaleX 驱动，彻底隔绝 MiniPlayerBar 的 12.5fps 重渲染 */
 const MiniPlayerProgressBar = React.memo(function MiniPlayerProgressBar({
@@ -156,11 +162,13 @@ const TrackSlotContent = React.memo(function TrackSlotContent({
   textColor,
   subtextColor,
   fontScale,
+  glowEnabled,
 }: {
   track: MusicItem | null;
   textColor: string;
   subtextColor: string;
   fontScale: number;
+  glowEnabled: boolean;
 }) {
   return (
     <View style={styles.trackSlotInner}>
@@ -180,6 +188,7 @@ const TrackSlotContent = React.memo(function TrackSlotContent({
               color: textColor,
               fontSize: scaledFont(theme.typography.titleSm.fontSize, fontScale),
             },
+            getGlowTextStyle(glowEnabled, { intensity: 'subtle' }),
           ]}
           numberOfLines={1}
         >
@@ -228,6 +237,11 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const playQueue = usePlayerStore((s) => s.playQueue);
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
+  const glowActive = auroraGlowUi && colors.isDark;
+  const artworkPalette = useArtworkPalette(
+    glowActive ? currentTrack?.coverUrl : undefined
+  );
 
   const progressPaused = pathname === '/player' || !isAppActive;
 
@@ -364,10 +378,11 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
           textColor={colors.miniPlayerText}
           subtextColor={colors.miniPlayerSubtext}
           fontScale={fontScale}
+          glowEnabled={glowActive}
         />
       </Pressable>
     ),
-    [slotWidth, handleOpenPlayer, colors.miniPlayerText, colors.miniPlayerSubtext, fontScale]
+    [slotWidth, handleOpenPlayer, colors.miniPlayerText, colors.miniPlayerSubtext, fontScale, glowActive]
   );
 
   const showPager = queue.length > 1 && slotWidth > 0;
@@ -388,6 +403,13 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
           },
         ]}
       >
+        <AuroraGlassOverlay
+          enabled={glowActive}
+          variant="frost"
+          borderRadius={18}
+          accentGlowColor={artworkPalette.auraRgba}
+        />
+
         {/* 顶部 1.5px 极细播放进度微光丝（独立订阅零重绘） */}
         <MiniPlayerProgressBar
           color={colors.miniPlayerProgress}
@@ -446,6 +468,7 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
                 textColor={colors.miniPlayerText}
                 subtextColor={colors.miniPlayerSubtext}
                 fontScale={fontScale}
+                glowEnabled={glowActive}
               />
             </Pressable>
           )}

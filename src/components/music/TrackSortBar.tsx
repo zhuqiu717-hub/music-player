@@ -24,6 +24,7 @@ const SORT_OPTIONS: Array<{
   { mode: 'default', label: '默认排列', icon: 'list-outline' },
   { mode: 'title', label: '按歌名', icon: 'musical-note-outline' },
   { mode: 'artist', label: '按歌手', icon: 'person-outline' },
+  { mode: 'album', label: '按专辑', icon: 'disc-outline' },
 ];
 
 export const TrackSortBar = React.memo(function TrackSortBar({

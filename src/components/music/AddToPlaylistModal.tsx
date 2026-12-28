@@ -18,7 +18,7 @@ import type { MusicItem, PlaylistItem } from '@/types/plugin';
 interface AddToPlaylistModalProps {
   visible: boolean;
   tracks: MusicItem[];
-  onClose: () => void;
+  onClose: (succeeded?: boolean) => void;
 }
 
 export function AddToPlaylistModal({
@@ -52,7 +52,7 @@ export function AddToPlaylistModal({
     try {
       const res = await addTracksToPlaylist(playlist, tracks);
       Alert.alert(res.ok ? '已加入歌单' : '操作失败', res.message);
-      if (res.ok) onClose();
+      if (res.ok) onClose(true);
     } finally {
       setBusyId(null);
     }
@@ -70,16 +70,21 @@ export function AddToPlaylistModal({
       }
       setNewName('');
       const addRes = await addTracksToPlaylist(res.playlist, tracks);
-      Alert.alert('新建并添加成功', addRes.message);
-      if (addRes.ok) onClose();
+      Alert.alert(addRes.ok ? '新建并添加成功' : '已新建但添加失败', addRes.message);
+      if (addRes.ok) onClose(true);
     } finally {
       setCreating(false);
     }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={() => onClose(false)}
+    >
+      <Pressable style={styles.backdrop} onPress={() => onClose(false)}>
         <Pressable
           style={[styles.card, { backgroundColor: colors.surface }]}
           onPress={(e) => e.stopPropagation()}
@@ -88,7 +93,7 @@ export function AddToPlaylistModal({
             <Text style={[styles.title, { color: colors.textPrimary }]}>
               加入自建歌单（{tracks.length} 首）
             </Text>
-            <Pressable onPress={onClose} hitSlop={10}>
+            <Pressable onPress={() => onClose(false)} hitSlop={10}>
               <Ionicons name="close" size={22} color={colors.textSecondary} />
             </Pressable>
           </View>

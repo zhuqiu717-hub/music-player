@@ -14,6 +14,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { getGlowTextStyle } from '@/components/common/AuroraGlassSurface';
 import {
   findActiveLyricIndex,
   resolveLyricDisplayState,
@@ -55,6 +56,7 @@ interface AnimatedLyricLineProps {
   userOffsetMs: number;
   isPlaying: boolean;
   compact: boolean;
+  glowEnabled: boolean;
   renderTranslation: boolean;
   renderRomanization: boolean;
   onLayoutRect: (index: number, y: number, height: number) => void;
@@ -82,11 +84,13 @@ function WordTimedActiveLine({
   style,
   isPlaying,
   userOffsetMs,
+  glowEnabled,
 }: {
   words: LyricWordToken[];
   style: TextStyle;
   isPlaying: boolean;
   userOffsetMs: number;
+  glowEnabled: boolean;
 }) {
   const isAppActive = useIsAppActive();
   const [wordPosMs, setWordPosMs] = useState(() => getPlaybackClock().positionMs);
@@ -102,6 +106,15 @@ function WordTimedActiveLine({
     return () => clearInterval(timer);
   }, [isPlaying, isAppActive, userOffsetMs]);
 
+  const litGlowStyle = useMemo(
+    () =>
+      getGlowTextStyle(glowEnabled, {
+        color: 'rgba(255, 255, 255, 0.72)',
+        intensity: 'strong',
+      }),
+    [glowEnabled]
+  );
+
   return (
     <Text style={style}>
       {words.map((token, idx) => {
@@ -109,9 +122,12 @@ function WordTimedActiveLine({
         return (
           <Text
             key={idx}
-            style={{
-              color: lit ? '#FFFFFF' : 'rgba(255, 255, 255, 0.40)',
-            }}
+            style={[
+              {
+                color: lit ? '#FFFFFF' : 'rgba(255, 255, 255, 0.40)',
+              },
+              lit ? litGlowStyle : undefined,
+            ]}
           >
             {token.text}
           </Text>
@@ -136,6 +152,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
   userOffsetMs,
   isPlaying,
   compact,
+  glowEnabled,
   renderTranslation,
   renderRomanization,
   onLayoutRect,
@@ -251,9 +268,22 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
             style={baseTextStyle}
             isPlaying={isPlaying}
             userOffsetMs={userOffsetMs}
+            glowEnabled={glowEnabled}
           />
         ) : (
-          <Text style={baseTextStyle}>{line.text}</Text>
+          <Text
+            style={[
+              baseTextStyle,
+              emphasized
+                ? getGlowTextStyle(glowEnabled, {
+                    color: 'rgba(255, 255, 255, 0.68)',
+                    intensity: 'strong',
+                  })
+                : undefined,
+            ]}
+          >
+            {line.text}
+          </Text>
         )}
 
         {renderTranslation && line.translation ? (
@@ -293,6 +323,7 @@ export const LyricView = React.memo(function LyricView({
 }: LyricViewProps) {
   const isAppActive = useIsAppActive();
   const fontScale = useFontScale();
+  const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const lineRectsRef = useRef<Record<number, { y: number; height: number }>>({});
   const currentScrollYRef = useRef(0);
@@ -767,6 +798,7 @@ export const LyricView = React.memo(function LyricView({
               userOffsetMs={userOffsetMs}
               isPlaying={isPlaying}
               compact={compact}
+              glowEnabled={auroraGlowUi}
               renderTranslation={displayState.renderTranslation}
               renderRomanization={displayState.renderRomanization}
               onLayoutRect={handleLineLayoutRect}

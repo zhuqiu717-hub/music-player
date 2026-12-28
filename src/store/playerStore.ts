@@ -21,7 +21,7 @@ import {
 } from '@/services/audio/audioDynamics';
 import { appStorage } from '@/services/storage/storage';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
-import { useOfflineCacheStore } from '@/store/offlineCacheStore';
+
 import { usePluginStore } from '@/store/pluginStore';
 import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -408,8 +408,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       return freshRes;
     };
 
-    const offlineCached = useOfflineCacheStore.getState().getCachedSource(track);
-    const cachedMedia = offlineCached ?? trackPrefetchCache.getCachedMedia(track, quality);
+    const cachedMedia = trackPrefetchCache.getCachedMedia(track, quality);
     let mediaRes = cachedMedia
       ? {
           ok: true as const,
@@ -520,12 +519,6 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (desiredPlaying) {
         useRecentPlayedStore.getState().recordTrack(track);
         reportTrackStartIfNeeded(track, get().durationMs || track.duration || 0);
-        if (useOfflineCacheStore.getState().autoCacheOnPlay) {
-          void useOfflineCacheStore
-            .getState()
-            .cacheTrackFromSource(track, mediaRes.data, quality)
-            .catch(() => {});
-        }
       }
       syncAndroidMediaNotification({
         track,
@@ -707,6 +700,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const ramp = startVolumeRamp((v) => audioService.setVolume(v), curVol, 0.02, 600);
       activeVolumeRamp = ramp;
       await ramp.promise;
+      if (activeVolumeRamp !== ramp || desiredPlaying) return;
+      activeVolumeRamp = null;
       await audioService.pause();
       await audioService.setVolume(curVol);
       set({ status: 'paused' });
@@ -921,6 +916,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           lastPausedAtMs = Date.now();
           void audioService.pause();
           set({ status: 'paused' });
+          syncAndroidMediaNotification({
+            track: state.currentTrack,
+            isPlaying: false,
+            positionMs: effectiveDurationMs,
+            durationMs: effectiveDurationMs,
+            force: true,
+          });
           return;
         }
         const mode = get().playMode;
@@ -1110,7 +1112,6 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         await Promise.all([
           audioService.init(),
           trackPrefetchCache.hydrateL2(),
-          useOfflineCacheStore.getState().hydrate(),
         ]);
         bindAudioEvents();
 
