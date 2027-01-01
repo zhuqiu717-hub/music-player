@@ -699,6 +699,19 @@ export function createQQMusicDirectPlugin(
               return { status: 'error', message: 'QQ 音乐登录未完成，请重新扫码' };
             }
 
+            const refreshKey = String(loginRes.refresh_key || loginRes.refreshKey || '').trim();
+            const refreshToken = String(
+              loginRes.refresh_token || loginRes.refreshToken || ''
+            ).trim();
+            const encryptUin = String(loginRes.encryptUin || loginRes.euin || '').trim();
+            const rawExpiredAt = Number(loginRes.expired_at ?? loginRes.expiredAt ?? 0);
+            const expiresAt =
+              Number.isFinite(rawExpiredAt) && rawExpiredAt > 0
+                ? rawExpiredAt > 1e12
+                  ? rawExpiredAt
+                  : rawExpiredAt * 1000
+                : Date.now() + 20 * 60 * 60 * 1000;
+
             let profile: PluginAccountProfile = { uid: cred.musicid, nickname: 'QQ 音乐用户' };
             try {
               profile = await fetchProfile(cred);
@@ -714,9 +727,13 @@ export function createQQMusicDirectPlugin(
                 musicid: cred.musicid,
                 musickey: cred.musickey,
                 loginType: String(cred.loginType),
+                ...(refreshKey ? { refresh_key: refreshKey } : {}),
+                ...(refreshToken ? { refresh_token: refreshToken } : {}),
+                ...(encryptUin ? { encryptUin } : {}),
                 cookie: buildCookieHeader(cred),
               },
               profile,
+              expiresAt,
             };
           } catch (err) {
             // 同机跳转 QQ 音乐 App 授权时，后台网络请求常被系统挂起报错：
@@ -733,6 +750,76 @@ export function createQQMusicDirectPlugin(
       cancelQrLogin(qrKey: string) {
         if (!qrKey) qrStartSeq += 1;
         closeQrSession(qrKey || undefined);
+      },
+
+      async refreshCredential(credential: Record<string, string>) {
+        const cred = readCredential(credential);
+        const refreshKey = String(credential.refresh_key || '').trim();
+        const refreshToken = String(credential.refresh_token || '').trim();
+        if (!cred || (!refreshKey && !refreshToken)) {
+          return null;
+        }
+        try {
+          const refreshRes = await requestMusicu(
+            'music.login.LoginServer',
+            'Login',
+            {
+              ...(refreshKey ? { refresh_key: refreshKey } : {}),
+              ...(refreshToken ? { refresh_token: refreshToken } : {}),
+              musickey: cred.musickey,
+              musicid: Number(cred.musicid),
+              loginMode: 2,
+            },
+            cred,
+            { tmeLoginType: cred.loginType }
+          );
+          const nextMusicId = String(
+            refreshRes.str_musicid || refreshRes.musicid || cred.musicid
+          ).trim();
+          const nextMusicKey = String(
+            refreshRes.musickey || refreshRes.music_key || ''
+          ).trim();
+          if (!nextMusicId || !nextMusicKey) {
+            return null;
+          }
+          const nextRefreshKey = String(
+            refreshRes.refresh_key || refreshRes.refreshKey || refreshKey
+          ).trim();
+          const nextRefreshToken = String(
+            refreshRes.refresh_token || refreshRes.refreshToken || refreshToken
+          ).trim();
+          const nextLoginType = Number(
+            refreshRes.loginType ?? refreshRes.login_type ?? cred.loginType
+          );
+          const nextCred: QqCredential = {
+            musicid: nextMusicId,
+            musickey: nextMusicKey,
+            loginType: nextLoginType,
+          };
+          const rawExpiredAt = Number(refreshRes.expired_at ?? refreshRes.expiredAt ?? 0);
+          const expiresAt =
+            Number.isFinite(rawExpiredAt) && rawExpiredAt > 0
+              ? rawExpiredAt > 1e12
+                ? rawExpiredAt
+                : rawExpiredAt * 1000
+              : Date.now() + 20 * 60 * 60 * 1000;
+
+          return {
+            credential: {
+              ...credential,
+              uin: nextCred.musicid,
+              musicid: nextCred.musicid,
+              musickey: nextCred.musickey,
+              loginType: String(nextCred.loginType),
+              ...(nextRefreshKey ? { refresh_key: nextRefreshKey } : {}),
+              ...(nextRefreshToken ? { refresh_token: nextRefreshToken } : {}),
+              cookie: buildCookieHeader(nextCred),
+            },
+            expiresAt,
+          };
+        } catch {
+          return null;
+        }
       },
 
       async validateCredential(credential: Record<string, string>) {

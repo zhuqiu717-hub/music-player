@@ -193,6 +193,22 @@ export class ExpoAudioService implements IAudioService {
       }
     }
 
+    // 后台播放期音量自愈：若底层 ExoPlayer 音量被系统音频焦点临时压低（ducking）而偏离目标音量，立刻自动回正
+    if (!this.pausedByUser && status.playing && !status.isBuffering) {
+      try {
+        const nativeVol = player.volume;
+        if (
+          typeof nativeVol === 'number' &&
+          Number.isFinite(nativeVol) &&
+          Math.abs(nativeVol - this.volume) > 0.015
+        ) {
+          player.volume = this.volume;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     let didJustFinish = false;
     if (status.didJustFinish && !this.finishEmitted) {
       this.finishEmitted = true;
@@ -216,9 +232,6 @@ export class ExpoAudioService implements IAudioService {
     this.pausedByUser = !shouldAutoPlay;
     this.suppressAutoPlayOnce = !shouldAutoPlay;
 
-    // 1. 立即同步销毁旧播放器，确保上一首歌瞬间静音且不会与新歌重叠
-    this.releaseCurrentPlayer();
-
     await this.init();
     if (seq !== this.loadSeq) return;
 
@@ -235,17 +248,42 @@ export class ExpoAudioService implements IAudioService {
       name: input.track.title,
     };
 
-    const player = createAudioPlayer(audioSource, {
-      updateInterval: 80,
-      keepAudioSessionActive: true,
-    });
+    // 优先复用现有 AudioPlayer（player.replace）而不是销毁重建：
+    // 彻底避免后台切下一首时调用 remove() 清空 audioSessionActivityKeepers 导致释放 Android AudioFocus、
+    // 被厂商音频策略重新压低音量的问题。
+    let player: AudioPlayer | null = null;
+    const existing = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
+    if (existing && typeof existing.replace === 'function') {
+      this.statusSubscription?.remove();
+      this.statusSubscription = null;
+      try {
+        if (!shouldAutoPlay) {
+          existing.pause();
+        }
+        existing.replace(audioSource);
+        player = existing;
+      } catch {
+        player = null;
+      }
+    }
+
+    if (!player) {
+      // 无可复用实例或 replace 失败时，安全销毁旧句柄并重建新播放器
+      this.releaseCurrentPlayer();
+      player = createAudioPlayer(audioSource, {
+        updateInterval: 80,
+        keepAudioSessionActive: true,
+      });
+    }
 
     if (seq !== this.loadSeq) {
-      try {
-        player.pause();
-        player.remove();
-      } catch {
-        // ignore
+      if (player !== existing) {
+        try {
+          player.pause();
+          player.remove();
+        } catch {
+          // ignore
+        }
       }
       return;
     }

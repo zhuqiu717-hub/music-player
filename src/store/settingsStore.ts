@@ -127,7 +127,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     ambientEdgeGlow: true,
     ambientEdgeIntensity: 0.65,
     syncPlayCount: true,
-    crossfadeDurationSec: 1,
+    crossfadeDurationSec: 0,
     loudnessNormalization: true,
     fluidGradientBackground: true,
     auroraGlowUi: true,
@@ -304,7 +304,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     },
 
     setCrossfadeDurationSec: async (seconds) => {
-      const clamped = Math.max(0, Math.min(5, Math.round(seconds)));
+      const clamped = Math.max(0, Math.min(5, Math.round(seconds * 10) / 10));
       if (get().crossfadeDurationSec === clamped) return;
       set({ crossfadeDurationSec: clamped });
       await flushSave();

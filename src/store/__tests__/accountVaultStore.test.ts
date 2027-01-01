@@ -17,10 +17,12 @@ const mockSafeRefreshCredential = jest.fn();
 const mockSafeValidateCredential = jest.fn();
 const mockUpdatePluginConfig = jest.fn(async () => {});
 const mockGetConfig = jest.fn(() => ({}));
+const mockGetAllConfigs = jest.fn(() => ({}));
 
 jest.mock('@/core/plugin/PluginManager', () => ({
   pluginManager: {
     getConfig: () => mockGetConfig(),
+    getAllConfigs: () => mockGetAllConfigs(),
     setConfig: jest.fn(),
     safeRefreshCredential: (pluginId: string, cred: Record<string, string>) =>
       mockSafeRefreshCredential(pluginId, cred),
@@ -105,5 +107,51 @@ describe('accountVaultStore', () => {
 
     expect(await refreshTask).toBe(false);
     expect(useAccountVaultStore.getState().slots['netease-music-direct']).toBeUndefined();
+  });
+
+  it('hydrate 时若 accountVault 缺失但 pluginConfigs 存有有效凭证，应自动反向恢复登录态', async () => {
+    useAccountVaultStore.setState({ slots: {}, hydrated: false });
+    mockGetAllConfigs.mockReturnValueOnce({
+      'qq-music-direct': {
+        uin: '123456',
+        musickey: 'Q_H_L_valid_key',
+      },
+    });
+
+    await useAccountVaultStore.getState().hydrate();
+    const slot = useAccountVaultStore.getState().slots['qq-music-direct'];
+    expect(slot?.loggedIn).toBe(true);
+    expect(slot?.credential.musickey).toBe('Q_H_L_valid_key');
+  });
+
+  it('refreshAllDueCredentials 应自动续签临期账号并跳过远未过期的账号', async () => {
+    mockSafeRefreshCredential.mockResolvedValue({
+      ok: true,
+      pluginId: 'qq-music-direct',
+      data: {
+        credential: { musickey: 'refreshed_key', refresh_key: 'rk_2' },
+        expiresAt: Date.now() + 20 * 60 * 60 * 1000,
+      },
+    });
+
+    await useAccountVaultStore.getState().saveLoginResult('qq-music-direct', {
+      credential: { musickey: 'old_key', refresh_key: 'rk_1' },
+      expiresAt: Date.now() + 30 * 60 * 1000, // 仅剩 30 分钟（< 2 小时提前量）
+    });
+    await useAccountVaultStore.getState().saveLoginResult('netease-music-direct', {
+      credential: { cookie: 'MUSIC_U=fresh' },
+      expiresAt: Date.now() + 5 * 24 * 60 * 60 * 1000, // 还有 5 天
+    });
+
+    const ok = await useAccountVaultStore.getState().refreshAllDueCredentials(false);
+    expect(ok).toBe(true);
+    expect(mockSafeRefreshCredential).toHaveBeenCalledTimes(1);
+    expect(mockSafeRefreshCredential).toHaveBeenCalledWith(
+      'qq-music-direct',
+      expect.objectContaining({ refresh_key: 'rk_1' })
+    );
+    expect(useAccountVaultStore.getState().slots['qq-music-direct'].credential.musickey).toBe(
+      'refreshed_key'
+    );
   });
 });

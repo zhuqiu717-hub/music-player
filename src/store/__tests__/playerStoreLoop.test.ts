@@ -95,6 +95,7 @@ jest.mock('@/core/plugin/PluginManager', () => ({
 }));
 
 import { usePlayerStore } from '@/store/playerStore';
+import { useSettingsStore } from '@/store/settingsStore';
 
 const TRACK_1: MusicItem = {
   id: 'song-1',
@@ -140,6 +141,7 @@ describe('playerStore single-track loop playback', () => {
     mockSafeGetMediaSource.mockClear();
 
     await usePlayerStore.getState().hydrate();
+    useSettingsStore.setState({ crossfadeDurationSec: 0 });
   });
 
   it('单曲循环模式下曲目播完应原地重播当前歌曲，绝不切到下一首', async () => {

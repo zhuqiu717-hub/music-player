@@ -38,7 +38,11 @@ export function useAppBootstrap(): { ready: boolean } {
         await runStep(() => useAccountVaultStore.getState().hydrate());
         await runStep(() => usePlayerStore.getState().hydrate());
         void runStep(() => requestAndroidNotificationPermission());
-        void runStep(() => useLibraryStore.getState().fetchPlaylists());
+        // 先静默检查临期/过期凭证续签，再拉取歌单，避免隔天启动时旧 musickey/cookie 直接报错
+        void runStep(async () => {
+          await useAccountVaultStore.getState().refreshAllDueCredentials(false);
+          await useLibraryStore.getState().fetchPlaylists();
+        });
       } finally {
         if (active) {
           setReady(true);

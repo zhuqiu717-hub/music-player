@@ -762,28 +762,7 @@ export const LyricView = React.memo(function LyricView({
           const clampedDistance = Math.min(3, Math.abs(index - referenceIndex));
 
           if (line.isInterlude) {
-            return (
-              <View
-                key={`${line.timeMs}-${index}`}
-                style={styles.interludeRow}
-                onLayout={(e) => {
-                  handleLineLayoutRect(
-                    index,
-                    e.nativeEvent.layout.y,
-                    e.nativeEvent.layout.height
-                  );
-                }}
-              >
-                <Text
-                  style={[
-                    styles.interludeDots,
-                    isCurrent && styles.interludeDotsActive,
-                  ]}
-                >
-                  •  •  •
-                </Text>
-              </View>
-            );
+            return null;
           }
 
           return (

@@ -5,7 +5,33 @@ import { usePluginStore } from '@/store/pluginStore';
 import type { PluginAccountProfile } from '@/types/plugin';
 
 const ACCOUNT_VAULT_STORAGE_KEY = '@tablet_music/account_vault_v1';
-const REFRESH_LEAD_TIME_MS = 60 * 60 * 1000; // 距过期不足 1 小时自动触发续签
+const REFRESH_LEAD_TIME_MS = 2 * 60 * 60 * 1000; // 距过期不足 2 小时自动触发续签
+const FALLBACK_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000; // 未记录 expiresAt 的历史槽位每 12 小时尝试续签一次
+
+function hasUsableCredentialInConfig(
+  pluginId: string,
+  cfg?: Record<string, string>
+): boolean {
+  if (!cfg) return false;
+  const cookie = String(cfg.cookie || '').trim();
+  if (pluginId === 'qq-music-direct') {
+    const hasKey =
+      Boolean(String(cfg.musickey || '').trim()) ||
+      /qqmusic_key=[^;\s]+/i.test(cookie) ||
+      /qm_keyst=[^;\s]+/i.test(cookie);
+    const hasUin =
+      Boolean(String(cfg.uin || cfg.musicid || '').trim()) ||
+      /(?:^|;\s*)(?:uin|qqmusic_uin)=[^;\s]+/i.test(cookie);
+    return hasKey && hasUin;
+  }
+  if (pluginId === 'netease-music-direct') {
+    return /MUSIC_U=[^;\s]+/i.test(cookie);
+  }
+  if (pluginId === 'kugou-music-direct') {
+    return Boolean(String(cfg.userid || '').trim() && String(cfg.token || '').trim());
+  }
+  return Boolean(cookie);
+}
 
 export interface PluginAccountSlot {
   pluginId: string;
@@ -32,6 +58,7 @@ interface AccountVaultState {
     }
   ) => Promise<void>;
   ensureFreshCredential: (pluginId: string, force?: boolean) => Promise<boolean>;
+  refreshAllDueCredentials: (force?: boolean) => Promise<boolean>;
   validateSlot: (pluginId: string) => Promise<boolean>;
   validateSlotDetailed: (pluginId: string) => Promise<AccountValidationOutcome>;
   logoutSlot: (pluginId: string) => Promise<void>;
@@ -63,12 +90,12 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
     if (vaultHydratePromise) return vaultHydratePromise;
 
     vaultHydratePromise = (async () => {
+      const cleanSlots: Record<string, PluginAccountSlot> = {};
       try {
         const raw = await AsyncStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as unknown;
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const cleanSlots: Record<string, PluginAccountSlot> = {};
             for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
               if (
                 value &&
@@ -80,28 +107,50 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
                 cleanSlots[key] = value as PluginAccountSlot;
               }
             }
-            set({ slots: cleanSlots, hydrated: true });
-            // 将已登录槽位的凭证同步回插件配置与 pluginStore
-            let injectedAny = false;
-            Object.values(cleanSlots).forEach((slot) => {
-              if (slot.loggedIn && slot.credential) {
-                injectedAny = true;
-                pluginManager.setConfig(slot.pluginId, {
-                  ...pluginManager.getConfig(slot.pluginId),
-                  ...slot.credential,
-                });
-              }
-            });
-            if (injectedAny) {
-              usePluginStore.getState().syncConfigsFromManager();
-            }
-            return;
           }
         }
       } catch {
         // 忽略损坏缓存
       }
-      set({ hydrated: true });
+
+      // 反向兜底：若 pluginStore 中保存了有效凭证而 accountVault 缺失对应槽位，自动恢复登录态
+      let recoveredFromPluginConfig = false;
+      const allConfigs =
+        typeof pluginManager.getAllConfigs === 'function'
+          ? pluginManager.getAllConfigs()
+          : {};
+      for (const [pluginId, cfg] of Object.entries(allConfigs)) {
+        if (!cleanSlots[pluginId]?.loggedIn && hasUsableCredentialInConfig(pluginId, cfg)) {
+          cleanSlots[pluginId] = {
+            pluginId,
+            loggedIn: true,
+            credential: { ...cfg },
+            updatedAt: Date.now(),
+          };
+          recoveredFromPluginConfig = true;
+        }
+      }
+
+      set({ slots: cleanSlots, hydrated: true });
+
+      if (recoveredFromPluginConfig) {
+        void persistSlots(cleanSlots);
+      }
+
+      // 将已登录槽位的凭证同步回插件配置与 pluginStore
+      let injectedAny = false;
+      Object.values(cleanSlots).forEach((slot) => {
+        if (slot.loggedIn && slot.credential) {
+          injectedAny = true;
+          pluginManager.setConfig(slot.pluginId, {
+            ...pluginManager.getConfig(slot.pluginId),
+            ...slot.credential,
+          });
+        }
+      });
+      if (injectedAny) {
+        usePluginStore.getState().syncConfigsFromManager();
+      }
     })().finally(() => {
       vaultHydratePromise = null;
     });
@@ -137,8 +186,9 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
 
     const nearExpiry =
       typeof slot.expiresAt === 'number' &&
-      slot.expiresAt > 0 &&
-      Date.now() >= slot.expiresAt - REFRESH_LEAD_TIME_MS;
+      slot.expiresAt > 0
+        ? Date.now() >= slot.expiresAt - REFRESH_LEAD_TIME_MS
+        : Date.now() - (slot.updatedAt || 0) >= FALLBACK_REFRESH_INTERVAL_MS;
 
     if (!force && !nearExpiry) return true;
 
@@ -165,6 +215,21 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
 
     refreshPromises.set(pluginId, task);
     return task;
+  },
+
+  refreshAllDueCredentials: async (force = false) => {
+    const loggedInIds = Object.values(get().slots)
+      .filter((s) => s.loggedIn)
+      .map((s) => s.pluginId);
+    if (loggedInIds.length === 0) return false;
+    const results = await Promise.all(
+      loggedInIds.map((id) =>
+        get()
+          .ensureFreshCredential(id, force)
+          .catch(() => false)
+      )
+    );
+    return results.some(Boolean);
   },
 
   validateSlotDetailed: async (pluginId) => {

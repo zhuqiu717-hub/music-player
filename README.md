@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.6-blue)
+![Version](https://img.shields.io/badge/version-1.3.6.1-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.6` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.6.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.6/TabletMusicPlayer-v1.3.6.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.6](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6)
-- **历史版本**：[Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5) · [Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.6.1` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.6.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.6.1/TabletMusicPlayer-v1.3.6.1.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.6.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6.1)
+- **历史版本**：[Releases · v1.3.6](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6) · [Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5) · [Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -246,6 +246,18 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.6.1` (2027-01-01)
+- **双平台登录态静默自动续签与启动恢复**
+  - **QQ 音乐**持久化并使用 `refresh_key` / `refresh_token` 实现 `refreshCredential` 静默续签；**网易云音乐**接入 `login/refresh` 自动刷新 `MUSIC_U`
+  - `accountVaultStore` 新增 `refreshAllDueCredentials`（距过期不足 2 小时或每 12 小时自动续签），并支持从 `pluginStore` 反向兜底恢复登录态
+  - 启动引导先静默续签再拉歌单，拉取歌单遇鉴权失效自动续签重拉一次，告别隔天掉登录报错
+- **后台切歌复用播放器与音量自愈**
+  - `ExpoAudioService` 优先复用现有 `AudioPlayer`（`player.replace`），避免后台切歌释放 Android `AudioFocus` 被系统压低音量；底层音量受 ducking 偏移时自动回正
+- **感知曲线音量淡入淡出**
+  - `audioDynamics` 新增墙钟驱动的感知曲线淡入/淡出控制器（`fadeIn: t^2.2` / `fadeOut: 1 - (1 - t)^2.2`），支持中途 cancel 防连点抢音量
+  - 设置页新增简洁淡入淡出开关（关闭 / `0.5s`），并优化 `LyricView` 细节
+  - 单元测试由 26 套 / 94 项扩充至 **27 套 / 103 项全部通过**（`typecheck` 0 错误，零句柄泄漏警告）
 
 ### `v1.3.6` (2026-12-28)
 - **极光玻璃质感与可选发光字效（`AuroraGlassSurface`）**

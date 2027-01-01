@@ -370,6 +370,7 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
               cookie,
             },
             profile,
+            expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
           };
         })();
         session.exchanging = exchangeTask;
@@ -378,6 +379,28 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
 
       cancelQrLogin(qrKey: string) {
         activeQrSessions.delete(qrKey);
+      },
+
+      async refreshCredential(credential: Record<string, string>) {
+        const cookie = (credential.cookie || '').trim();
+        if (!cookie || !extractCookieValue(cookie, 'MUSIC_U')) {
+          return null;
+        }
+        try {
+          const { cookie: refreshedCookie } = await callWeapi('login/refresh', {}, cookie);
+          if (!extractCookieValue(refreshedCookie, 'MUSIC_U')) {
+            return null;
+          }
+          return {
+            credential: {
+              ...credential,
+              cookie: refreshedCookie,
+            },
+            expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+          };
+        } catch {
+          return null;
+        }
       },
 
       async validateCredential(credential: Record<string, string>) {

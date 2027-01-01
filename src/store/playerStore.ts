@@ -85,6 +85,84 @@ let activeBackupHeaders: Record<string, string> | undefined;
 let triedBackupCursor = 0;
 let triedCredentialRefresh = false;
 let activeVolumeRamp: VolumeRampHandle | null = null;
+let appInBackground = false;
+let pauseFadeToken = 0;
+
+interface PendingFadeInState {
+  loadToken: number;
+  startVolume: number;
+  targetVolume: number;
+  durationMs: number;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
+}
+let pendingFadeIn: PendingFadeInState | null = null;
+
+function isAppInForeground(): boolean {
+  if (appInBackground) return false;
+  const curState = AppState?.currentState;
+  if (curState === 'background' || curState === 'inactive') return false;
+  return true;
+}
+
+function clearPendingFadeIn(): void {
+  if (!pendingFadeIn) return;
+  if (pendingFadeIn.fallbackTimer) {
+    clearTimeout(pendingFadeIn.fallbackTimer);
+  }
+  pendingFadeIn = null;
+}
+
+function cancelAllVolumeFades(): void {
+  clearPendingFadeIn();
+  activeVolumeRamp?.cancel();
+  activeVolumeRamp = null;
+}
+
+function triggerPendingFadeInNow(expectedToken?: number): void {
+  const pending = pendingFadeIn;
+  if (!pending) return;
+  if (expectedToken !== undefined && pending.loadToken !== expectedToken) return;
+  clearPendingFadeIn();
+  if (!desiredPlaying || pending.loadToken !== activeLoadToken) return;
+
+  // 若触发时已切到后台，直接恢复满音量，绝不依赖后台 JS 定时器爬坡
+  if (!isAppInForeground()) {
+    activeVolumeRamp?.cancel();
+    activeVolumeRamp = null;
+    void audioService.setVolume(pending.targetVolume);
+    return;
+  }
+
+  activeVolumeRamp?.cancel();
+  const ramp = startVolumeRamp(
+    (v) => audioService.setVolume(v),
+    pending.startVolume,
+    pending.targetVolume,
+    pending.durationMs,
+    'fadeIn'
+  );
+  activeVolumeRamp = ramp;
+  void ramp.promise.then(() => {
+    if (activeVolumeRamp === ramp) {
+      activeVolumeRamp = null;
+    }
+  });
+}
+
+function flushFadeInForBackground(): void {
+  if (pendingFadeIn) {
+    const targetVol = pendingFadeIn.targetVolume;
+    clearPendingFadeIn();
+    if (desiredPlaying) {
+      void audioService.setVolume(targetVol);
+    }
+  }
+  if (activeVolumeRamp && activeVolumeRamp.direction === 'in') {
+    const ramp = activeVolumeRamp;
+    activeVolumeRamp = null;
+    ramp.finishNow();
+  }
+}
 let scrobbleSessionToken = -1;
 let scrobbleStartReported = false;
 let scrobbleCompleteReported = false;
@@ -317,12 +395,24 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     targetQueue: MusicItem[],
     targetIndex: number,
     autoPlay = true,
-    restrictedSkipDepth = 0
+    restrictedSkipDepth = 0,
+    isNaturalFinish = false
   ) => {
     const track = targetQueue[targetIndex];
     if (!track) return;
 
+    // 必须在 set({ status: 'loading' }) 之前捕获切歌前真实播放状态，否则淡出条件永远为 false
+    const prevState = get();
+    const wasActivelyPlaying =
+      !isNaturalFinish &&
+      hasLoadedCurrentTrack &&
+      prevState.status === 'playing' &&
+      !prevState.errorMessage;
+    const prevTrackForFade = prevState.currentTrack;
+
     const loadToken = ++activeLoadToken;
+    pauseFadeToken += 1;
+    cancelAllVolumeFades();
     resetScrobbleSession(loadToken);
     desiredPlaying = autoPlay;
     hasLoadedCurrentTrack = false;
@@ -371,28 +461,55 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       });
     }
 
-    // 切歌前若开启淡入淡出且正在播放，先做 250–400ms 柔滑淡出再停掉旧曲目，避免爆音
-    activeVolumeRamp?.cancel();
-    activeVolumeRamp = null;
-    const fadeSec = useSettingsStore.getState().crossfadeDurationSec ?? 0;
-    if (fadeSec > 0 && hasLoadedCurrentTrack && get().status === 'playing') {
-      const fadeOutMs = Math.min(420, Math.round(fadeSec * 220));
-      const curVol = computeNormalizedVolume(
-        get().currentTrack,
-        useSettingsStore.getState().loudnessNormalization
-      );
-      const outRamp = startVolumeRamp((v) => audioService.setVolume(v), curVol, 0.05, fadeOutMs);
-      activeVolumeRamp = outRamp;
-      await outRamp.promise;
-      if (loadToken !== activeLoadToken) return;
-    }
-    await audioService.stop();
-    if (loadToken !== activeLoadToken) return;
-
     // 歌词走完全独立的异步任务，绝不阻塞音频直链起播！
     if (!cachedLyric) {
       resolveLyricAsync(track, loadToken);
     }
+
+    // 切歌淡出与新歌直链拉取并行启动：旧歌丝滑渐弱的同时新歌直链已在路上，兼顾听感与秒切响应
+    const cachedMedia = autoPlay ? trackPrefetchCache.getCachedMedia(track, quality) : null;
+    const prefetchedMediaPromise = !autoPlay
+      ? null
+      : cachedMedia
+        ? Promise.resolve({
+            ok: true as const,
+            data: cachedMedia,
+            pluginId: track.pluginId,
+            error: undefined as string | undefined,
+          })
+        : pluginManager.safeGetMediaSource(track, quality);
+
+    const fadeSec = useSettingsStore.getState().crossfadeDurationSec ?? 0;
+    if (isAppInForeground() && fadeSec > 0 && wasActivelyPlaying) {
+      const fadeOutMs = Math.min(650, Math.max(200, Math.round(fadeSec * 500)));
+      const curVol = computeNormalizedVolume(
+        prevTrackForFade,
+        useSettingsStore.getState().loudnessNormalization
+      );
+      const outRamp = startVolumeRamp(
+        (v) => audioService.setVolume(v),
+        curVol,
+        0.005,
+        fadeOutMs,
+        'fadeOut'
+      );
+      activeVolumeRamp = outRamp;
+      await outRamp.promise;
+      if (activeVolumeRamp === outRamp) {
+        activeVolumeRamp = null;
+      }
+      if (loadToken !== activeLoadToken) return;
+    }
+    if (isNaturalFinish) {
+      // 自然播完切下一首时旧曲目已停在 EOF，不调用 stop() 销毁播放器，
+      // 保持 ExoPlayer 实例与 Android AudioFocus 持续不断开，杜绝后台自动切歌音量被系统压低。
+    } else if (!isAppInForeground() && autoPlay) {
+      // 后台通知栏/蓝牙耳机主动切歌：仅暂停静音而不销毁实例，持续保活 AudioFocus
+      await audioService.pause();
+    } else {
+      await audioService.stop();
+    }
+    if (loadToken !== activeLoadToken) return;
 
     if (!autoPlay) return;
 
@@ -408,15 +525,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       return freshRes;
     };
 
-    const cachedMedia = trackPrefetchCache.getCachedMedia(track, quality);
-    let mediaRes = cachedMedia
-      ? {
-          ok: true as const,
-          data: cachedMedia,
-          pluginId: track.pluginId,
-          error: undefined as string | undefined,
-        }
-      : await pluginManager.safeGetMediaSource(track, quality);
+    let mediaRes = await prefetchedMediaPromise!;
 
     if (!cachedMedia) {
       usePluginStore.getState().syncFromManager();
@@ -493,9 +602,14 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     try {
       const settingsSnap = useSettingsStore.getState();
       const targetVolume = computeNormalizedVolume(track, settingsSnap.loudnessNormalization);
-      const fadeInMs = desiredPlaying ? Math.round((settingsSnap.crossfadeDurationSec ?? 0) * 1000) : 0;
-      if (fadeInMs > 0) {
-        await audioService.setVolume(0.08);
+      const rawFadeMs = desiredPlaying
+        ? Math.round((settingsSnap.crossfadeDurationSec ?? 0) * 1000)
+        : 0;
+      // 核心保护：仅在前台才启动渐入；后台切下一首永远直接设满目标音量，彻底杜绝后台 JS 定时器挂起导致音量卡死在低位
+      const shouldFadeIn = rawFadeMs > 0 && isAppInForeground();
+      const startVol = 0.015;
+      if (shouldFadeIn) {
+        await audioService.setVolume(startVol);
       } else {
         await audioService.setVolume(targetVolume);
       }
@@ -503,14 +617,27 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (loadToken !== activeLoadToken) return;
       hasLoadedCurrentTrack = true;
       currentStreamNeedsRefresh = false;
-      if (fadeInMs > 0) {
-        activeVolumeRamp?.cancel();
-        activeVolumeRamp = startVolumeRamp(
-          (v) => audioService.setVolume(v),
-          0.08,
-          targetVolume,
-          fadeInMs
-        );
+      if (shouldFadeIn && desiredPlaying) {
+        // 延后到音频真正缓冲完毕并出声（playbackStatusUpdate 报告 isPlaying && positionMs > 0）那一刻才开跑淡入，
+        // 避免远程流缓冲期间淡入计时提前跑完导致用户听不到渐入效果
+        if (!isAppInForeground()) {
+          await audioService.setVolume(targetVolume);
+        } else {
+          clearPendingFadeIn();
+          pendingFadeIn = {
+            loadToken,
+            startVolume: startVol,
+            targetVolume,
+            durationMs: rawFadeMs,
+            fallbackTimer: unrefTimer(
+              setTimeout(() => {
+                triggerPendingFadeInNow(loadToken);
+              }, 1600)
+            ),
+          };
+        }
+      } else if (desiredPlaying) {
+        await audioService.setVolume(targetVolume);
       }
       set({
         status: desiredPlaying ? 'playing' : 'paused',
@@ -591,6 +718,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     if (!track) return;
 
     const loadToken = ++activeLoadToken;
+    pauseFadeToken += 1;
+    cancelAllVolumeFades();
     resetScrobbleSession(loadToken);
     desiredPlaying = true;
     hasLoadedCurrentTrack = false;
@@ -598,6 +727,12 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     recoveryTokenId = loadToken;
     recoveryCountForToken = 0;
     lastRecoveryAtMs = 0;
+
+    const replayTargetVol = computeNormalizedVolume(
+      track,
+      useSettingsStore.getState().loudnessNormalization
+    );
+    await audioService.setVolume(replayTargetVol);
 
     set({
       status: 'playing',
@@ -697,7 +832,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         cur.currentTrack,
         useSettingsStore.getState().loudnessNormalization
       );
-      const ramp = startVolumeRamp((v) => audioService.setVolume(v), curVol, 0.02, 600);
+      const ramp = startVolumeRamp(
+        (v) => audioService.setVolume(v),
+        curVol,
+        0.005,
+        isAppInForeground() ? 650 : 0,
+        'fadeOut'
+      );
       activeVolumeRamp = ramp;
       await ramp.promise;
       if (activeVolumeRamp !== ramp || desiredPlaying) return;
@@ -728,13 +869,32 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         'change',
         (nextAppState: AppStateStatus) => {
           if (nextAppState === 'background' || nextAppState === 'inactive') {
+            appInBackground = true;
+            // 切到后台立刻完成所有进行中/待触发的淡入，杜绝 JS 定时器在后台被节流冻结导致音量长期偏小
+            flushFadeInForBackground();
             if (lastBackgroundAtMs === 0) {
               lastBackgroundAtMs = Date.now();
             }
           } else if (nextAppState === 'active') {
+            appInBackground = false;
             const awayMs =
               lastBackgroundAtMs > 0 ? Date.now() - lastBackgroundAtMs : 0;
             lastBackgroundAtMs = 0;
+            // 回到前台顺手校准一次目标音量（若无活跃淡入淡出）
+            const activeCur = get();
+            if (
+              desiredPlaying &&
+              activeCur.currentTrack &&
+              activeCur.status === 'playing' &&
+              !activeVolumeRamp &&
+              !pendingFadeIn
+            ) {
+              const normVol = computeNormalizedVolume(
+                activeCur.currentTrack,
+                useSettingsStore.getState().loudnessNormalization
+              );
+              void audioService.setVolume(normVol);
+            }
             if (awayMs >= BACKGROUND_CACHE_FLUSH_MS) {
               trackPrefetchCache.clearMediaCache();
               const cur = get();
@@ -857,6 +1017,20 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       // 仅当播放状态或总时长变化时才更新主 Store。
       publishPlaybackClock(snapshot.positionMs, nextDurationMs);
 
+      // 音频真正开始缓冲完毕并出声时，才触发挂起的前台淡入；并用原生 80ms 帧顺手推进音量曲线防定时器抖动
+      if (
+        pendingFadeIn &&
+        desiredPlaying &&
+        snapshot.isPlaying &&
+        !snapshot.isBuffering &&
+        snapshot.positionMs > 0
+      ) {
+        triggerPendingFadeInNow(activeLoadToken);
+      }
+      if (activeVolumeRamp) {
+        activeVolumeRamp.tick();
+      }
+
       if (
         nextDurationMs !== state.durationMs ||
         nextStatus !== state.status
@@ -935,8 +1109,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
               mode === 'shuffle' && queue.length > 1
                 ? pickNextShuffleIndex(queue, currentIndex)
                 : (currentIndex + 1) % queue.length;
-            // 自然播完自动切下一首：启用受限曲目自动跳过（restrictedSkipDepth = 1）
-            void loadAndPlayIndex(queue, nextIndex, true, 1);
+            // 自然播完自动切下一首：启用受限曲目自动跳过（restrictedSkipDepth = 1），跳过无意义的旧歌淡出
+            void loadAndPlayIndex(queue, nextIndex, true, 1, true);
           }
         }
       }
@@ -1218,9 +1392,20 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         state.status === 'loading' ||
         state.status === 'buffering'
       ) {
+        const wasPlayingAudio = state.status === 'playing' && hasLoadedCurrentTrack;
         desiredPlaying = false;
         lastPausedAtMs = Date.now();
-        await audioService.pause();
+        const myPauseToken = ++pauseFadeToken;
+        cancelAllVolumeFades();
+
+        const settingsSnap = useSettingsStore.getState();
+        const fadeSec = settingsSnap.crossfadeDurationSec ?? 0;
+        const targetVol = computeNormalizedVolume(
+          state.currentTrack,
+          settingsSnap.loudnessNormalization
+        );
+
+        // 先立即响应暂停 UI 与通知栏，点击手感零延迟
         set({ status: 'paused', positionMs: latestPos, durationMs: latestDur });
         syncAndroidMediaNotification({
           track: state.currentTrack,
@@ -1229,6 +1414,31 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           durationMs: latestDur,
           force: true,
         });
+
+        if (wasPlayingAudio && fadeSec > 0 && isAppInForeground()) {
+          const pauseFadeMs = Math.min(450, Math.max(200, Math.round(fadeSec * 500)));
+          const outRamp = startVolumeRamp(
+            (v) => audioService.setVolume(v),
+            targetVol,
+            0.005,
+            pauseFadeMs,
+            'fadeOut'
+          );
+          activeVolumeRamp = outRamp;
+          await outRamp.promise;
+          if (activeVolumeRamp === outRamp) {
+            activeVolumeRamp = null;
+          }
+          // 淡出期间若用户又点了继续播放或切歌，立刻放弃暂停
+          if (desiredPlaying || myPauseToken !== pauseFadeToken) {
+            return;
+          }
+          await audioService.pause();
+          await audioService.setVolume(targetVol);
+        } else {
+          await audioService.pause();
+          await audioService.setVolume(targetVol);
+        }
       } else if (hasLoadedCurrentTrack) {
         const pausedTooLong =
           currentStreamIsRemote &&
@@ -1249,7 +1459,37 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         }
 
         desiredPlaying = true;
-        await audioService.play();
+        pauseFadeToken += 1;
+        cancelAllVolumeFades();
+
+        const settingsSnap = useSettingsStore.getState();
+        const fadeSec = settingsSnap.crossfadeDurationSec ?? 0;
+        const targetVol = computeNormalizedVolume(
+          state.currentTrack,
+          settingsSnap.loudnessNormalization
+        );
+
+        if (fadeSec > 0 && isAppInForeground()) {
+          const resumeFadeMs = Math.min(900, Math.max(250, Math.round(fadeSec * 1000)));
+          await audioService.setVolume(0.02);
+          await audioService.play();
+          const inRamp = startVolumeRamp(
+            (v) => audioService.setVolume(v),
+            0.02,
+            targetVol,
+            resumeFadeMs,
+            'fadeIn'
+          );
+          activeVolumeRamp = inRamp;
+          void inRamp.promise.then(() => {
+            if (activeVolumeRamp === inRamp) {
+              activeVolumeRamp = null;
+            }
+          });
+        } else {
+          await audioService.setVolume(targetVol);
+          await audioService.play();
+        }
         set({ status: 'playing', positionMs: latestPos, durationMs: latestDur });
         syncAndroidMediaNotification({
           track: state.currentTrack,
@@ -1392,6 +1632,8 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (nextQueue.length === 0) {
         // 递增 activeLoadToken 并复位播放意图，彻底阻断加载中残留任务起播幽灵音频
         activeLoadToken += 1;
+        pauseFadeToken += 1;
+        cancelAllVolumeFades();
         desiredPlaying = false;
         hasLoadedCurrentTrack = false;
         resetShuffleDeck();

@@ -3,6 +3,7 @@ import { KUGOU_DIRECT_PLUGIN_ID } from '@/core/plugin/kugouDirectPlugin';
 import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
+import { useAccountVaultStore } from '@/store/accountVaultStore';
 import { usePluginStore } from '@/store/pluginStore';
 import { useRecommendationFeedbackStore } from '@/store/recommendationFeedbackStore';
 import type { MusicItem, PlaylistItem } from '@/types/plugin';
@@ -106,7 +107,32 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   fetchPlaylists: async () => {
     const seq = ++playlistsFetchSeq;
     set({ loadingPlaylists: true });
-    const { playlists, errors } = await pluginManager.getAllEnabledPlaylists();
+    let { playlists, errors } = await pluginManager.getAllEnabledPlaylists();
+
+    // 若已登录平台拉歌单出现鉴权过期/失败，自动尝试静默续签一次并重拉歌单
+    const authFailedIds = Array.from(
+      new Set(
+        errors
+          .filter((e) => /过期|失效|登录|301|1000|104400|104401|未授权|token/i.test(e.error))
+          .map((e) => e.pluginId)
+      )
+    );
+    if (authFailedIds.length > 0 && seq === playlistsFetchSeq) {
+      const refreshedList = await Promise.all(
+        authFailedIds.map((pid) =>
+          useAccountVaultStore
+            .getState()
+            .ensureFreshCredential(pid, true)
+            .catch(() => false)
+        )
+      );
+      if (refreshedList.some(Boolean) && seq === playlistsFetchSeq) {
+        const retried = await pluginManager.getAllEnabledPlaylists();
+        playlists = retried.playlists;
+        errors = retried.errors;
+      }
+    }
+
     usePluginStore.getState().syncFromManager();
     // 忽略过期并发拉取，避免登录前旧请求覆盖登录后最新歌单
     if (seq !== playlistsFetchSeq) return;

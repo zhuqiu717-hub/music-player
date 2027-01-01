@@ -1,4 +1,5 @@
 import {
+  applyPerceptualCurve,
   computeNormalizedVolume,
   startVolumeRamp,
 } from '@/services/audio/audioDynamics';
@@ -65,5 +66,31 @@ describe('audioDynamics', () => {
     expect(rampCalls.length).toBe(countAfterCancel);
     expect(rampCalls[0]).toBe(0);
     expect(rampCalls[rampCalls.length - 1]).toBeLessThan(1);
+  });
+
+  it('人耳感知曲线应满足 fadeIn 前段柔和抬升、fadeOut 前段明显衰减，且 finishNow 立即落至目标音量', async () => {
+    expect(applyPerceptualCurve(0.5, 'fadeIn')).toBeLessThan(0.3);
+    expect(applyPerceptualCurve(0.5, 'fadeOut')).toBeGreaterThan(0.7);
+
+    jest.useFakeTimers();
+    const calls: number[] = [];
+    const handle = startVolumeRamp((v) => {
+      calls.push(v);
+    }, 0.02, 0.92, 1000, 'fadeIn');
+
+    expect(handle.direction).toBe('in');
+    expect(handle.targetVolume).toBe(0.92);
+
+    jest.advanceTimersByTime(120);
+    expect(calls[calls.length - 1]).toBeLessThan(0.4);
+
+    // 模拟切后台触发 finishNow，应立即一步落至 0.92 且不再触发后续步进
+    handle.finishNow();
+    await handle.promise;
+    expect(calls[calls.length - 1]).toBe(0.92);
+
+    const settledLen = calls.length;
+    jest.advanceTimersByTime(1500);
+    expect(calls.length).toBe(settledLen);
   });
 });

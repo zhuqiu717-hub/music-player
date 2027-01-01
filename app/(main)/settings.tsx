@@ -536,22 +536,25 @@ export default function SettingsScreen() {
           <View style={styles.prefRow}>
             <View style={styles.prefText}>
               <Text style={[styles.prefTitle, { color: colors.textPrimary }]}>
-                切歌淡入淡出（Crossfade）
+                声音渐入渐出（0.5s）
               </Text>
               <Text style={[styles.prefDesc, { color: colors.textMuted }]}>
-                切歌与起播时音量柔滑过渡，消除突兀切音
+                默认关闭；开启后在切歌、起播与暂停/继续时提供 0.5 秒平滑过渡（后台自动满音量防衰减）
               </Text>
             </View>
             <View style={styles.qualityGroup}>
-              {[0, 1, 2, 3].map((sec) => (
-                <FramelessButton
-                  key={sec}
-                  label={sec === 0 ? '关闭' : `${sec}s`}
-                  size="sm"
-                  active={crossfadeDurationSec === sec}
-                  onPress={() => void setCrossfadeDurationSec(sec)}
-                />
-              ))}
+              <FramelessButton
+                label="关闭"
+                size="sm"
+                active={crossfadeDurationSec <= 0}
+                onPress={() => void setCrossfadeDurationSec(0)}
+              />
+              <FramelessButton
+                label="0.5s"
+                size="sm"
+                active={crossfadeDurationSec > 0}
+                onPress={() => void setCrossfadeDurationSec(0.5)}
+              />
             </View>
           </View>
 

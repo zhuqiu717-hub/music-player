@@ -216,7 +216,7 @@ export const appStorage = {
       ambientEdgeGlow: true,
       ambientEdgeIntensity: 0.65,
       syncPlayCount: true,
-      crossfadeDurationSec: 1,
+      crossfadeDurationSec: 0,
       loudnessNormalization: true,
       fluidGradientBackground: true,
       auroraGlowUi: true,
