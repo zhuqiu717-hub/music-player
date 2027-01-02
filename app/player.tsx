@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,9 +10,19 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
 import { getGlowTextStyle } from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
@@ -36,10 +45,10 @@ import {
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
-import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { PlayMode } from '@/types/player';
+import type { MusicItem } from '@/types/plugin';
 import { splitArtists } from '@/utils/artistParse';
 import { useArtworkPalette } from '@/utils/artworkColor';
 
@@ -130,14 +139,92 @@ const ArtistAlbumLinks = React.memo(function ArtistAlbumLinks({
   );
 });
 
+interface FavoriteHeartButtonProps {
+  track: MusicItem | null;
+  compact: boolean;
+  onToast: (text: string, icon?: keyof typeof Ionicons.glyphMap) => void;
+}
+
 /**
- * 全屏沉浸播放页（OriginOS 物理滑动转场 + 切歌封面左出下浮 + 纯音乐统一右侧留白）：
+ * 独立收藏心形按钮：将 useLibraryStore 的 playlists/tracksByKey/favoriteOverrides 订阅隔离在按钮内部，
+ * 避免打开播放页异步同步收藏状态时触发全屏播放器（封面、流体背景、歌词）整页重渲染。
+ */
+const FavoriteHeartButton = React.memo(function FavoriteHeartButton({
+  track,
+  compact,
+  onToast,
+}: FavoriteHeartButtonProps) {
+  const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
+  const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
+  const canFavorite = Boolean(track && supportsRemoteFavorite(track.pluginId));
+
+  const busy = useLibraryStore((s) =>
+    track ? Boolean(s.favoriteBusyMap[buildTrackFavoriteKey(track)]) : false
+  );
+  const isFavorited = useLibraryStore((s) => {
+    if (!track) return false;
+    const tKey = buildTrackFavoriteKey(track);
+    if (typeof s.favoriteOverrides[tKey] === 'boolean') {
+      return s.favoriteOverrides[tKey];
+    }
+    const fav = s.playlists.find(
+      (p) => p.pluginId === track.pluginId && p.category === 'favorite'
+    );
+    if (!fav) return false;
+    const list = s.tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
+    if (!list) return false;
+    return list.some((t) => t.id === track.id && t.pluginId === track.pluginId);
+  });
+
+  useEffect(() => {
+    if (track?.pluginId && canFavorite) {
+      void ensureFavoriteLoaded(track.pluginId);
+    }
+  }, [track?.pluginId, canFavorite, ensureFavoriteLoaded]);
+
+  const handlePress = useCallback(async () => {
+    if (!track || !canFavorite) return;
+    const res = await toggleTrackFavorite(track);
+    if (res.message) {
+      onToast(
+        res.message,
+        res.ok ? (res.liked ? 'heart' : 'heart-outline') : 'alert-circle-outline'
+      );
+    }
+  }, [track, canFavorite, toggleTrackFavorite, onToast]);
+
+  if (!canFavorite) return null;
+
+  return (
+    <Pressable
+      disabled={busy}
+      style={({ pressed }) => [
+        styles.trackActionBtn,
+        compact && styles.trackActionBtnCompact,
+        pressed && styles.trackActionBtnPressed,
+        busy && { opacity: 0.45 },
+      ]}
+      onPress={() => void handlePress()}
+      accessibilityLabel={isFavorited ? '取消收藏' : '收藏到我喜欢'}
+    >
+      <Ionicons
+        name={isFavorited ? 'heart' : 'heart-outline'}
+        size={compact ? 18 : 20}
+        color={isFavorited ? '#F472B6' : 'rgba(255,255,255,0.82)'}
+      />
+    </Pressable>
+  );
+});
+
+/**
+ * 全屏沉浸播放页（Reanimated UI 线程转场 + 切歌封面左出下浮 + 纯音乐统一右侧留白）：
  * - 切歌时：旧专辑封面左移渐隐，新专辑封面从其下方伴随弹簧阻尼自然浮现
  * - 纯音乐：保持与常规歌曲一致的左侧封面与右侧标题结构，右侧歌词区自然留白不显示歌词
- * - 进入/返回主界面：OriginOS 物理弹簧上滑展开、下滑轻缩放收起，支持顶部手柄下拉跟手打断返回
+ * - 进入/返回主界面：Reanimated 共享动画驱动上滑展开、下滑收起，顶部手柄由 Gesture.Pan() 纯 UI 线程跟手驱动
  */
 export default function FullScreenPlayer() {
   const router = useRouter();
+  const isScreenFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const isAppActive = useIsAppActive();
   const { width, height, isPlayerSplitLayout } = useResponsive();
@@ -167,29 +254,6 @@ export default function FullScreenPlayer() {
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
   const clearError = usePlayerStore((s) => s.clearError);
 
-  const ensureFavoriteLoaded = useLibraryStore((s) => s.ensureFavoriteLoaded);
-  const toggleTrackFavorite = useLibraryStore((s) => s.toggleTrackFavorite);
-
-  const currentFavoriteBusy = useLibraryStore((s) =>
-    currentTrack ? Boolean(s.favoriteBusyMap[buildTrackFavoriteKey(currentTrack)]) : false
-  );
-  const isCurrentFavorited = useLibraryStore((s) => {
-    if (!currentTrack) return false;
-    const tKey = buildTrackFavoriteKey(currentTrack);
-    if (typeof s.favoriteOverrides[tKey] === 'boolean') {
-      return s.favoriteOverrides[tKey];
-    }
-    const fav = s.playlists.find(
-      (p) => p.pluginId === currentTrack.pluginId && p.category === 'favorite'
-    );
-    if (!fav) return false;
-    const list = s.tracksByKey[buildPlaylistKey(fav.pluginId, fav.id)];
-    if (!list) return false;
-    return list.some(
-      (t) => t.id === currentTrack.id && t.pluginId === currentTrack.pluginId
-    );
-  });
-
   const showPlayerToast = useCallback(
     (text: string, icon?: keyof typeof Ionicons.glyphMap) => {
       setModeToast(text);
@@ -202,27 +266,6 @@ export default function FullScreenPlayer() {
     },
     []
   );
-
-  useEffect(() => {
-    if (currentTrack?.pluginId) {
-      void ensureFavoriteLoaded(currentTrack.pluginId);
-    }
-  }, [currentTrack?.pluginId, ensureFavoriteLoaded]);
-
-  const canFavoriteCurrent = Boolean(
-    currentTrack && supportsRemoteFavorite(currentTrack.pluginId)
-  );
-
-  const handleToggleCurrentFavorite = useCallback(async () => {
-    if (!currentTrack || !canFavoriteCurrent) return;
-    const res = await toggleTrackFavorite(currentTrack);
-    if (res.message) {
-      showPlayerToast(
-        res.message,
-        res.ok ? (res.liked ? 'heart' : 'heart-outline') : 'alert-circle-outline'
-      );
-    }
-  }, [currentTrack, canFavoriteCurrent, toggleTrackFavorite, showPlayerToast]);
 
   const showTranslation = useSettingsStore((s) => s.showTranslation);
   const showRomanization = useSettingsStore((s) => s.showRomanization);
@@ -259,9 +302,13 @@ export default function FullScreenPlayer() {
       status === 'buffering' ||
       mvVisible);
 
+  const [transitionSettled, setTransitionSettled] = useState(false);
+
+  // 转场落定后再切换常亮 Window Flag，避免首帧动画期间触发 Android Surface 重建掉帧
   useEffect(() => {
+    if (!transitionSettled) return;
     setKeepScreenOn(shouldKeepScreenOn);
-  }, [shouldKeepScreenOn]);
+  }, [transitionSettled, shouldKeepScreenOn]);
 
   useEffect(() => {
     return () => {
@@ -284,8 +331,11 @@ export default function FullScreenPlayer() {
     setMvVisible(true);
   }, [currentTrack, status, togglePlayPause]);
 
-  // 与主界面共享同一条物理进度值（0 = 收起回到主界面，1 = 全屏展开）
+  // Reanimated UI 线程转场进度（0 = 收起回到主界面，1 = 全屏展开）
+  const sheetProgress = useSharedValue(0);
   const isDismissingRef = useRef(false);
+  const hasNavigatedBackRef = useRef(false);
+  const dismissFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 切歌时曲目标题与歌手微错峰淡入
   const metaAnim = useRef(new Animated.Value(1)).current;
@@ -294,20 +344,36 @@ export default function FullScreenPlayer() {
     : 'none';
 
   useEffect(() => {
-    playerOverlayProgress.stopAnimation();
-    playerOverlayProgress.setValue(0);
-    Animated.timing(playerOverlayProgress, {
-      toValue: 1,
-      duration: 500,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start();
+    let mounted = true;
+    const markSettled = () => {
+      if (mounted && !isDismissingRef.current) {
+        setTransitionSettled(true);
+      }
+    };
+    sheetProgress.value = 0;
+    sheetProgress.value = withTiming(
+      1,
+      {
+        duration: 360,
+        easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
+      },
+      (finished) => {
+        if (finished) {
+          scheduleOnRN(markSettled);
+        }
+      }
+    );
+    const settleFallback = setTimeout(markSettled, 420);
 
     return () => {
-      playerOverlayProgress.stopAnimation();
-      playerOverlayProgress.setValue(0);
+      mounted = false;
+      clearTimeout(settleFallback);
+      if (dismissFallbackTimerRef.current) {
+        clearTimeout(dismissFallbackTimerRef.current);
+        dismissFallbackTimerRef.current = null;
+      }
     };
-  }, []);
+  }, [sheetProgress]);
 
   const toggleCleanMode = useCallback(() => {
     setCleanMode((prev) => {
@@ -366,24 +432,37 @@ export default function FullScreenPlayer() {
     ]).start();
   }, [currentTrackKey, metaAnim]);
 
+  const finishDismiss = useCallback(() => {
+    if (hasNavigatedBackRef.current) return;
+    hasNavigatedBackRef.current = true;
+    if (dismissFallbackTimerRef.current) {
+      clearTimeout(dismissFallbackTimerRef.current);
+      dismissFallbackTimerRef.current = null;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
+
   const dismissPlayer = useCallback(() => {
     if (isDismissingRef.current) return;
     isDismissingRef.current = true;
+    setTransitionSettled(false);
 
-    // 播放页下滑与底层主界面上浮聚焦由同一条 playerOverlayProgress 同步完成
-    Animated.timing(playerOverlayProgress, {
-      toValue: 0,
-      duration: 460,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start(() => {
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace('/');
+    sheetProgress.value = withTiming(
+      0,
+      {
+        duration: 280,
+        easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
+      },
+      () => {
+        scheduleOnRN(finishDismiss);
       }
-    });
-  }, [router]);
+    );
+    dismissFallbackTimerRef.current = setTimeout(finishDismiss, 340);
+  }, [finishDismiss, sheetProgress]);
 
   const handleOpenEntity = useCallback(
     (params: Record<string, string>) => {
@@ -392,48 +471,96 @@ export default function FullScreenPlayer() {
     [router]
   );
 
-  // 顶部手柄区支持跟手下拉收起：下拉每一像素都同步驱动底层主界面浮现与聚焦
-  const handlePanResponder = useMemo(
+  // 顶部手柄区使用 Reanimated + Gesture.Pan() 纯 UI 线程跟手下拉收起，零 JS 桥接开销
+  const dragRange = Math.max(240, height * 0.42);
+  const dismissPanGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gesture) =>
-          gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
-        onPanResponderMove: (_, gesture) => {
-          if (gesture.dy >= 0) {
-            const dragRange = Math.max(240, height * 0.42);
-            const nextProgress = Math.max(0, Math.min(1, 1 - gesture.dy / dragRange));
-            playerOverlayProgress.setValue(nextProgress);
+      Gesture.Pan()
+        .enabled(!cleanMode)
+        .activeOffsetY([8, 999])
+        .failOffsetX([-16, 16])
+        .onUpdate((e) => {
+          'worklet';
+          if (e.translationY >= 0) {
+            const nextProgress = Math.max(
+              0,
+              Math.min(1, 1 - e.translationY / dragRange)
+            );
+            sheetProgress.value = nextProgress;
           }
-        },
-        onPanResponderRelease: (_, gesture) => {
-          if (gesture.dy > 82 || gesture.vy > 0.7) {
-            dismissPlayer();
+        })
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationY > 82 || e.velocityY > 700) {
+            scheduleOnRN(dismissPlayer);
           } else {
-            Animated.spring(playerOverlayProgress, {
-              toValue: 1,
-              ...originMotion.pageSpring,
-            }).start();
+            sheetProgress.value = withSpring(1, {
+              stiffness: 220,
+              damping: 26,
+              mass: 0.9,
+            });
           }
-        },
-        onPanResponderTerminate: () => {
-          Animated.spring(playerOverlayProgress, {
-            toValue: 1,
-            ...originMotion.pageSpring,
-          }).start();
-        },
-      }),
-    [height, dismissPlayer]
+        })
+        .onFinalize((_e, success) => {
+          'worklet';
+          if (!success && sheetProgress.value > 0 && sheetProgress.value < 1) {
+            sheetProgress.value = withSpring(1, {
+              stiffness: 220,
+              damping: 26,
+              mass: 0.9,
+            });
+          }
+        }),
+    [cleanMode, dragRange, dismissPlayer, sheetProgress]
   );
 
   const isPlaying = status === 'playing';
   const isBusy = status === 'loading' || status === 'buffering';
   const isInstrumental = !lyricLoading && parsedLyric.mode === 'instrumental';
   const modeMeta = getPlayModeMeta(playMode);
-  const fallbackTint =
+  // 连续快切多首歌曲时保持上一首背景色与底图不变，仅在最终曲目停留 220ms 后一次性取色换背景
+  const [settledBackdropCover, setSettledBackdropCover] = useState<string | undefined>(
+    () => currentTrack?.coverUrl
+  );
+  const [settledBackdropTint, setSettledBackdropTint] = useState<string | undefined>(
+    () =>
+      typeof currentTrack?.extra?.accentTint === 'string'
+        ? currentTrack.extra.accentTint
+        : undefined
+  );
+  const currentCoverUrl = currentTrack?.coverUrl;
+  const currentFallbackTint =
     typeof currentTrack?.extra?.accentTint === 'string'
       ? currentTrack.extra.accentTint
       : undefined;
-  const artworkPalette = useArtworkPalette(currentTrack?.coverUrl, fallbackTint);
+
+  useEffect(() => {
+    if (!currentCoverUrl) {
+      setSettledBackdropCover(undefined);
+      setSettledBackdropTint(currentFallbackTint);
+      return;
+    }
+    if (!settledBackdropCover) {
+      setSettledBackdropCover(currentCoverUrl);
+      setSettledBackdropTint(currentFallbackTint);
+      return;
+    }
+    if (
+      currentCoverUrl === settledBackdropCover &&
+      currentFallbackTint === settledBackdropTint
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSettledBackdropCover(currentCoverUrl);
+      setSettledBackdropTint(currentFallbackTint);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [currentCoverUrl, currentFallbackTint, settledBackdropCover, settledBackdropTint]);
+
+  const artworkPalette = useArtworkPalette(settledBackdropCover, settledBackdropTint, {
+    deferMs: transitionSettled ? 0 : 440,
+  });
 
   // 矮屏横屏（如手机横屏 height < 560dp）启用紧凑高度预算，防止封面把进度条与播放控制挤出屏幕；
   // 平板大屏收束至 250–390dp 黄金比例，为四周与纯净模式放大预留充足留白，避免放大顶到屏幕边缘。
@@ -478,20 +605,20 @@ export default function FullScreenPlayer() {
     : Math.round(splitCoverSize * (splitCleanTargetScale - 1) * 0.36);
   const splitCleanShiftY = isCompactLandscape ? 36 : 34;
 
+  const enterOffsetY = Math.min(130, Math.round(height * 0.16));
+  const sheetAnimatedStyle = useAnimatedStyle(() => {
+    const p = sheetProgress.value;
+    return {
+      opacity: interpolate(p, [0, 0.35, 1], [0, 0.86, 1]),
+      transform: [
+        { translateY: interpolate(p, [0, 1], [enterOffsetY, 0]) },
+        { scale: interpolate(p, [0, 1], [0.97, 1]) },
+      ],
+    };
+  }, [enterOffsetY]);
+
   const overlayAnims = useMemo(
     () => ({
-      sheetTranslateY: playerOverlayProgress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [Math.min(130, Math.round(height * 0.16)), 0],
-      }),
-      sheetScale: playerOverlayProgress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [0.97, 1],
-      }),
-      sheetOpacity: playerOverlayProgress.interpolate({
-        inputRange: [0, 0.35, 1],
-        outputRange: [0, 0.84, 1],
-      }),
       metaTranslateY: metaAnim.interpolate({
         inputRange: [0, 1],
         outputRange: [12, 0],
@@ -521,7 +648,7 @@ export default function FullScreenPlayer() {
         outputRange: [1, 1.08],
       }),
     }),
-    [height, metaAnim, cleanCoverAnim, splitCleanTargetScale, splitCleanShiftX, splitCleanShiftY]
+    [metaAnim, cleanCoverAnim, splitCleanTargetScale, splitCleanShiftX, splitCleanShiftY]
   );
 
   const controlsBlock = (
@@ -546,25 +673,11 @@ export default function FullScreenPlayer() {
           isCompactLandscape && styles.trackActionsRowCompact,
         ]}
       >
-        {canFavoriteCurrent ? (
-          <Pressable
-            disabled={currentFavoriteBusy}
-            style={({ pressed }) => [
-              styles.trackActionBtn,
-              isCompactLandscape && styles.trackActionBtnCompact,
-              pressed && styles.trackActionBtnPressed,
-              currentFavoriteBusy && { opacity: 0.45 },
-            ]}
-            onPress={() => void handleToggleCurrentFavorite()}
-            accessibilityLabel={isCurrentFavorited ? '取消收藏' : '收藏到我喜欢'}
-          >
-            <Ionicons
-              name={isCurrentFavorited ? 'heart' : 'heart-outline'}
-              size={isCompactLandscape ? 18 : 20}
-              color={isCurrentFavorited ? '#F472B6' : 'rgba(255,255,255,0.82)'}
-            />
-          </Pressable>
-        ) : null}
+        <FavoriteHeartButton
+          track={currentTrack}
+          compact={isCompactLandscape}
+          onToast={showPlayerToast}
+        />
 
         <Pressable
           style={({ pressed }) => [
@@ -703,25 +816,15 @@ export default function FullScreenPlayer() {
     <View style={styles.modalBackdrop}>
       <StatusBar style="light" />
 
-      <Animated.View
-        style={[
-          styles.sheetRoot,
-          {
-            opacity: overlayAnims.sheetOpacity,
-            transform: [
-              { translateY: overlayAnims.sheetTranslateY },
-              { scale: overlayAnims.sheetScale },
-            ],
-          },
-        ]}
-      >
-        {/* 整屏统一无边界高饱和流体氛围画布（切歌 880ms 交叉淡变 + 极端专辑主色/撞色光晕） */}
+      <Reanimated.View style={[styles.sheetRoot, sheetAnimatedStyle]}>
+        {/* 整屏统一无边界高饱和流体氛围画布（转场期首帧轻量化，落定后无缝淡入模糊与流体光幕；连切歌防抖不闪屏） */}
         <AmbientBackdrop
-          artworkUri={currentTrack?.coverUrl}
+          artworkUri={settledBackdropCover}
           tintColor={artworkPalette.backdropTint}
           auraColor={artworkPalette.auraRgba}
           secondaryColor={artworkPalette.secondaryRgba}
           intensity="player"
+          deferHeavyEffects={!transitionSettled}
         />
 
         {/* 轻触空白区域平滑切换「纯净画框模式」（仅留封面 + 歌名 + 歌词） */}
@@ -741,27 +844,28 @@ export default function FullScreenPlayer() {
           ]}
           onPress={toggleCleanMode}
         >
-          {/* 顶部跟手下拉收起区（点按或向下轻滑即可伴随联动动效退回主界面） */}
-          <Animated.View
-            pointerEvents={cleanMode ? 'none' : 'auto'}
-            style={[
-              styles.topHandleRow,
-              isCompactLandscape && styles.topHandleRowCompact,
-              { opacity: chromeOpacity },
-            ]}
-            {...handlePanResponder.panHandlers}
-          >
-            <Pressable
+          {/* 顶部跟手下拉收起区（点按或向下轻滑由 Reanimated UI 线程跟手驱动退回主界面） */}
+          <GestureDetector gesture={dismissPanGesture}>
+            <Animated.View
+              pointerEvents={cleanMode ? 'none' : 'auto'}
               style={[
-                styles.backHit,
-                isCompactLandscape && styles.backHitCompact,
+                styles.topHandleRow,
+                isCompactLandscape && styles.topHandleRowCompact,
+                { opacity: chromeOpacity },
               ]}
-              onPress={dismissPlayer}
-              accessibilityLabel="收起播放页"
             >
-              <View style={styles.handlePill} />
-            </Pressable>
-          </Animated.View>
+              <Pressable
+                style={[
+                  styles.backHit,
+                  isCompactLandscape && styles.backHitCompact,
+                ]}
+                onPress={dismissPlayer}
+                accessibilityLabel="收起播放页"
+              >
+                <View style={styles.handlePill} />
+              </Pressable>
+            </Animated.View>
+          </GestureDetector>
 
           {errorMessage ? (
             <View style={styles.errorToast}>
@@ -937,6 +1041,7 @@ export default function FullScreenPlayer() {
                   <LyricView
                     parsedLyric={parsedLyric}
                     isPlaying={isPlaying}
+                    isScreenFocused={isScreenFocused}
                     accentColor={artworkPalette.glowColor}
                     loading={lyricLoading}
                     compact={isCompactLandscape}
@@ -1031,6 +1136,7 @@ export default function FullScreenPlayer() {
                   <LyricView
                     parsedLyric={parsedLyric}
                     isPlaying={isPlaying}
+                    isScreenFocused={isScreenFocused}
                     accentColor={artworkPalette.glowColor}
                     loading={lyricLoading}
                     compact
@@ -1047,7 +1153,7 @@ export default function FullScreenPlayer() {
             </View>
           )}
         </Pressable>
-      </Animated.View>
+      </Reanimated.View>
 
       {modeToast ? (
         <View pointerEvents="none" style={styles.modeToastWrap}>

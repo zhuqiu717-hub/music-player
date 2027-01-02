@@ -158,4 +158,13 @@ describe('albumWallStore', () => {
     expect(useAlbumWallStore.getState().importedPlaylists).toHaveLength(0);
     expect(useAlbumWallStore.getState().includeBuiltin).toBe(true);
   });
+
+  it('应持久化保存并恢复用户选择的专辑封面大小', async () => {
+    await useAlbumWallStore.getState().setCoverSize('xs');
+    expect(useAlbumWallStore.getState().coverSize).toBe('xs');
+
+    useAlbumWallStore.setState({ coverSize: 'md', hydrated: false });
+    await useAlbumWallStore.getState().hydrate();
+    expect(useAlbumWallStore.getState().coverSize).toBe('xs');
+  });
 });

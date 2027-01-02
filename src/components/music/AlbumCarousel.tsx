@@ -1,35 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
-  Image,
-  Platform,
+  Animated as RNAnimated,
   Pressable,
   StyleSheet,
   Text,
   View,
-  type ListRenderItemInfo,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  AuroraGlassOverlay,
-  getGlowTextStyle,
-} from '@/components/common/AuroraGlassSurface';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { getGlowTextStyle } from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
+import {
+  ALBUM_SPRING_SPEC,
+  CYLINDER_SPEC,
+  computeCylinderCardTransform,
+  computeCylinderLayout,
+  type CylinderLayout,
+  type CylinderPerspectiveMode,
+} from '@/components/music/album3dPhysics';
+import { useAlbumSpringSlider } from '@/components/music/useAlbumSpringSlider';
 import { useSettingsStore } from '@/store/settingsStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
-import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
+import { prefetchCoverUrls } from '@/utils/coverPrefetch';
 
-const PAGE_SIZE = 10;
-const LOAD_MORE_THRESHOLD = 3;
 const MAX_VISIBLE_DOTS = 10;
 
-export type CarouselPerspective = 'outside' | 'inside';
+export type CarouselPerspective = CylinderPerspectiveMode;
 
 interface AlbumCarouselProps {
   tracks: MusicItem[];
@@ -43,198 +49,167 @@ interface AlbumCarouselProps {
   focusedFavoriteBusy?: boolean;
   onToggleFocusedFavorite?: (track: MusicItem) => void;
   onFocusChange?: (track: MusicItem, index: number) => void;
+  /** 仅当滑动彻底停稳落定在最终专辑时回调，用于提取背景色而不闪屏 */
+  onSettledFocusChange?: (track: MusicItem, index: number) => void;
   onSelectTrack: (track: MusicItem, index: number) => void;
 }
 
-interface CoverSlideItemProps {
+interface CylinderAlbumCardProps {
   track: MusicItem;
   index: number;
-  zIndex: number;
-  itemSpacing: number;
-  coverSize: number;
-  reflectionHeight: number;
-  scrollX: Animated.Value;
-  isCenter: boolean;
-  isFocusedPlaying: boolean;
-  glowEnabled: boolean;
+  pos: SharedValue<number>;
+  layout: CylinderLayout;
   perspectiveMode: CarouselPerspective;
-  onPressCenter: (track: MusicItem, index: number) => void;
-  onPressSide: (index: number) => void;
+  isFocusedPlaying: boolean;
+  maxPixelSize: number;
+  onPressCard: (track: MusicItem, index: number) => void;
 }
 
-const CoverSlideItem = React.memo(function CoverSlideItem({
+/**
+ * 歌单详情「3D 圆柱内 / 圆柱外环绕舞台」单张专辑卡片（120fps 静态视图树零拆装架构）：
+ * - 已挂载卡片在滑动期间 0 节点增删（彻底消除切整位时的原生视图重建抖动）；
+ * - 外层 Animated.View：唯一调用三角函数变换的 worklet，负责 3D 圆柱排布（perspective 置首）；
+ * - 内层 Animated.View：独立承载按压缩放，绝不与外层 pos 抢动画；
+ * - 去掉冗余镜像 <Image> 倒影与多渐变极光层，采用轻量单层玻璃接地光泽，单卡仅 1 张 300px 封面图。
+ */
+const CylinderAlbumCard = React.memo(function CylinderAlbumCard({
   track,
   index,
-  zIndex,
-  itemSpacing,
-  coverSize,
-  reflectionHeight,
-  scrollX,
-  isCenter,
-  isFocusedPlaying,
-  glowEnabled,
+  pos,
+  layout,
   perspectiveMode,
-  onPressCenter,
-  onPressSide,
-}: CoverSlideItemProps) {
+  isFocusedPlaying,
+  maxPixelSize,
+  onPressCard,
+}: CylinderAlbumCardProps) {
+  const pressScale = useSharedValue(1);
+  const { cardSize, reflectionHeight, perspectiveDist } = layout;
   const isInside = perspectiveMode === 'inside';
 
-  const slideAnims = useMemo(() => {
-    const centerOffset = index * itemSpacing;
-    // 扩展至 ±3 张相邻封面，高密度呈现 5~7 张立体唱片长廊
-    const inputRange = [
-      centerOffset - itemSpacing * 3,
-      centerOffset - itemSpacing * 2,
-      centerOffset - itemSpacing * 1,
-      centerOffset,
-      centerOffset + itemSpacing * 1,
-      centerOffset + itemSpacing * 2,
-      centerOffset + itemSpacing * 3,
-    ];
+  const outerStyle = useAnimatedStyle(() => {
+    const tf = computeCylinderCardTransform(
+      index - pos.value,
+      perspectiveMode,
+      layout
+    );
     return {
-      scale: scrollX.interpolate({
-        inputRange,
-        outputRange: isInside
-          ? [1.06, 0.98, 0.92, 0.9, 0.92, 0.98, 1.06]
-          : [0.54, 0.66, 0.84, 1, 0.84, 0.66, 0.54],
-        extrapolate: 'clamp',
-      }),
-      opacity: scrollX.interpolate({
-        inputRange,
-        outputRange: isInside
-          ? [0.44, 0.72, 0.88, 1, 0.88, 0.72, 0.44]
-          : [0.26, 0.54, 0.86, 1, 0.86, 0.54, 0.26],
-        extrapolate: 'clamp',
-      }),
-      rotateY: scrollX.interpolate({
-        inputRange,
-        outputRange: isInside
-          ? ['-56deg', '-40deg', '-22deg', '0deg', '22deg', '40deg', '56deg']
-          : ['54deg', '42deg', '24deg', '0deg', '-24deg', '-42deg', '-54deg'],
-        extrapolate: 'clamp',
-      }),
-      translateY: scrollX.interpolate({
-        inputRange,
-        outputRange: isInside
-          ? [-16, -8, -2, 6, -2, -8, -16]
-          : [34, 22, 8, 0, 8, 22, 34],
-        extrapolate: 'clamp',
-      }),
+      opacity: tf.opacity,
+      zIndex: tf.zIndex,
+      transform: [
+        { perspective: perspectiveDist },
+        { translateX: tf.projectedX },
+        { translateY: tf.projectedY },
+        { rotateY: `${tf.rotateYDeg}deg` },
+        { scale: tf.projectedScale },
+      ],
     };
-  }, [index, itemSpacing, scrollX, isInside]);
+  }, [index, perspectiveMode, layout, perspectiveDist]);
+
+  const innerPressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+
+  // 纯线性计算景深压暗，免去每帧重复执行 sin/cos 矩阵运算
+  const dimOverlayStyle = useAnimatedStyle(() => {
+    const abs = Math.min(5.8, Math.abs(index - pos.value));
+    const opacity = isInside
+      ? Math.min(0.55, abs * 0.09)
+      : Math.min(0.58, abs * 0.1);
+    return { opacity };
+  }, [index, isInside]);
+
+  const centerChromeStyle = useAnimatedStyle(() => {
+    const abs = Math.abs(index - pos.value);
+    return { opacity: Math.max(0, Math.min(1, 1 - abs * 1.8)) };
+  }, [index]);
+
+  const halfCard = cardSize / 2;
 
   return (
-    <View
-      style={{
-        width: itemSpacing,
-        alignItems: 'center',
-        zIndex,
-      }}
+    <Animated.View
+      style={[
+        styles.cardSlotAnchor,
+        {
+          width: cardSize,
+          marginLeft: -halfCard,
+        },
+        outerStyle,
+      ]}
     >
-      <Animated.View
-        style={{
-          opacity: slideAnims.opacity,
-          transform: [
-            { perspective: isInside ? 780 : 920 },
-            { translateY: slideAnims.translateY },
-            { scale: slideAnims.scale },
-            { rotateY: slideAnims.rotateY },
-          ],
-        }}
-      >
+      <Animated.View style={innerPressStyle}>
         <Pressable
-          onPress={() => {
-            if (isCenter) {
-              onPressCenter(track, index);
-            } else {
-              onPressSide(index);
-            }
+          onPressIn={() => {
+            pressScale.value = withSpring(0.965, { stiffness: 360, damping: 24 });
           }}
+          onPressOut={() => {
+            pressScale.value = withSpring(1, { stiffness: 280, damping: 22 });
+          }}
+          onPress={() => onPressCard(track, index)}
           style={[
             styles.coverCard,
-            { width: coverSize, height: coverSize },
-            isCenter && theme.shadows.artwork,
+            {
+              width: cardSize,
+              height: cardSize,
+              borderRadius: CYLINDER_SPEC.cardRadius,
+            },
           ]}
         >
           <CoverArtwork
             uri={track.coverUrl}
-            size={coverSize}
-            borderRadius={theme.radius.lg}
+            size={cardSize}
+            borderRadius={CYLINDER_SPEC.cardRadius}
             dark
+            fadeDuration={0}
+            maxPixelSize={maxPixelSize}
           />
-          {isCenter ? (
-            <AuroraGlassOverlay
-              enabled={glowEnabled}
-              variant="sunset"
-              borderRadius={theme.radius.lg}
-              subtle
+
+          {/* 物理景深压暗遮罩：零离屏纹理开销，中心 0 最亮，两侧平滑压暗 */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.dimOverlay,
+              { borderRadius: CYLINDER_SPEC.cardRadius },
+              dimOverlayStyle,
+            ]}
+          />
+
+          {/* 纯 UI 线程淡显播放角标（零条件卸载重挂，零重渐变叠加） */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.centerPlayBadge, centerChromeStyle]}
+          >
+            <Ionicons
+              name={isFocusedPlaying ? 'volume-high' : 'play'}
+              size={18}
+              color="#FFFFFF"
             />
-          ) : null}
-          {isCenter ? (
-            <View style={styles.centerPlayBadge}>
-              <Ionicons
-                name={isFocusedPlaying ? 'volume-high' : 'play'}
-                size={18}
-                color="#FFFFFF"
-              />
-            </View>
-          ) : null}
+          </Animated.View>
         </Pressable>
 
-        {/* 专辑底部柔化镜像倒影 */}
-        <View
+        {/* 轻量接地暗玻璃光泽条（零第二张倒影 Image 解码，静态挂载零抖动） */}
+        <LinearGradient
           pointerEvents="none"
+          colors={['rgba(255, 255, 255, 0.11)', 'rgba(0, 0, 0, 0.28)', 'rgba(0, 0, 0, 0)']}
+          locations={[0, 0.35, 1]}
           style={[
             styles.reflectionWrap,
-            { width: coverSize, height: reflectionHeight },
+            {
+              width: cardSize,
+              height: reflectionHeight,
+              borderRadius: CYLINDER_SPEC.cardRadius,
+            },
           ]}
-        >
-          {track.coverUrl ? (
-            <Image
-              source={{ uri: getOptimizedCoverUrl(track.coverUrl, Math.round(coverSize * 0.5)) }}
-              style={{
-                width: coverSize,
-                height: coverSize,
-                borderRadius: theme.radius.lg,
-                opacity: 0.26,
-                transform: [{ scaleY: -1 }],
-              }}
-              resizeMode="cover"
-              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-              fadeDuration={Platform.OS === 'android' ? 0 : undefined}
-            />
-          ) : null}
-          <LinearGradient
-            colors={['rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.78)']}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
+        />
       </Animated.View>
-    </View>
+    </Animated.View>
   );
-}, (prev, next) =>
-  prev.track.id === next.track.id &&
-  prev.track.pluginId === next.track.pluginId &&
-  prev.track.coverUrl === next.track.coverUrl &&
-  prev.index === next.index &&
-  prev.zIndex === next.zIndex &&
-  prev.itemSpacing === next.itemSpacing &&
-  prev.coverSize === next.coverSize &&
-  prev.reflectionHeight === next.reflectionHeight &&
-  prev.scrollX === next.scrollX &&
-  prev.isCenter === next.isCenter &&
-  prev.isFocusedPlaying === next.isFocusedPlaying &&
-  prev.glowEnabled === next.glowEnabled &&
-  prev.perspectiveMode === next.perspectiveMode &&
-  prev.onPressCenter === next.onPressCenter &&
-  prev.onPressSide === next.onPressSide
-);
+});
 
 /**
- * 选歌页横向 3D 专辑封面滚动视图（Cover Flow）：
- * - 按需分批加载：首屏仅加载 10 张专辑封面，滑动接近末尾时自动追加下 10 张
- * - 基于 Animated.FlatList 虚拟化 + 原生驱动动画，大歌单也能保持流畅滚动
- * - 点击两侧封面平滑滚至居中；点击居中封面即刻播放并进入沉浸播放页
+ * 歌单详情「3D 选歌圆柱内 / 圆柱外环绕舞台」：
+ * - 彻底摒弃 FlatList / ScrollView，统一使用 useAlbumSpringSlider（UI 线程临界阻尼弹簧 + 橡皮筋 ±0.35 + 惯性限幅 ±2.4）；
+ * - 11~13 张虚拟窗口（手机 -5..+5，平板 -6..+6），支持上千首歌单零卡顿极速定位与 60/120fps 环绕滑览；
+ * - 一键无缝切换「圆柱内（全景凹面环抱 + 透视反补偿缩放）」与「圆柱外（凸面环绕）」。
  */
 export function AlbumCarousel({
   tracks,
@@ -248,140 +223,153 @@ export function AlbumCarousel({
   focusedFavoriteBusy = false,
   onToggleFocusedFavorite,
   onFocusChange,
+  onSettledFocusChange,
   onSelectTrack,
 }: AlbumCarouselProps) {
   const fontScale = useFontScale();
   const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
-  const scrollX = useRef(new Animated.Value(0)).current;
-  const listRef = useRef<React.ComponentRef<typeof Animated.FlatList<MusicItem>>>(null);
-  const [focusedIndex, setFocusedIndex] = useState(0);
-  const [loadedCount, setLoadedCount] = useState(() =>
-    Math.min(PAGE_SIZE, tracks.length)
+
+  const isCompact = viewportWidth < 600;
+  // 统一采用 300px 极速 CDN 档位（单图仅 15–25KB，比 500px 下载快 4 倍、显存省 64%）
+  const coverMaxPixelSize = 300;
+  const layout = useMemo(
+    () => computeCylinderLayout(viewportWidth, viewportHeight, perspectiveMode),
+    [viewportWidth, viewportHeight, perspectiveMode]
   );
-  const captionAnim = useRef(new Animated.Value(1)).current;
+
+  const [focusedIndex, setFocusedIndex] = useState(0);
+  const focusedIndexRef = useRef(0);
+  focusedIndexRef.current = focusedIndex;
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const onSettledFocusChangeRef = useRef(onSettledFocusChange);
+  onSettledFocusChangeRef.current = onSettledFocusChange;
+  const handleSettleCaptionAnimRef = useRef<((track: MusicItem) => void) | null>(null);
+
+  const captionAnim = useRef(new RNAnimated.Value(1)).current;
   const prevFocusedIdRef = useRef<string | undefined>(tracks[0]?.id);
   const prevFirstTrackKeyRef = useRef<string>(
     tracks[0] ? `${tracks[0].pluginId}-${tracks[0].id}` : ''
   );
 
-  const isCompact = viewportWidth < 600;
-  // 适度精炼单张尺寸并收紧排布步距（0.62），提升一屏专辑密度至 5~7 张立体环列
-  const coverSize = Math.round(
-    Math.min(
-      isCompact ? viewportWidth * 0.62 : 390,
-      Math.max(220, viewportHeight * 0.50)
-    )
-  );
-  const itemSpacing = Math.round(coverSize * 0.62);
-  const sideSpacer = Math.max(24, Math.round((viewportWidth - itemSpacing) / 2));
-  const reflectionHeight = Math.round(coverSize * 0.22);
+  const handleFocusStep = useCallback((nextIdx: number) => {
+    if (nextIdx === focusedIndexRef.current) return;
+    focusedIndexRef.current = nextIdx;
+    setFocusedIndex(nextIdx);
+  }, []);
 
-  const pendingScrollTargetRef = useRef<number | null>(null);
-  const prevItemSpacingRef = useRef<number>(itemSpacing);
+  const handleSettleStep = useCallback((settledIdx: number) => {
+    const list = tracksRef.current;
+    if (list.length === 0) return;
+    const clamped = Math.max(0, Math.min(list.length - 1, settledIdx));
+    const settledTrack = list[clamped];
+    if (settledTrack) {
+      onSettledFocusChangeRef.current?.(settledTrack, clamped);
+      handleSettleCaptionAnimRef.current?.(settledTrack);
+    }
+  }, []);
 
-  // 屏幕旋转或分屏导致 itemSpacing 变化时，立即按当前 focusedIndex 重新对齐，防止偏移错位
+  // 随滑动步进由近到远超前预加载窗口外延前后各 12 张封面（共 24 张，300px 极速档位）
   useEffect(() => {
-    if (prevItemSpacingRef.current === itemSpacing) return;
-    prevItemSpacingRef.current = itemSpacing;
-    const offset = focusedIndex * itemSpacing;
-    scrollX.setValue(offset);
-    listRef.current?.scrollToOffset({ offset, animated: false });
-  }, [itemSpacing, focusedIndex, scrollX]);
+    if (tracks.length <= 1) return;
+    const upcoming: Array<string | undefined> = [];
+    for (let d = 1; d <= 12; d += 1) {
+      upcoming.push(tracks[focusedIndex + layout.halfSpan + d]?.coverUrl);
+      upcoming.push(tracks[focusedIndex - layout.halfSpan - d]?.coverUrl);
+    }
+    prefetchCoverUrls(upcoming, layout.cardSize, coverMaxPixelSize, 24);
+  }, [focusedIndex, tracks, layout.halfSpan, layout.cardSize, coverMaxPixelSize]);
 
-  // 歌单切换或初次拉取完成时，重置为首批 10 张；若只是列表长度增长，保持已加载进度
+  const maxIdx = Math.max(0, tracks.length - 1);
+
+  const slider = useAlbumSpringSlider({
+    initialPos: 0,
+    itemCount: tracks.length,
+    finite: true,
+    maxIndex: maxIdx,
+    dragUnit: layout.dragUnit,
+    snapToInteger: true,
+    focusMode: 'round',
+    rubberBand: CYLINDER_SPEC.rubberBand,
+    dragSpring: ALBUM_SPRING_SPEC.drag,
+    releaseSpring: ALBUM_SPRING_SPEC.release,
+    inertiaFactor: ALBUM_SPRING_SPEC.inertiaFactor,
+    maxInertia: CYLINDER_SPEC.maxInertia,
+    enableHaptics: true,
+    onFocusChange: handleFocusStep,
+    onSettle: handleSettleStep,
+  });
+
+  const { pos, panGesture, scrollTo, shiftBy, jumpTo, wasRecentDrag } = slider;
+
+  // 歌单切换或首曲变动时归零；仅列表缩短时安全夹紧
   useEffect(() => {
     const firstKey = tracks[0] ? `${tracks[0].pluginId}-${tracks[0].id}` : '';
     if (firstKey !== prevFirstTrackKeyRef.current) {
       prevFirstTrackKeyRef.current = firstKey;
+      jumpTo(0);
+      focusedIndexRef.current = 0;
       setFocusedIndex(0);
-      setLoadedCount(Math.min(PAGE_SIZE, tracks.length));
-      scrollX.setValue(0);
-      listRef.current?.scrollToOffset({ offset: 0, animated: false });
       return;
     }
-    setLoadedCount((prev) => {
-      if (tracks.length === 0) return 0;
-      if (prev === 0) return Math.min(PAGE_SIZE, tracks.length);
-      return Math.min(Math.max(prev, Math.min(PAGE_SIZE, tracks.length)), tracks.length);
-    });
-  }, [tracks, scrollX]);
+    if (tracks.length > 0 && focusedIndexRef.current >= tracks.length) {
+      const clamped = tracks.length - 1;
+      jumpTo(clamped);
+      focusedIndexRef.current = clamped;
+      setFocusedIndex(clamped);
+    }
+  }, [tracks, jumpTo]);
 
-  const loadMoreIfNeeded = useCallback(
-    (targetIndex?: number) => {
-      setLoadedCount((prev) => {
-        if (prev >= tracks.length) return prev;
-        if (
-          targetIndex !== undefined &&
-          targetIndex < prev - LOAD_MORE_THRESHOLD
-        ) {
-          return prev;
-        }
-        return Math.min(prev + PAGE_SIZE, tracks.length);
-      });
+  const safeFocus =
+    tracks.length > 0 ? Math.max(0, Math.min(tracks.length - 1, focusedIndex)) : 0;
+  const focusedTrack = tracks[safeFocus];
+
+  // 通知外部更新（仅在显式传入 onFocusChange 时调用；背景取色等重负载改由 onSettledFocusChange 停稳后触发）
+  useEffect(() => {
+    if (tracks.length === 0 || !focusedTrack) return;
+    onFocusChange?.(focusedTrack, safeFocus);
+  }, [focusedTrack, safeFocus, tracks.length, onFocusChange]);
+
+  // 仅在彻底停稳切换曲目时播放轻浮切题动画，避免快速甩动划过中间专辑时连续启动 JS 动画
+  const handleSettleCaptionAnim = useCallback(
+    (track: MusicItem) => {
+      if (track.id !== prevFocusedIdRef.current) {
+        prevFocusedIdRef.current = track.id;
+        captionAnim.stopAnimation();
+        captionAnim.setValue(0);
+        RNAnimated.timing(captionAnim, {
+          toValue: 1,
+          ...originMotion.captionSwapTiming,
+        }).start();
+      }
     },
-    [tracks.length]
+    [captionAnim]
   );
+  handleSettleCaptionAnimRef.current = handleSettleCaptionAnim;
 
-  const visibleTracks = useMemo(
-    () => tracks.slice(0, loadedCount),
-    [tracks, loadedCount]
-  );
-
-  useEffect(() => {
-    if (tracks.length === 0) return;
-    const clamped = Math.min(focusedIndex, tracks.length - 1);
-    const current = tracks[clamped];
-    onFocusChange?.(current, clamped);
-
-    if (current && current.id !== prevFocusedIdRef.current) {
-      prevFocusedIdRef.current = current.id;
-      captionAnim.stopAnimation();
-      captionAnim.setValue(0);
-      Animated.timing(captionAnim, {
-        toValue: 1,
-        ...originMotion.captionSwapTiming,
-      }).start();
-    }
-
-    if (clamped >= loadedCount - LOAD_MORE_THRESHOLD && loadedCount < tracks.length) {
-      loadMoreIfNeeded(clamped);
-    }
-  }, [focusedIndex, tracks, loadedCount, onFocusChange, captionAnim, loadMoreIfNeeded]);
-
-  useEffect(() => {
-    const pending = pendingScrollTargetRef.current;
-    if (pending !== null && pending < visibleTracks.length) {
-      pendingScrollTargetRef.current = null;
-      listRef.current?.scrollToOffset({
-        offset: pending * itemSpacing,
-        animated: true,
-      });
-    }
-  }, [visibleTracks.length, itemSpacing]);
-
-  const scrollToIndex = useCallback(
+  const navigateToIndex = useCallback(
     (index: number) => {
       if (tracks.length === 0) return;
       const target = Math.max(0, Math.min(tracks.length - 1, index));
-      if (target >= loadedCount - LOAD_MORE_THRESHOLD && loadedCount < tracks.length) {
-        const nextLoaded = Math.min(
-          Math.max(loadedCount + PAGE_SIZE, target + LOAD_MORE_THRESHOLD + 1),
-          tracks.length
+      const dist = Math.abs(target - focusedIndexRef.current);
+      // 跨度极大（如在 500 首大歌单中快速定位）时先跃迁至邻近 3 张再弹簧入位，兼具速度与实体滑入感
+      if (dist > 10) {
+        const approach = Math.max(
+          0,
+          Math.min(
+            tracks.length - 1,
+            target - Math.sign(target - focusedIndexRef.current) * 3
+          )
         );
-        setLoadedCount(nextLoaded);
-        if (target >= visibleTracks.length) {
-          pendingScrollTargetRef.current = target;
-          setFocusedIndex(target);
-          return;
-        }
+        jumpTo(approach, false);
+        focusedIndexRef.current = target;
+        setFocusedIndex(target);
+        scrollTo(target);
+        return;
       }
-      setFocusedIndex(target);
-      listRef.current?.scrollToOffset({
-        offset: target * itemSpacing,
-        animated: true,
-      });
+      scrollTo(target);
     },
-    [tracks.length, loadedCount, visibleTracks.length, itemSpacing]
+    [tracks.length, jumpTo, scrollTo]
   );
 
   const lastLocateTokenRef = useRef<number>(0);
@@ -391,114 +379,50 @@ export function AlbumCarousel({
       return;
     }
     lastLocateTokenRef.current = locateRequest.token;
-    scrollToIndex(locateRequest.index);
-  }, [locateRequest, scrollToIndex]);
+    navigateToIndex(locateRequest.index);
+  }, [locateRequest, navigateToIndex]);
 
-  const handleScrollEnd = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const offsetX = e.nativeEvent.contentOffset.x;
-      const nextIndex = Math.round(offsetX / itemSpacing);
-      const maxReachable = Math.max(0, visibleTracks.length - 1);
-      const clamped = Math.max(0, Math.min(maxReachable, nextIndex));
-      if (clamped !== focusedIndex) {
-        setFocusedIndex(clamped);
+  const handlePressCard = useCallback(
+    (track: MusicItem, index: number) => {
+      if (wasRecentDrag()) return;
+      if (index !== focusedIndexRef.current) {
+        scrollTo(index);
+        return;
       }
-      if (clamped >= loadedCount - LOAD_MORE_THRESHOLD && loadedCount < tracks.length) {
-        loadMoreIfNeeded(clamped);
-      }
+      onSelectTrack(track, index);
     },
-    [itemSpacing, visibleTracks.length, focusedIndex, loadedCount, tracks.length, loadMoreIfNeeded]
+    [wasRecentDrag, scrollTo, onSelectTrack]
   );
 
-  const handleOnScroll = useMemo(
-    () =>
-      Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-    [scrollX]
-  );
+  // 11~13 张虚拟窗口（手机 -5..+5，平板 -6..+6），key 绑定绝对 idx 零卸载闪屏
+  const visibleSlots = useMemo(() => {
+    const out: Array<{ idx: number; track: MusicItem }> = [];
+    const start = Math.max(0, safeFocus - layout.halfSpan);
+    const end = Math.min(tracks.length - 1, safeFocus + layout.halfSpan);
+    for (let idx = start; idx <= end; idx += 1) {
+      out.push({ idx, track: tracks[idx] });
+    }
+    return out;
+  }, [tracks, safeFocus, layout.halfSpan]);
 
-  const getItemLayout = useCallback(
-    (_data: ArrayLike<MusicItem> | null | undefined, index: number) => ({
-      length: itemSpacing,
-      offset: itemSpacing * index,
-      index,
-    }),
-    [itemSpacing]
-  );
-
-  const keyExtractor = useCallback(
-    (item: MusicItem, index: number) => `${item.pluginId}-${item.id}-${index}`,
-    []
-  );
-
-  const renderItem = useCallback(
-    ({ item, index }: ListRenderItemInfo<MusicItem>) => {
-      const isCenter = index === focusedIndex;
-      const isFocusedPlaying = Boolean(
-        isCenter && activeTrackId === item.id && isPlaying
-      );
-      const dist = Math.min(3, Math.abs(index - focusedIndex));
-      const zIndex =
-        perspectiveMode === 'inside'
-          ? isCenter
-            ? 24
-            : Math.min(20, 4 + dist * 4)
-          : isCenter
-            ? 24
-            : Math.max(1, 20 - dist * 4);
-      return (
-        <CoverSlideItem
-          track={item}
-          index={index}
-          zIndex={zIndex}
-          itemSpacing={itemSpacing}
-          coverSize={coverSize}
-          reflectionHeight={reflectionHeight}
-          scrollX={scrollX}
-          isCenter={isCenter}
-          isFocusedPlaying={isFocusedPlaying}
-          glowEnabled={auroraGlowUi}
-          perspectiveMode={perspectiveMode}
-          onPressCenter={onSelectTrack}
-          onPressSide={scrollToIndex}
-        />
-      );
-    },
-    [
-      focusedIndex,
-      activeTrackId,
-      isPlaying,
-      auroraGlowUi,
-      itemSpacing,
-      coverSize,
-      reflectionHeight,
-      scrollX,
-      perspectiveMode,
-      onSelectTrack,
-      scrollToIndex,
-    ]
-  );
-
-  const focusedTrack = tracks[focusedIndex];
   const focusedTag =
     typeof focusedTrack?.extra?.tag === 'string' ? focusedTrack.extra.tag : undefined;
 
-  // 指示器圆点最多展示 10 个（围绕当前页窗口），防止大歌单渲染数百个点卡顿
+  // 指示器圆点最多展示 10 个（围绕当前焦点窗口）
   const dotWindow = useMemo(() => {
-    const total = visibleTracks.length;
+    const total = tracks.length;
     if (total <= MAX_VISIBLE_DOTS) {
       return { start: 0, end: total };
     }
     const half = Math.floor(MAX_VISIBLE_DOTS / 2);
-    let start = Math.max(0, focusedIndex - half);
+    let start = Math.max(0, safeFocus - half);
     let end = start + MAX_VISIBLE_DOTS;
     if (end > total) {
       end = total;
       start = Math.max(0, end - MAX_VISIBLE_DOTS);
     }
     return { start, end };
-  }, [visibleTracks.length, focusedIndex]);
+  }, [tracks.length, safeFocus]);
 
   if (tracks.length === 0) {
     return null;
@@ -508,63 +432,61 @@ export function AlbumCarousel({
     <View style={styles.root}>
       <View style={styles.stageWrap}>
         {/* 宽屏左右轻触翻页箭头（适配桌面鼠标与平板点按） */}
-        {!isCompact && focusedIndex > 0 ? (
+        {!isCompact && safeFocus > 0 ? (
           <Pressable
             style={[styles.navArrow, styles.navArrowLeft]}
-            onPress={() => scrollToIndex(focusedIndex - 1)}
+            onPress={() => shiftBy(-1)}
             accessibilityLabel="上一张专辑"
           >
             <Ionicons name="chevron-back" size={24} color="rgba(255,255,255,0.85)" />
           </Pressable>
         ) : null}
 
-        {!isCompact && focusedIndex < tracks.length - 1 ? (
+        {!isCompact && safeFocus < tracks.length - 1 ? (
           <Pressable
             style={[styles.navArrow, styles.navArrowRight]}
-            onPress={() => scrollToIndex(focusedIndex + 1)}
+            onPress={() => shiftBy(1)}
             accessibilityLabel="下一张专辑"
           >
             <Ionicons name="chevron-forward" size={24} color="rgba(255,255,255,0.85)" />
           </Pressable>
         ) : null}
 
-        <Animated.FlatList
-          ref={listRef}
-          data={visibleTracks}
-          keyExtractor={keyExtractor}
-          renderItem={renderItem}
-          getItemLayout={getItemLayout}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          decelerationRate="fast"
-          snapToInterval={itemSpacing}
-          snapToAlignment="start"
-          scrollEventThrottle={16}
-          initialNumToRender={7}
-          maxToRenderPerBatch={6}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
-          onEndReached={() => loadMoreIfNeeded()}
-          onEndReachedThreshold={0.4}
-          contentContainerStyle={{
-            paddingHorizontal: sideSpacer,
-            alignItems: 'center',
-          }}
-          onScroll={handleOnScroll}
-          onMomentumScrollEnd={handleScrollEnd}
-          onScrollEndDrag={(e) => {
-            const vx = Math.abs(e.nativeEvent.velocity?.x ?? 0);
-            if (Platform.OS === 'web' || vx < 0.05) {
-              handleScrollEnd(e);
-            }
-          }}
-        />
+        <GestureDetector gesture={panGesture}>
+          <View
+            style={[
+              styles.cylinderStage,
+              {
+                height: layout.stageHeight,
+              },
+            ]}
+          >
+            {visibleSlots.map(({ idx, track }) => {
+              const isFocusedPlaying = Boolean(
+                idx === safeFocus && activeTrackId === track.id && isPlaying
+              );
+              return (
+                <CylinderAlbumCard
+                  key={`cyl-${idx}-${track.pluginId}-${track.id}`}
+                  track={track}
+                  index={idx}
+                  pos={pos}
+                  layout={layout}
+                  perspectiveMode={perspectiveMode}
+                  isFocusedPlaying={isFocusedPlaying}
+                  maxPixelSize={coverMaxPixelSize}
+                  onPressCard={handlePressCard}
+                />
+              );
+            })}
+          </View>
+        </GestureDetector>
       </View>
 
       {/* 居中双层曲目信息：切专辑时非线性轻浮交叉淡入 */}
       {focusedTrack ? (
         <View style={styles.captionArea}>
-          <Animated.View
+          <RNAnimated.View
             style={{
               opacity: captionAnim,
               transform: [
@@ -585,7 +507,7 @@ export function AlbumCarousel({
           >
             <Pressable
               style={styles.captionPress}
-              onPress={() => onSelectTrack(focusedTrack, focusedIndex)}
+              onPress={() => onSelectTrack(focusedTrack, safeFocus)}
             >
               <Text
                 style={[
@@ -613,7 +535,7 @@ export function AlbumCarousel({
                 </View>
               ) : null}
             </Pressable>
-          </Animated.View>
+          </RNAnimated.View>
 
           {onToggleFocusedFavorite ? (
             <Pressable
@@ -638,27 +560,26 @@ export function AlbumCarousel({
             </Pressable>
           ) : null}
 
-          {/* 专辑指示器圆点（窗口最多 10 个）+ 分批加载进度 */}
+          {/* 专辑指示器圆点（窗口最多 10 个）+ 曲目序号 */}
           <View style={styles.indicatorWrap}>
             <View style={styles.dotsRow}>
-              {visibleTracks
+              {tracks
                 .slice(dotWindow.start, dotWindow.end)
                 .map((item, offset) => {
                   const idx = dotWindow.start + offset;
                   return (
                     <Pressable
-                      key={`${item.id}-${idx}`}
-                      onPress={() => scrollToIndex(idx)}
+                      key={`dot-${idx}-${item.id}`}
+                      onPress={() => navigateToIndex(idx)}
                       hitSlop={6}
-                      style={[styles.dot, idx === focusedIndex && styles.dotActive]}
+                      style={[styles.dot, idx === safeFocus && styles.dotActive]}
                     />
                   );
                 })}
             </View>
-            {tracks.length > PAGE_SIZE ? (
+            {tracks.length > 1 ? (
               <Text style={styles.pagerHint}>
-                {focusedIndex + 1} / {tracks.length}
-                {loadedCount < tracks.length ? ` · 已加载 ${loadedCount} 张` : ''}
+                {safeFocus + 1} / {tracks.length}
               </Text>
             ) : null}
           </View>
@@ -677,11 +598,37 @@ const styles = StyleSheet.create({
   stageWrap: {
     position: 'relative',
     justifyContent: 'center',
+    overflow: 'visible',
+  },
+  cylinderStage: {
+    width: '100%',
+    position: 'relative',
+    overflow: 'visible',
+  },
+  cardSlotAnchor: {
+    position: 'absolute',
+    left: '50%',
+    top: 18,
+    alignItems: 'center',
   },
   coverCard: {
-    borderRadius: theme.radius.lg,
     overflow: 'hidden',
     position: 'relative',
+    backgroundColor: '#121622',
+  },
+  coverCardFocusedShadow: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.45,
+    shadowRadius: 24,
+  },
+  dimOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#000000',
   },
   centerPlayBadge: {
     position: 'absolute',
@@ -697,12 +644,11 @@ const styles = StyleSheet.create({
   reflectionWrap: {
     marginTop: 6,
     overflow: 'hidden',
-    borderRadius: theme.radius.lg,
   },
   navArrow: {
     position: 'absolute',
     top: '36%',
-    zIndex: 40,
+    zIndex: 95,
     width: 44,
     height: 44,
     borderRadius: 22,

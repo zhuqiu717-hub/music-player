@@ -5,7 +5,12 @@ import type {
   PluginHttpResponse,
 } from '@/types/plugin';
 
-const DEFAULT_TIMEOUT_MS = 12000;
+const DEFAULT_TIMEOUT_MS = 8500;
+
+export interface PluginHttpClientHooks {
+  /** 注册当前请求的 AbortController，返回清理函数（用于外层超时时主动掐断底层连接） */
+  onControllerCreated?: (controller: AbortController) => () => void;
+}
 
 /**
  * 将可能由多条 Set-Cookie 用逗号拼接的字符串安全拆分为单条 Cookie 数组，
@@ -107,7 +112,8 @@ function isTransientStatus(status: number): boolean {
  * - 显式透传自定义 Referer / Origin / User-Agent / Cookie，并完整保留原生 setCookies 数组交由插件层管理。
  */
 export function createPluginHttpClient(
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  hooks?: PluginHttpClientHooks
 ): PluginHttpClient {
   const executeOnce = async (
     options: PluginHttpRequestOptions
@@ -134,6 +140,10 @@ export function createPluginHttpClient(
     if (externalSignal && controller) {
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
+    const unregisterController =
+      controller && hooks?.onControllerCreated
+        ? hooks.onControllerCreated(controller)
+        : null;
 
     const timer = controller
       ? setTimeout(() => controller.abort(), timeoutMs)
@@ -218,6 +228,7 @@ export function createPluginHttpClient(
       };
     } finally {
       if (timer) clearTimeout(timer);
+      if (unregisterController) unregisterController();
       if (externalSignal && controller) {
         externalSignal.removeEventListener('abort', onExternalAbort);
       }
@@ -227,7 +238,8 @@ export function createPluginHttpClient(
   return {
     async request(options: PluginHttpRequestOptions): Promise<PluginHttpResponse> {
       const shouldRetry = options.retry !== false;
-      const maxRetries = shouldRetry ? 2 : 0;
+      // 最多重试 1 次（总计 2 次尝试，最坏耗时 ~17.3s，严格小于外层 20s 保护超时，彻底避免超时倒挂）
+      const maxRetries = shouldRetry ? 1 : 0;
       let res = await executeOnce(options);
 
       for (let attempt = 0; attempt < maxRetries; attempt += 1) {
@@ -235,10 +247,7 @@ export function createPluginHttpClient(
           break;
         }
         // 后台休眠唤醒后 OkHttp 连接池常残留半开 TCP 死连接，短退避重试可自动重建新连接
-        const backoffMs =
-          attempt === 0
-            ? 240 + Math.floor(Math.random() * 140)
-            : 600 + Math.floor(Math.random() * 200);
+        const backoffMs = 240 + Math.floor(Math.random() * 140);
         await new Promise((r) => setTimeout(r, backoffMs));
         if (options.signal?.aborted) break;
         res = await executeOnce(options);

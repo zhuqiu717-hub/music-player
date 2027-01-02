@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -49,7 +50,8 @@ export default function RootLayout() {
   });
 
   return (
-    <SafeAreaProvider style={styles.root}>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider style={styles.root}>
       <StatusBar style={curtainMounted ? 'light' : colors.statusBarStyle} />
       {ready ? (
         <Animated.View
@@ -116,7 +118,8 @@ export default function RootLayout() {
           ]}
         />
       ) : null}
-    </SafeAreaProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

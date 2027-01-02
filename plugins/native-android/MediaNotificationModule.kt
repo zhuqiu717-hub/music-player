@@ -14,7 +14,7 @@ class MediaNotificationModule(
 ) : ReactContextBaseJavaModule(reactCtx) {
 
   init {
-    MediaNotificationBridge.actionDispatcher = { action, positionMs ->
+    MediaNotificationBridge.attachDispatcher { action, positionMs ->
       emitAction(action, positionMs)
     }
   }
@@ -23,7 +23,7 @@ class MediaNotificationModule(
 
   override fun invalidate() {
     super.invalidate()
-    MediaNotificationBridge.actionDispatcher = null
+    MediaNotificationBridge.detachDispatcher()
     setKeepScreenOn(false)
   }
 

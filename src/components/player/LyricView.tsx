@@ -36,6 +36,8 @@ interface LyricViewProps {
   /** 可选受控播放进度；省略时自动通过 store subscribe 零重绘驱动 */
   positionMs?: number;
   isPlaying?: boolean;
+  /** 页面是否处于导航聚焦态（默认 true）；离开播放页时暂停逐字 60ms 定时器 */
+  isScreenFocused?: boolean;
   accentColor?: string;
   loading?: boolean;
   compact?: boolean;
@@ -55,6 +57,7 @@ interface AnimatedLyricLineProps {
   fontScale: number;
   userOffsetMs: number;
   isPlaying: boolean;
+  isScreenFocused: boolean;
   compact: boolean;
   glowEnabled: boolean;
   renderTranslation: boolean;
@@ -83,12 +86,14 @@ function WordTimedActiveLine({
   words,
   style,
   isPlaying,
+  isScreenFocused,
   userOffsetMs,
   glowEnabled,
 }: {
   words: LyricWordToken[];
   style: TextStyle;
   isPlaying: boolean;
+  isScreenFocused: boolean;
   userOffsetMs: number;
   glowEnabled: boolean;
 }) {
@@ -101,10 +106,10 @@ function WordTimedActiveLine({
       setWordPosMs(Math.max(0, raw + (raw > 0 ? 160 : 0) + userOffsetMs));
     };
     sync();
-    if (!isPlaying || !isAppActive) return;
+    if (!isPlaying || !isAppActive || !isScreenFocused) return;
     const timer = setInterval(sync, 60);
     return () => clearInterval(timer);
-  }, [isPlaying, isAppActive, userOffsetMs]);
+  }, [isPlaying, isAppActive, isScreenFocused, userOffsetMs]);
 
   const litGlowStyle = useMemo(
     () =>
@@ -151,6 +156,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
   fontScale,
   userOffsetMs,
   isPlaying,
+  isScreenFocused,
   compact,
   glowEnabled,
   renderTranslation,
@@ -267,6 +273,7 @@ const AnimatedLyricLine = React.memo(function AnimatedLyricLine({
             words={line.words!}
             style={baseTextStyle}
             isPlaying={isPlaying}
+            isScreenFocused={isScreenFocused}
             userOffsetMs={userOffsetMs}
             glowEnabled={glowEnabled}
           />
@@ -312,6 +319,7 @@ export const LyricView = React.memo(function LyricView({
   parsedLyric,
   positionMs: propPositionMs,
   isPlaying = false,
+  isScreenFocused = true,
   accentColor = '#FFFFFF',
   loading = false,
   compact = false,
@@ -373,19 +381,25 @@ export const LyricView = React.memo(function LyricView({
     }
     setExpandedFullLyrics(false);
     let done = false;
-    let rafId: number | null = null;
+    let rafId1: number | null = null;
+    let rafId2: number | null = null;
     const finish = () => {
       if (done) return;
       done = true;
       setExpandedFullLyrics(true);
     };
+    // 严格晚于 360ms 进场转场动画并等待双帧落定后再展开 100+ 行全量歌词，避免转场中途主线程阻塞
     const expandTimer = setTimeout(() => {
-      rafId = requestAnimationFrame(finish);
-    }, 300);
+      rafId1 = requestAnimationFrame(() => {
+        if (done) return;
+        rafId2 = requestAnimationFrame(finish);
+      });
+    }, 460);
     return () => {
       done = true;
       clearTimeout(expandTimer);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (rafId1 !== null) cancelAnimationFrame(rafId1);
+      if (rafId2 !== null) cancelAnimationFrame(rafId2);
     };
   }, [parsedLyric]);
 
@@ -776,6 +790,7 @@ export const LyricView = React.memo(function LyricView({
               fontScale={fontScale}
               userOffsetMs={userOffsetMs}
               isPlaying={isPlaying}
+              isScreenFocused={isScreenFocused}
               compact={compact}
               glowEnabled={auroraGlowUi}
               renderTranslation={displayState.renderTranslation}

@@ -2042,15 +2042,34 @@ export function createQQMusicDirectPlugin(
       }
 
       const CONCURRENCY = 3;
+      let lastPageError: unknown = null;
       for (let i = 0; i < begins.length; i += CONCURRENCY) {
         const slice = begins.slice(i, i + CONCURRENCY);
-        const pages = await Promise.all(slice.map((b) => fetchPage(b, false)));
+        const settled = await Promise.allSettled(
+          slice.map((b) => fetchPage(b, false))
+        );
         let reachedEnd = false;
-        for (const p of pages) {
-          appendList(p.list);
-          if (p.list.length < 100) reachedEnd = true;
+        for (let j = 0; j < settled.length; j += 1) {
+          let outcome = settled[j];
+          if (outcome.status === 'rejected') {
+            // 单页瞬时抖动重试 1 次，避免 15 页里抖 1 页导致全单作废
+            try {
+              const retried = await fetchPage(slice[j], false);
+              outcome = { status: 'fulfilled', value: retried };
+            } catch (err) {
+              lastPageError = err;
+            }
+          }
+          if (outcome.status === 'fulfilled') {
+            appendList(outcome.value.list);
+            if (outcome.value.list.length < 100) reachedEnd = true;
+          }
         }
         if (reachedEnd) break;
+      }
+
+      if (tracks.length === 0 && lastPageError) {
+        throw lastPageError;
       }
 
       return tracks;

@@ -81,6 +81,10 @@ export class ExpoAudioService implements IAudioService {
   private lastErrorText: string | null = null;
   private pausedByUser = false;
   private suppressAutoPlayOnce = false;
+  private userPausedAtMs = 0;
+  private pendingSeekMs: number | null = null;
+  private hasNativeReadyStatus = false;
+  private volumeSelfHealUntilMs = 0;
   private looping = false;
   private currentUrlIsRemote = false;
   private volume = 1;
@@ -162,20 +166,40 @@ export class ExpoAudioService implements IAudioService {
     }
     this.lastErrorText = null;
 
-    // 仅在加载后首次或显式暂停后尚未平稳停下时抑制底层自动起播；
-    // 一旦已平稳暂停，允许用户从蓝牙耳机或系统锁屏外部重新唤起播放。
-    if (this.suppressAutoPlayOnce) {
-      if (status.playing) {
+    if (reportedDurationMs > 0 || status.playing) {
+      this.hasNativeReadyStatus = true;
+    }
+
+    if (
+      this.pendingSeekMs !== null &&
+      this.hasNativeReadyStatus &&
+      !this.pausedByUser
+    ) {
+      const targetSeek = this.pendingSeekMs;
+      this.pendingSeekMs = null;
+      if (Math.abs(positionMs - targetSeek) > 1200) {
+        this.lastPositionMs = targetSeek;
+        void Promise.resolve(player.seekTo(targetSeek / 1000)).catch(() => {
+          // ignore
+        });
+      }
+    }
+
+    // 用户显式暂停后，绝不允许底层迟到的 playing=true 杂帧反向解锁恢复播放；
+    // 合法的外部恢复播放（蓝牙耳机/锁屏/通知栏）统一经由 MediaNotificationBridge -> playerStore -> audioService.play() 进入。
+    if (this.pausedByUser) {
+      if (
+        status.playing &&
+        (this.suppressAutoPlayOnce || Date.now() - this.userPausedAtMs < 1500)
+      ) {
         try {
           player.pause();
         } catch {
           // ignore
         }
-      } else if (!status.isBuffering) {
+      } else if (!status.playing && !status.isBuffering) {
         this.suppressAutoPlayOnce = false;
       }
-    } else if (this.pausedByUser && status.playing) {
-      this.pausedByUser = false;
     }
 
     // 回到曲目开头（如原生 loop 无缝回绕）时复位 finishEmitted，确保连续多次循环均可正常响应
@@ -193,8 +217,13 @@ export class ExpoAudioService implements IAudioService {
       }
     }
 
-    // 后台播放期音量自愈：若底层 ExoPlayer 音量被系统音频焦点临时压低（ducking）而偏离目标音量，立刻自动回正
-    if (!this.pausedByUser && status.playing && !status.isBuffering) {
+    // 切歌起播初期（4 秒校验窗）音量自愈：修复部分 ROM 切歌后底层音量残留偏低，同时避免长期覆盖导航语音 ducking
+    if (
+      !this.pausedByUser &&
+      status.playing &&
+      !status.isBuffering &&
+      Date.now() <= this.volumeSelfHealUntilMs
+    ) {
       try {
         const nativeVol = player.volume;
         if (
@@ -231,6 +260,10 @@ export class ExpoAudioService implements IAudioService {
     const shouldAutoPlay = input.autoPlay !== false;
     this.pausedByUser = !shouldAutoPlay;
     this.suppressAutoPlayOnce = !shouldAutoPlay;
+    this.userPausedAtMs = shouldAutoPlay ? 0 : Date.now();
+    this.pendingSeekMs = null;
+    this.hasNativeReadyStatus = false;
+    this.volumeSelfHealUntilMs = shouldAutoPlay ? Date.now() + 4000 : 0;
 
     await this.init();
     if (seq !== this.loadSeq) return;
@@ -257,8 +290,12 @@ export class ExpoAudioService implements IAudioService {
       this.statusSubscription?.remove();
       this.statusSubscription = null;
       try {
-        if (!shouldAutoPlay) {
+        // 在 replace() 前无条件先暂停旧流，防止 expo-audio 底层检测到 wasPlaying=true 后
+        // 在 replace() 内部偷跑 player.ref.play() 绕过音量与焦点守卫。
+        try {
           existing.pause();
+        } catch {
+          // ignore
         }
         existing.replace(audioSource);
         player = existing;
@@ -344,6 +381,8 @@ export class ExpoAudioService implements IAudioService {
   async play(): Promise<void> {
     this.pausedByUser = false;
     this.suppressAutoPlayOnce = false;
+    this.userPausedAtMs = 0;
+    this.volumeSelfHealUntilMs = Date.now() + 4000;
     const target = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
     if (!target) return;
     if (this.finishEmitted) {
@@ -361,6 +400,8 @@ export class ExpoAudioService implements IAudioService {
   async pause(): Promise<void> {
     this.pausedByUser = true;
     this.suppressAutoPlayOnce = true;
+    this.userPausedAtMs = Date.now();
+    this.pendingSeekMs = null;
     const target = this.player ?? globalAudio.__TABLET_MUSIC_ACTIVE_PLAYER__;
     if (!target) return;
     try {
@@ -373,6 +414,10 @@ export class ExpoAudioService implements IAudioService {
   async stop(): Promise<void> {
     this.pausedByUser = true;
     this.suppressAutoPlayOnce = true;
+    this.userPausedAtMs = Date.now();
+    this.pendingSeekMs = null;
+    this.hasNativeReadyStatus = false;
+    this.volumeSelfHealUntilMs = 0;
     this.loadSeq += 1;
     this.releaseCurrentPlayer();
     this.lastPositionMs = 0;
@@ -383,6 +428,12 @@ export class ExpoAudioService implements IAudioService {
     if (!target) return;
     const seq = this.loadSeq;
     const clampedMs = Math.max(0, positionMs);
+    // 远程流刚 load() 尚未收到原生就绪帧前，暂存 pendingSeekMs，待首帧就绪后自动校对补发 seek
+    if (this.currentUrlIsRemote && !this.hasNativeReadyStatus) {
+      this.pendingSeekMs = clampedMs;
+    } else {
+      this.pendingSeekMs = null;
+    }
     await target.seekTo(clampedMs / 1000);
     // 仅在 seek 期间未被切歌/停止替换时才重置结束标记与进度，避免 didJustFinish 二次触发
     if (seq === this.loadSeq && this.player === target) {

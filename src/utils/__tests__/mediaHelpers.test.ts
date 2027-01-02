@@ -2,6 +2,7 @@ import {
   extractCookieValue,
   formatDateYmd,
   getOptimizedCoverUrl,
+  isCdnResizedCoverUrl,
   toHttpsUrl,
 } from '@/utils/mediaHelpers';
 
@@ -59,5 +60,37 @@ describe('mediaHelpers', () => {
     ).toBe('https://y.gtimg.cn/music/photo_new/T002R800x800M000001abc.jpg');
 
     expect(getOptimizedCoverUrl('file:///data/local.jpg', 46)).toBe('file:///data/local.jpg');
+  });
+
+  it('getOptimizedCoverUrl 应支持 maxPixelSize 收敛斜插卡片与缩略图显存上限', () => {
+    expect(
+      getOptimizedCoverUrl(
+        'https://y.gtimg.cn/music/photo_new/T002R800x800M000001abc.jpg',
+        180,
+        300
+      )
+    ).toBe('https://y.gtimg.cn/music/photo_new/T002R300x300M000001abc.jpg');
+
+    expect(
+      getOptimizedCoverUrl('https://p1.music.126.net/abc/123.jpg', 180, 320)
+    ).toBe('https://p1.music.126.net/abc/123.jpg?param=320y320');
+
+    expect(
+      getOptimizedCoverUrl(
+        'https://y.gtimg.cn/music/photo_new/T002R800x800M000001abc.jpg',
+        46,
+        160
+      )
+    ).toBe('https://y.gtimg.cn/music/photo_new/T002R150x150M000001abc.jpg');
+
+    expect(
+      isCdnResizedCoverUrl('https://p1.music.126.net/abc/123.jpg?param=320y320')
+    ).toBe(true);
+    expect(
+      isCdnResizedCoverUrl(
+        'https://y.gtimg.cn/music/photo_new/T002R300x300M000001abc.jpg'
+      )
+    ).toBe(true);
+    expect(isCdnResizedCoverUrl('file:///data/local.jpg')).toBe(false);
   });
 });

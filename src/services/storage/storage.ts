@@ -49,6 +49,13 @@ export interface PersistedSettingsState extends LyricDisplayPreferences {
   loudnessNormalization: boolean;
   fluidGradientBackground: boolean;
   auroraGlowUi: boolean;
+  homeShelfViewModes: {
+    recent: 'grid' | 'rack';
+    favorite: 'grid' | 'rack';
+    created: 'grid' | 'rack';
+    collected: 'grid' | 'rack';
+    album: 'grid' | 'rack';
+  };
 }
 
 export interface PersistedQueueState {
@@ -220,10 +227,30 @@ export const appStorage = {
       loudnessNormalization: true,
       fluidGradientBackground: true,
       auroraGlowUi: true,
+      homeShelfViewModes: {
+        recent: 'rack',
+        favorite: 'rack',
+        created: 'grid',
+        collected: 'grid',
+        album: 'grid',
+      },
     };
     const saved = await readJson<unknown>(STORAGE_KEYS.SETTINGS, null);
     if (!isPlainObject(saved)) return defaults;
-    return { ...defaults, ...(saved as Partial<PersistedSettingsState>) };
+    const savedModes = isPlainObject(saved.homeShelfViewModes)
+      ? saved.homeShelfViewModes
+      : {};
+    return {
+      ...defaults,
+      ...(saved as Partial<PersistedSettingsState>),
+      homeShelfViewModes: {
+        recent: savedModes.recent === 'grid' ? 'grid' : 'rack',
+        favorite: savedModes.favorite === 'grid' ? 'grid' : 'rack',
+        created: savedModes.created === 'rack' ? 'rack' : 'grid',
+        collected: savedModes.collected === 'rack' ? 'rack' : 'grid',
+        album: savedModes.album === 'rack' ? 'rack' : 'grid',
+      },
+    };
   },
 
   saveSettings(settings: PersistedSettingsState): Promise<void> {

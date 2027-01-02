@@ -3,7 +3,7 @@ import { Image, Platform, StyleSheet, View, type StyleProp, type ViewStyle } fro
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme/tokens';
 import { useThemeColors } from '@/theme/useAppTheme';
-import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
+import { getOptimizedCoverUrl, isCdnResizedCoverUrl } from '@/utils/mediaHelpers';
 
 interface CoverArtworkProps {
   uri?: string;
@@ -11,6 +11,8 @@ interface CoverArtworkProps {
   borderRadius?: number;
   dark?: boolean;
   fadeDuration?: number;
+  /** 可选最大解码像素上限（用于缩略图/斜插卡片减少显存占用） */
+  maxPixelSize?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -20,14 +22,15 @@ export const CoverArtwork = React.memo(function CoverArtwork({
   borderRadius = theme.radius.md,
   dark = false,
   fadeDuration,
+  maxPixelSize,
   style,
 }: CoverArtworkProps) {
   const { colors } = useThemeColors();
   const [failed, setFailed] = useState(false);
 
   const optimizedUri = useMemo(
-    () => getOptimizedCoverUrl(uri, size),
-    [uri, size]
+    () => getOptimizedCoverUrl(uri, size, maxPixelSize),
+    [uri, size, maxPixelSize]
   );
 
   useEffect(() => {
@@ -36,7 +39,14 @@ export const CoverArtwork = React.memo(function CoverArtwork({
 
   const showImage = Boolean(optimizedUri && !failed);
   const resolvedFadeDuration =
-    Platform.OS === 'android' ? (fadeDuration ?? 140) : undefined;
+    Platform.OS === 'android' ? (fadeDuration ?? 120) : undefined;
+  // 已由 CDN 输出精确缩略尺寸的图片跳过 Fresco 软件 resize，直接命中 Image.prefetch 内存缓存
+  const androidResizeMethod =
+    Platform.OS === 'android'
+      ? isCdnResizedCoverUrl(optimizedUri)
+        ? 'scale'
+        : 'resize'
+      : undefined;
 
   return (
     <View
@@ -56,7 +66,7 @@ export const CoverArtwork = React.memo(function CoverArtwork({
           source={{ uri: optimizedUri }}
           style={{ width: size, height: size, borderRadius }}
           resizeMode="cover"
-          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+          resizeMethod={androidResizeMethod}
           fadeDuration={resolvedFadeDuration}
           onError={() => setFailed(true)}
         />

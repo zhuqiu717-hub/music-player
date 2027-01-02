@@ -44,4 +44,21 @@ describe('sleepTimerStore', () => {
     expect(useSleepTimerStore.getState().mode).toBe('off');
     expect(useSleepTimerStore.getState().consumeEndOfTrack()).toBe(false);
   });
+
+  it('后台 setInterval 被系统延迟时，checkExpiredNow 应立即触发到期停播且二次调用幂等', () => {
+    const onExpire = jest.fn();
+    registerSleepTimerExpireHandler(onExpire);
+
+    useSleepTimerStore.getState().startCountdown(5);
+    // 模拟系统深度休眠导致 endAtMs 已过期但 setInterval 尚未触发
+    useSleepTimerStore.setState({ endAtMs: Date.now() - 2000 });
+
+    expect(useSleepTimerStore.getState().checkExpiredNow()).toBe(true);
+    expect(useSleepTimerStore.getState().mode).toBe('off');
+    expect(onExpire).toHaveBeenCalledTimes(1);
+
+    // 二次调用幂等，不重复触发停播回调
+    expect(useSleepTimerStore.getState().checkExpiredNow()).toBe(false);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
 });

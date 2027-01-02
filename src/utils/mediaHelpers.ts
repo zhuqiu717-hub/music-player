@@ -36,13 +36,22 @@ export function toHttpsUrl(url?: string): string | undefined {
 /**
  * 按渲染尺寸（dp）为 QQ 音乐与网易云音乐封面自动降采样缩略图规格，
  * 避免在小头像/缩略图/专辑墙里反复下载与解码 800–1200px 大原图。
+ * 可选 maxPixelSize 用于为斜插唱片/缩略列表收敛像素上限，降低 GPU 纹理显存占用。
  */
-export function getOptimizedCoverUrl(uri: string | undefined, displaySizeDp: number): string | undefined {
+export function getOptimizedCoverUrl(
+  uri: string | undefined,
+  displaySizeDp: number,
+  maxPixelSize?: number
+): string | undefined {
   if (!uri || typeof uri !== 'string') return uri;
   if (!/^https?:\/\//i.test(uri)) return uri;
 
   // 考虑 2x–2.5x 屏幕像素密度，按档位收敛到常见 CDN 命中尺寸以提高缓存复用率
-  const pxNeeded = Math.max(60, Math.round(displaySizeDp * 2.2));
+  const rawPx = Math.max(60, Math.round(displaySizeDp * 2.2));
+  const pxNeeded =
+    maxPixelSize !== undefined && maxPixelSize > 0
+      ? Math.min(maxPixelSize, rawPx)
+      : rawPx;
 
   // 1. 网易云音乐 CDN (p1~p4.music.126.net)
   if (/music\.126\.net/i.test(uri)) {
@@ -65,4 +74,18 @@ export function getOptimizedCoverUrl(uri: string | undefined, displaySizeDp: num
   }
 
   return uri;
+}
+
+/**
+ * 判断封面 URL 是否已命中音乐平台 CDN 精确缩略图参数：
+ * 已由 CDN 输出小尺寸图时，Android 端无需再走 Fresco `resizeMethod="resize"` 软缩放，
+ * 既省去 CPU 重解码开销，又确保与 `Image.prefetch()` 命中同一份原生内存缓存键（0ms 秒显）。
+ */
+export function isCdnResizedCoverUrl(uri: string | undefined): boolean {
+  if (!uri || typeof uri !== 'string') return false;
+  return (
+    /music\.126\.net.*[?&]param=\d+y\d+/i.test(uri) ||
+    /y\.gtimg\.cn\/music\/photo_new\/T002R\d+x\d+M000/i.test(uri) ||
+    /kugou\.com\/stdmusic\/\d+\//i.test(uri)
+  );
 }

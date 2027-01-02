@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from 'expo-router';
 import { useIsAppActive } from '@/hooks/useIsAppActive';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useUiStore } from '@/store/uiStore';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
@@ -19,6 +20,8 @@ interface AmbientBackdropProps {
   secondaryColor?: string;
   /** 暗度等级：player 浓烈沉浸；carousel 更通透突出专辑层次 */
   intensity?: 'player' | 'carousel';
+  /** 转场动画期间为 true：首帧仅渲染纯底色与单层静态光洗，转场落定后再挂载模糊图与离屏流体光幕并平滑淡入 */
+  deferHeavyEffects?: boolean;
 }
 
 /**
@@ -32,11 +35,15 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   auraColor = 'rgba(79, 155, 255, 0.56)',
   secondaryColor = 'rgba(168, 85, 247, 0.42)',
   intensity = 'player',
+  deferHeavyEffects = false,
 }: AmbientBackdropProps) {
   const isAppActive = useIsAppActive();
   const isFocused = useIsFocused();
   const fluidEnabled = useSettingsStore((s) => s.fluidGradientBackground);
-  const shouldAnimate = isAppActive && isFocused && fluidEnabled;
+  const isMotionFrozen = useUiStore((s) => s.motionFreezeCount > 0);
+  const enableThirdWave = Platform.OS === 'web' && fluidEnabled;
+  const shouldAnimate =
+    !deferHeavyEffects && !isMotionFrozen && isAppActive && isFocused && fluidEnabled;
   const isPlayer = intensity === 'player';
   // 模糊底图强制拉取 150–180px 极小缩略图（解码像素量降 16 倍），观感柔焦不变且 GPU 采样开销降 80%+
   const lowResArtworkUri = useMemo(
@@ -46,10 +53,32 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
   const [prevArtwork, setPrevArtwork] = useState<string | undefined>(undefined);
   const [activeArtwork, setActiveArtwork] = useState<string | undefined>(lowResArtworkUri);
   const fadeAnim = useRef(new Animated.Value(1)).current;
-  // 三轨素数周期异步流体渐变（纯原生驱动，后台或关闭时自动暂停）
+  const heavyRevealAnim = useRef(new Animated.Value(deferHeavyEffects ? 0 : 1)).current;
+  const wasDeferredRef = useRef(deferHeavyEffects);
+  // 素数周期异步流体渐变（纯原生驱动，转场期间、后台或关闭时自动暂停）
   const driftA = useRef(new Animated.Value(0)).current;
   const driftB = useRef(new Animated.Value(0)).current;
   const driftC = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (deferHeavyEffects) {
+      wasDeferredRef.current = true;
+      heavyRevealAnim.stopAnimation();
+      heavyRevealAnim.setValue(0);
+      return;
+    }
+    if (wasDeferredRef.current) {
+      wasDeferredRef.current = false;
+      heavyRevealAnim.stopAnimation();
+      heavyRevealAnim.setValue(0);
+      Animated.timing(heavyRevealAnim, {
+        toValue: 1,
+        duration: 360,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [deferHeavyEffects, heavyRevealAnim]);
 
   useEffect(() => {
     if (!shouldAnimate) {
@@ -90,31 +119,33 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
         }),
       ])
     );
-    const loopC = Animated.loop(
-      Animated.sequence([
-        Animated.timing(driftC, {
-          toValue: 1,
-          duration: 18700,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(driftC, {
-          toValue: 0,
-          duration: 18700,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    );
+    const loopC = enableThirdWave
+      ? Animated.loop(
+          Animated.sequence([
+            Animated.timing(driftC, {
+              toValue: 1,
+              duration: 18700,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: true,
+            }),
+            Animated.timing(driftC, {
+              toValue: 0,
+              duration: 18700,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: true,
+            }),
+          ])
+        )
+      : null;
     loopA.start();
     loopB.start();
-    loopC.start();
+    loopC?.start();
     return () => {
       loopA.stop();
       loopB.stop();
-      loopC.stop();
+      loopC?.stop();
     };
-  }, [driftA, driftB, driftC, shouldAnimate]);
+  }, [driftA, driftB, driftC, enableThirdWave, shouldAnimate]);
 
   const targetOpacity = isPlayer ? 0.86 : 0.88;
 
@@ -225,137 +256,144 @@ export const AmbientBackdrop = React.memo(function AmbientBackdrop({
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, { backgroundColor: tintColor, overflow: 'hidden' }]}
     >
-      {prevArtwork ? (
-        <Image
-          source={{ uri: prevArtwork }}
-          blurRadius={Platform.OS === 'web' ? 48 : 20}
-          resizeMode="cover"
-          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-          style={[
-            StyleSheet.absoluteFill,
-            styles.blurredImage,
-            { opacity: targetOpacity },
-          ]}
-        />
-      ) : null}
-
-      {activeArtwork ? (
-        <Animated.Image
-          source={{ uri: activeArtwork }}
-          blurRadius={Platform.OS === 'web' ? 58 : 26}
-          resizeMode="cover"
-          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-          renderToHardwareTextureAndroid
-          style={[
-            StyleSheet.absoluteFill,
-            styles.blurredImage,
-            {
-              opacity: animStyles.activeImgOpacity,
-              transform: [
-                { scale: animStyles.imgScale },
-                { translateX: animStyles.imgTx },
-                { translateY: animStyles.imgTy },
-                { rotate: animStyles.imgRotate },
-              ],
-            },
-          ]}
-        />
-      ) : null}
-
-      {/* 超大外扩（184% 尺寸）异步旋转流体光幕 1：离屏硬件纹理缓存，平移旋转零重绘 */}
-      <Animated.View
-        pointerEvents="none"
-        renderToHardwareTextureAndroid
-        style={[
-          styles.oversizedFluidLayer,
-          {
-            opacity: 0.74,
-            transform: [
-              { translateX: animStyles.wave1Tx },
-              { translateY: animStyles.wave1Ty },
-              { rotate: animStyles.wave1Rotate },
-              { scale: animStyles.wave1Scale },
-            ],
-          },
-        ]}
-      >
-        <LinearGradient
-          colors={[
-            'rgba(0, 0, 0, 0)',
-            auraColor,
-            'rgba(0, 0, 0, 0)',
-            secondaryColor,
-            'rgba(0, 0, 0, 0)',
-          ]}
-          locations={[0.04, 0.28, 0.52, 0.76, 0.96]}
-          start={{ x: 0.08, y: 0.06 }}
-          end={{ x: 0.92, y: 0.94 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </Animated.View>
-
-      {/* 超大外扩（184% 尺寸）异步反向流体光幕 2：离屏硬件纹理缓存，呼吸明暗交错 */}
-      <Animated.View
-        pointerEvents="none"
-        renderToHardwareTextureAndroid
-        style={[
-          styles.oversizedFluidLayer,
-          {
-            opacity: animStyles.wave2Opacity,
-            transform: [
-              { translateX: animStyles.wave2Tx },
-              { translateY: animStyles.wave2Ty },
-              { rotate: animStyles.wave2Rotate },
-              { scale: animStyles.wave2Scale },
-            ],
-          },
-        ]}
-      >
-        <LinearGradient
-          colors={[
-            'rgba(0, 0, 0, 0)',
-            secondaryColor,
-            'rgba(0, 0, 0, 0)',
-            auraColor,
-            'rgba(0, 0, 0, 0)',
-          ]}
-          locations={[0.05, 0.3, 0.54, 0.78, 0.95]}
-          start={{ x: 0.9, y: 0.08 }}
-          end={{ x: 0.1, y: 0.92 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </Animated.View>
-
-      {/* 第三层实时流体网格弥散光幕：提取封面主色与撞色以素数周期慢速呼吸流动 */}
-      {fluidEnabled ? (
+      {!deferHeavyEffects ? (
         <Animated.View
           pointerEvents="none"
-          renderToHardwareTextureAndroid
-          style={[
-            styles.oversizedFluidLayer,
-            {
-              opacity: animStyles.wave3Opacity,
-              transform: [
-                { translateX: animStyles.wave3Tx },
-                { translateY: animStyles.wave3Ty },
-                { rotate: animStyles.wave3Rotate },
-                { scale: animStyles.wave3Scale },
-              ],
-            },
-          ]}
+          style={[StyleSheet.absoluteFill, { opacity: heavyRevealAnim }]}
         >
-          <LinearGradient
-            colors={[
-              'rgba(0, 0, 0, 0)',
-              auraColor,
-              secondaryColor,
-              'rgba(0, 0, 0, 0)',
+          {prevArtwork ? (
+            <Image
+              source={{ uri: prevArtwork }}
+              blurRadius={Platform.OS === 'web' ? 48 : 20}
+              resizeMode="cover"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              style={[
+                StyleSheet.absoluteFill,
+                styles.blurredImage,
+                { opacity: targetOpacity },
+              ]}
+            />
+          ) : null}
+
+          {activeArtwork ? (
+            <Animated.Image
+              source={{ uri: activeArtwork }}
+              blurRadius={Platform.OS === 'web' ? 58 : 26}
+              resizeMode="cover"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              renderToHardwareTextureAndroid
+              style={[
+                StyleSheet.absoluteFill,
+                styles.blurredImage,
+                {
+                  opacity: animStyles.activeImgOpacity,
+                  transform: [
+                    { scale: animStyles.imgScale },
+                    { translateX: animStyles.imgTx },
+                    { translateY: animStyles.imgTy },
+                    { rotate: animStyles.imgRotate },
+                  ],
+                },
+              ]}
+            />
+          ) : null}
+
+          {/* 外扩（136% 边长 / 1.85x 面积）异步旋转流体光幕 1：离屏硬件纹理缓存，兼顾无露边与低显存 */}
+          <Animated.View
+            pointerEvents="none"
+            renderToHardwareTextureAndroid
+            style={[
+              styles.oversizedFluidLayer,
+              {
+                opacity: 0.74,
+                transform: [
+                  { translateX: animStyles.wave1Tx },
+                  { translateY: animStyles.wave1Ty },
+                  { rotate: animStyles.wave1Rotate },
+                  { scale: animStyles.wave1Scale },
+                ],
+              },
             ]}
-            locations={[0.08, 0.36, 0.66, 0.94]}
-            start={{ x: 0.15, y: 0.9 }}
-            end={{ x: 0.85, y: 0.1 }}
-            style={StyleSheet.absoluteFill}
-          />
+          >
+            <LinearGradient
+              colors={[
+                'rgba(0, 0, 0, 0)',
+                auraColor,
+                'rgba(0, 0, 0, 0)',
+                secondaryColor,
+                'rgba(0, 0, 0, 0)',
+              ]}
+              locations={[0.04, 0.28, 0.52, 0.76, 0.96]}
+              start={{ x: 0.08, y: 0.06 }}
+              end={{ x: 0.92, y: 0.94 }}
+              style={StyleSheet.absoluteFill}
+            />
+          </Animated.View>
+
+          {/* 外扩异步反向流体光幕 2：呼吸明暗交错 */}
+          <Animated.View
+            pointerEvents="none"
+            renderToHardwareTextureAndroid
+            style={[
+              styles.oversizedFluidLayer,
+              {
+                opacity: animStyles.wave2Opacity,
+                transform: [
+                  { translateX: animStyles.wave2Tx },
+                  { translateY: animStyles.wave2Ty },
+                  { rotate: animStyles.wave2Rotate },
+                  { scale: animStyles.wave2Scale },
+                ],
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={[
+                'rgba(0, 0, 0, 0)',
+                secondaryColor,
+                'rgba(0, 0, 0, 0)',
+                auraColor,
+                'rgba(0, 0, 0, 0)',
+              ]}
+              locations={[0.05, 0.3, 0.54, 0.78, 0.95]}
+              start={{ x: 0.9, y: 0.08 }}
+              end={{ x: 0.1, y: 0.92 }}
+              style={StyleSheet.absoluteFill}
+            />
+          </Animated.View>
+
+          {/* 第三层流体光幕仅在 Web 端开启，移动端双层对流即可保持满帧与低填充率 */}
+          {enableThirdWave ? (
+            <Animated.View
+              pointerEvents="none"
+              renderToHardwareTextureAndroid
+              style={[
+                styles.oversizedFluidLayer,
+                {
+                  opacity: animStyles.wave3Opacity,
+                  transform: [
+                    { translateX: animStyles.wave3Tx },
+                    { translateY: animStyles.wave3Ty },
+                    { rotate: animStyles.wave3Rotate },
+                    { scale: animStyles.wave3Scale },
+                  ],
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={[
+                  'rgba(0, 0, 0, 0)',
+                  auraColor,
+                  secondaryColor,
+                  'rgba(0, 0, 0, 0)',
+                ]}
+                locations={[0.08, 0.36, 0.66, 0.94]}
+                start={{ x: 0.15, y: 0.9 }}
+                end={{ x: 0.85, y: 0.1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+          ) : null}
         </Animated.View>
       ) : null}
 
@@ -395,9 +433,9 @@ const styles = StyleSheet.create({
   },
   oversizedFluidLayer: {
     position: 'absolute',
-    top: '-42%',
-    left: '-42%',
-    right: '-42%',
-    bottom: '-42%',
+    top: '-18%',
+    left: '-18%',
+    right: '-18%',
+    bottom: '-18%',
   },
 });

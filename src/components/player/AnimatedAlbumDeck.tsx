@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, StyleSheet } from 'react-native';
+import { Animated, Platform, StyleSheet, View } from 'react-native';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { originMotion } from '@/theme/motion';
 import { theme } from '@/theme/tokens';
 import type { MusicItem } from '@/types/plugin';
+import { getOptimizedCoverUrl } from '@/utils/mediaHelpers';
 
 interface AnimatedAlbumDeckProps {
   track: MusicItem;
@@ -92,6 +93,11 @@ export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
         inputRange: [0, 0.25, 0.65, 1],
         outputRange: [0, 0.48, 0.92, 1],
       }),
+      // 新封面从模糊柔焦逐渐清晰对焦，旧封面左移退场时同步渐进虚化溶解
+      incomingBlurOpacity: incomingProgress.interpolate({
+        inputRange: [0, 0.45, 1],
+        outputRange: [0.82, 0.34, 0],
+      }),
       outgoingTranslateX: outgoingProgress.interpolate({
         inputRange: [0, 0.22, 0.62, 1],
         outputRange: [
@@ -113,8 +119,21 @@ export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
         inputRange: [0, 0.2, 0.62, 1],
         outputRange: [1, 0.94, 0.40, 0],
       }),
+      outgoingBlurOpacity: outgoingProgress.interpolate({
+        inputRange: [0, 0.35, 1],
+        outputRange: [0, 0.48, 0.88],
+      }),
     }),
     [incomingProgress, outgoingProgress, size]
+  );
+
+  const incomingBlurUri = useMemo(
+    () => (displayedTrack.coverUrl ? getOptimizedCoverUrl(displayedTrack.coverUrl, 56) : undefined),
+    [displayedTrack.coverUrl]
+  );
+  const outgoingBlurUri = useMemo(
+    () => (outgoingTrack?.coverUrl ? getOptimizedCoverUrl(outgoingTrack.coverUrl, 56) : undefined),
+    [outgoingTrack?.coverUrl]
   );
 
   return (
@@ -128,7 +147,7 @@ export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
         },
       ]}
     >
-      {/* 新封面：位于下方，错峰后缓缓浮现 */}
+      {/* 新封面：位于下方，从柔焦朦胧逐渐清晰浮现 */}
       <Animated.View
         style={[
           styles.layer,
@@ -142,16 +161,31 @@ export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
           },
         ]}
       >
-        <CoverArtwork
-          uri={displayedTrack.coverUrl}
-          size={size}
-          borderRadius={borderRadius}
-          dark
-          style={theme.shadows.artwork}
-        />
+        <View style={[{ width: size, height: size, borderRadius, overflow: 'hidden' }, theme.shadows.artwork]}>
+          <CoverArtwork
+            uri={displayedTrack.coverUrl}
+            size={size}
+            borderRadius={borderRadius}
+            dark
+          />
+          {incomingBlurUri ? (
+            <Animated.Image
+              pointerEvents="none"
+              source={{ uri: incomingBlurUri }}
+              blurRadius={Platform.OS === 'web' ? 16 : 10}
+              resizeMode="cover"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              fadeDuration={Platform.OS === 'android' ? 0 : undefined}
+              style={[
+                StyleSheet.absoluteFill,
+                { borderRadius, opacity: anims.incomingBlurOpacity },
+              ]}
+            />
+          ) : null}
+        </View>
       </Animated.View>
 
-      {/* 旧封面：位于顶层，非线性左移渐渐消失 */}
+      {/* 旧封面：位于顶层，非线性左移伴随渐进模糊缓缓溶解 */}
       {outgoingTrack ? (
         <Animated.View
           pointerEvents="none"
@@ -168,13 +202,28 @@ export const AnimatedAlbumDeck = React.memo(function AnimatedAlbumDeck({
             },
           ]}
         >
-          <CoverArtwork
-            uri={outgoingTrack.coverUrl}
-            size={size}
-            borderRadius={borderRadius}
-            dark
-            style={theme.shadows.artwork}
-          />
+          <View style={[{ width: size, height: size, borderRadius, overflow: 'hidden' }, theme.shadows.artwork]}>
+            <CoverArtwork
+              uri={outgoingTrack.coverUrl}
+              size={size}
+              borderRadius={borderRadius}
+              dark
+            />
+            {outgoingBlurUri ? (
+              <Animated.Image
+                pointerEvents="none"
+                source={{ uri: outgoingBlurUri }}
+                blurRadius={Platform.OS === 'web' ? 16 : 10}
+                resizeMode="cover"
+                resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+                fadeDuration={Platform.OS === 'android' ? 0 : undefined}
+                style={[
+                  StyleSheet.absoluteFill,
+                  { borderRadius, opacity: anims.outgoingBlurOpacity },
+                ]}
+              />
+            ) : null}
+          </View>
         </Animated.View>
       ) : null}
     </Animated.View>

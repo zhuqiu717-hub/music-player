@@ -131,34 +131,107 @@ function withAndroidNativeEnhancements(config) {
     app.$['android:allowBackup'] = 'false';
 
     app.service = app.service || [];
-    const hasService = app.service.some(
+    const mediaButtonIntentFilter = [
+      {
+        action: [{ $: { 'android:name': 'android.intent.action.MEDIA_BUTTON' } }],
+      },
+    ];
+    let mediaService = app.service.find(
       (s) =>
         s.$?.['android:name'] === '.MediaNotificationService' ||
         s.$?.['android:name'] === `${PACKAGE_NAME}.MediaNotificationService`
     );
-    if (!hasService) {
-      app.service.push({
+    if (!mediaService) {
+      mediaService = {
         $: {
           'android:name': '.MediaNotificationService',
-          'android:exported': 'false',
+          'android:exported': 'true',
           'android:foregroundServiceType': 'mediaPlayback',
         },
-      });
+        'intent-filter': mediaButtonIntentFilter,
+      };
+      app.service.push(mediaService);
+    } else {
+      mediaService.$ = {
+        ...mediaService.$,
+        'android:exported': 'true',
+        'android:foregroundServiceType': 'mediaPlayback',
+      };
+      const existingFilters = Array.isArray(mediaService['intent-filter'])
+        ? mediaService['intent-filter']
+        : [];
+      const hasMediaButtonFilter = existingFilters.some((f) =>
+        (f.action || []).some(
+          (a) => a.$?.['android:name'] === 'android.intent.action.MEDIA_BUTTON'
+        )
+      );
+      if (!hasMediaButtonFilter) {
+        mediaService['intent-filter'] = [
+          ...existingFilters,
+          ...mediaButtonIntentFilter,
+        ];
+      }
+    }
+
+    // 移除 expo-audio AudioControlsService 的 MediaSessionService intent-filter，
+    // 防止同进程双媒体服务抢占蓝牙耳机 / 车机 AVRCP 控制权
+    for (const svc of app.service) {
+      if (svc.$?.['android:name'] === 'expo.modules.audio.service.AudioControlsService') {
+        if (Array.isArray(svc['intent-filter'])) {
+          svc['intent-filter'] = svc['intent-filter'].filter(
+            (f) =>
+              !(f.action || []).some(
+                (a) =>
+                  a.$?.['android:name'] === 'androidx.media3.session.MediaSessionService'
+              )
+          );
+          if (svc['intent-filter'].length === 0) {
+            delete svc['intent-filter'];
+          }
+        }
+      }
     }
 
     app.receiver = app.receiver || [];
-    const hasReceiver = app.receiver.some(
+    let mediaReceiver = app.receiver.find(
       (r) =>
         r.$?.['android:name'] === '.MediaNotificationActionReceiver' ||
         r.$?.['android:name'] === `${PACKAGE_NAME}.MediaNotificationActionReceiver`
     );
-    if (!hasReceiver) {
-      app.receiver.push({
+    if (!mediaReceiver) {
+      mediaReceiver = {
         $: {
           'android:name': '.MediaNotificationActionReceiver',
-          'android:exported': 'false',
+          'android:exported': 'true',
         },
-      });
+        'intent-filter': [
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.MEDIA_BUTTON' } }],
+          },
+        ],
+      };
+      app.receiver.push(mediaReceiver);
+    } else {
+      mediaReceiver.$ = {
+        ...mediaReceiver.$,
+        'android:exported': 'true',
+      };
+      const existingFilters = Array.isArray(mediaReceiver['intent-filter'])
+        ? mediaReceiver['intent-filter']
+        : [];
+      const hasMediaButtonFilter = existingFilters.some((f) =>
+        (f.action || []).some(
+          (a) => a.$?.['android:name'] === 'android.intent.action.MEDIA_BUTTON'
+        )
+      );
+      if (!hasMediaButtonFilter) {
+        mediaReceiver['intent-filter'] = [
+          ...existingFilters,
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.MEDIA_BUTTON' } }],
+          },
+        ];
+      }
     }
 
     return cfg;

@@ -241,7 +241,26 @@ export default function DailySwipeScreen() {
       (status === 'loading' || status === 'buffering')
   );
 
-  const palette = useArtworkPalette(activeTrack?.coverUrl);
+  // 连续快速刷歌跳过期间保持上一首背景色不变，仅在某首歌停留超过 260ms 落定后再提取背景色
+  const [settledBackdropCover, setSettledBackdropCover] = useState<string | undefined>(
+    undefined
+  );
+
+  useEffect(() => {
+    const nextCover = activeTrack?.coverUrl;
+    if (!nextCover) return;
+    if (!settledBackdropCover) {
+      setSettledBackdropCover(nextCover);
+      return;
+    }
+    if (nextCover === settledBackdropCover) return;
+    const timer = setTimeout(() => {
+      setSettledBackdropCover(nextCover);
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [activeTrack?.coverUrl, settledBackdropCover]);
+
+  const palette = useArtworkPalette(settledBackdropCover);
 
   const showToast = useCallback((msg: string) => {
     setToastText(msg);
@@ -829,7 +848,7 @@ export default function DailySwipeScreen() {
   return (
     <View style={styles.root}>
       <AmbientBackdrop
-        artworkUri={activeTrack?.coverUrl}
+        artworkUri={settledBackdropCover}
         tintColor={palette.backdropTint}
         auraColor={palette.auraRgba}
         secondaryColor={palette.secondaryRgba}

@@ -26,6 +26,11 @@ class MediaNotificationActionReceiver : BroadcastReceiver() {
         MediaNotificationBridge.dispatchAction("cycleMode", null)
       MediaNotificationService.ACTION_DISMISS ->
         MediaNotificationBridge.dispatchAction("dismiss", null)
+      Intent.ACTION_MEDIA_BUTTON -> {
+        MediaNotificationService.resolveMediaButtonAction(intent)?.let { action ->
+          MediaNotificationBridge.dispatchAction(action, null)
+        }
+      }
     }
   }
 }

@@ -38,9 +38,19 @@ export function useAppBootstrap(): { ready: boolean } {
         await runStep(() => useAccountVaultStore.getState().hydrate());
         await runStep(() => usePlayerStore.getState().hydrate());
         void runStep(() => requestAndroidNotificationPermission());
-        // 先静默检查临期/过期凭证续签，再拉取歌单，避免隔天启动时旧 musickey/cookie 直接报错
+        // 静默续签加 4.5 秒软上限，避免某一平台续签卡慢拖死其余健康平台与本地歌单加载
         void runStep(async () => {
-          await useAccountVaultStore.getState().refreshAllDueCredentials(false);
+          let softCapTimer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              useAccountVaultStore.getState().refreshAllDueCredentials(false),
+              new Promise<void>((resolve) => {
+                softCapTimer = setTimeout(resolve, 4500);
+              }),
+            ]);
+          } finally {
+            if (softCapTimer) clearTimeout(softCapTimer);
+          }
           await useLibraryStore.getState().fetchPlaylists();
         });
       } finally {

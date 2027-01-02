@@ -15,13 +15,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FramelessButton } from '@/components/common/FramelessButton';
 import { PlaylistCard } from '@/components/music/PlaylistCard';
-import { TrackRow } from '@/components/music/TrackRow';
+import {
+  TRACK_ROW_COMPACT_HEIGHT,
+  TRACK_ROW_HEIGHT,
+  TrackRow,
+} from '@/components/music/TrackRow';
 import { TrackSortBar } from '@/components/music/TrackSortBar';
 import { KUGOU_DIRECT_PLUGIN_ID } from '@/core/plugin/kugouDirectPlugin';
 import { NETEASE_DIRECT_PLUGIN_ID } from '@/core/plugin/neteaseDirectPlugin';
 import { pluginManager } from '@/core/plugin/PluginManager';
 import { QQ_DIRECT_PLUGIN_ID } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useScrollMotionFreeze } from '@/hooks/useScrollMotionFreeze';
 import { useAccountVaultStore } from '@/store/accountVaultStore';
 import {
   buildPlaylistKey,
@@ -63,6 +68,7 @@ export default function SearchScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ q?: string }>();
   const { isTablet } = useResponsive();
+  const listScrollFreeze = useScrollMotionFreeze();
   const { colors } = useThemeColors();
   const fontScale = useFontScale();
   const searchSeqRef = useRef(0);
@@ -537,6 +543,11 @@ export default function SearchScreen() {
           key="song-search-list"
           data={sortedResults}
           keyExtractor={(item) => `${item.pluginId}-${item.id}`}
+          getItemLayout={(_data, index) => {
+            const rowH = isTablet ? TRACK_ROW_HEIGHT : TRACK_ROW_COMPACT_HEIGHT;
+            const stride = rowH + 4;
+            return { length: rowH, offset: stride * index, index };
+          }}
           contentContainerStyle={[
             styles.listContent,
             !isTablet && styles.listContentCompact,
@@ -546,6 +557,10 @@ export default function SearchScreen() {
           maxToRenderPerBatch={10}
           windowSize={7}
           removeClippedSubviews={Platform.OS === 'android'}
+          onScrollBeginDrag={listScrollFreeze.onScrollBeginDrag}
+          onScrollEndDrag={listScrollFreeze.onScrollEndDrag}
+          onMomentumScrollBegin={listScrollFreeze.onMomentumScrollBegin}
+          onMomentumScrollEnd={listScrollFreeze.onMomentumScrollEnd}
           ItemSeparatorComponent={SearchListSeparator}
           ListEmptyComponent={
             searching ? (

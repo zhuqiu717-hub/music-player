@@ -13,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlbumEdgeBackdrop } from '@/components/common/AlbumEdgeBackdrop';
+import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
 import { AmbientEdgeGlow } from '@/components/common/AmbientEdgeGlow';
 import {
   OriginMotionView,
@@ -22,7 +23,6 @@ import { MiniPlayerBar } from '@/components/layout/MiniPlayerBar';
 import { useResponsive } from '@/hooks/useResponsive';
 import { usePlayerStore } from '@/store/playerStore';
 import { useUiStore } from '@/store/uiStore';
-import { playerOverlayProgress } from '@/theme/playerTransition';
 import { theme } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
@@ -125,7 +125,42 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
 
   const hasAnyBackdrop = Boolean(albumBackdropUri || backgroundSource);
 
+  // 仅追踪 (main) 路由组内的主路径：打开 /player、/entity、/album-wall、/daily-swipe 等根级全屏模态页时，
+  // 绝不覆盖底层主路径，避免从模态页返回歌单沉浸页时底部导航栏或迷你播放条异常闪现/残留。
+  const isOnMainGroup = isMainGroupPath(pathname);
+  const lastMainPathRef = useRef<string>(isOnMainGroup ? pathname : '/');
+  if (isOnMainGroup) {
+    lastMainPathRef.current = pathname;
+  }
+  const effectiveMainPath = lastMainPathRef.current;
+
+  const activeKey = resolveActiveKey(effectiveMainPath);
+  const activeNavIndex = Math.max(
+    0,
+    NAV_ITEMS.findIndex((item) => item.key === activeKey)
+  );
+  const activePlaylistOwnerId = useUiStore((s) => s.activePlaylistOwnerId);
+  const hideMiniPlayerInPlaylist = useUiStore((s) => s.hideMiniPlayerInPlaylist);
+  const playlistBackdrop = useUiStore((s) => s.playlistBackdrop);
+  const isPlaylistImmersion =
+    effectiveMainPath.startsWith('/playlist/') || activePlaylistOwnerId !== null;
+  const showPlaylistBackdrop = isPlaylistImmersion && playlistBackdrop !== null;
+  const showMiniPlayer = !(isPlaylistImmersion && hideMiniPlayerInPlaylist);
+
   const renderBackdropLayers = () => {
+    // 歌单 / 每日推荐 / 最近播放沉浸页：由全屏壳层统一铺设动态氛围画布，
+    // 贯穿左侧导航栏与右侧内容区，彻底消除平板侧边栏交界处的垂直色彩断层。
+    if (showPlaylistBackdrop && playlistBackdrop) {
+      return (
+        <AmbientBackdrop
+          artworkUri={playlistBackdrop.artworkUri}
+          tintColor={playlistBackdrop.tintColor}
+          auraColor={playlistBackdrop.auraColor}
+          secondaryColor={playlistBackdrop.secondaryColor}
+          intensity="carousel"
+        />
+      );
+    }
     if (albumBackdropUri) {
       return (
         <>
@@ -163,43 +198,6 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     }
     return null;
   };
-
-  // 仅追踪 (main) 路由组内的主路径：打开 /player、/entity、/album-wall、/daily-swipe 等根级全屏模态页时，
-  // 绝不覆盖底层主路径，避免从模态页返回歌单沉浸页时底部导航栏或迷你播放条异常闪现/残留。
-  const isOnMainGroup = isMainGroupPath(pathname);
-  const lastMainPathRef = useRef<string>(isOnMainGroup ? pathname : '/');
-  if (isOnMainGroup) {
-    lastMainPathRef.current = pathname;
-  }
-  const effectiveMainPath = lastMainPathRef.current;
-
-  const activeKey = resolveActiveKey(effectiveMainPath);
-  const activeNavIndex = Math.max(
-    0,
-    NAV_ITEMS.findIndex((item) => item.key === activeKey)
-  );
-  const activePlaylistOwnerId = useUiStore((s) => s.activePlaylistOwnerId);
-  const hideMiniPlayerInPlaylist = useUiStore((s) => s.hideMiniPlayerInPlaylist);
-  const isPlaylistImmersion =
-    effectiveMainPath.startsWith('/playlist/') || activePlaylistOwnerId !== null;
-  const showMiniPlayer = !(isPlaylistImmersion && hideMiniPlayerInPlaylist);
-
-  // 仅保留轻微纵深微缩放，不再把主界面压暗或叠加暗遮罩，彻底消除退出播放页时的短暂暗淡闪烁
-  const coupledMainTranslateY = playerOverlayProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 14],
-  });
-  const coupledMainScale = playerOverlayProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0.975],
-  });
-
-  useEffect(() => {
-    if (isOnMainGroup) {
-      playerOverlayProgress.stopAnimation();
-      playerOverlayProgress.setValue(0);
-    }
-  }, [isOnMainGroup]);
 
   // 动态记录平板侧边栏 Y 坐标与手机底栏 X 坐标，分别驱动垂直 / 水平液滴流水状滑落动效
   const [slotYs, setSlotYs] = useState<Record<number, number>>({});
@@ -386,6 +384,8 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
   const motionPreset: MotionPreset = useMemo(() => {
     const prevPath = prevPathRef.current;
     if (prevPath === effectiveMainPath) return 'none';
+    // 切回常驻内存的主页直接 0ms 呈现，避免 Android 为整棵 3D 主页分配全屏离屏 alpha 缓冲导致掉帧
+    if (effectiveMainPath === '/') return 'none';
     if (effectiveMainPath.startsWith('/playlist/')) return 'zoomRise';
     return 'blurFocus';
   }, [effectiveMainPath]);
@@ -401,23 +401,51 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     ) {
       return;
     }
-    router.replace(href);
+    if (href === '/') {
+      // 直接弹出栈顶回到常驻的 index 主页，避免 replace 销毁并重建整个主页
+      if (router.canDismiss()) {
+        router.dismissAll();
+      } else {
+        router.replace('/');
+      }
+      return;
+    }
+    if (pathname === '/') {
+      // 从主页进入搜索/设置时压栈，保持主页在栈底存活
+      router.push(href);
+    } else {
+      router.replace(href);
+    }
   };
 
-  const floatingNavBg = colors.isDark
-    ? 'rgba(18, 22, 34, 0.72)'
-    : 'rgba(255, 255, 255, 0.76)';
-  const floatingNavEdgeColors: [string, string, string] = colors.isDark
-    ? [
-        'rgba(255, 255, 255, 0.14)',
-        'rgba(255, 255, 255, 0.02)',
-        'rgba(255, 255, 255, 0.08)',
-      ]
-    : [
-        'rgba(255, 255, 255, 0.75)',
-        'rgba(255, 255, 255, 0.10)',
-        'rgba(180, 192, 214, 0.24)',
-      ];
+  const isImmersionGlassNav = showPlaylistBackdrop;
+  const floatingNavBg = isImmersionGlassNav
+    ? 'rgba(15, 20, 30, 0.42)'
+    : colors.isDark
+      ? 'rgba(18, 22, 34, 0.72)'
+      : 'rgba(255, 255, 255, 0.76)';
+  const floatingNavEdgeColors: [string, string, string] =
+    isImmersionGlassNav || colors.isDark
+      ? [
+          'rgba(255, 255, 255, 0.16)',
+          'rgba(255, 255, 255, 0.03)',
+          'rgba(255, 255, 255, 0.09)',
+        ]
+      : [
+          'rgba(255, 255, 255, 0.75)',
+          'rgba(255, 255, 255, 0.10)',
+          'rgba(180, 192, 214, 0.24)',
+        ];
+  const navInactiveIconColor =
+    isImmersionGlassNav && !colors.isDark
+      ? 'rgba(255, 255, 255, 0.76)'
+      : colors.textSecondary;
+  const navActiveBgColor =
+    isImmersionGlassNav && !colors.isDark
+      ? 'rgba(255, 255, 255, 0.22)'
+      : colors.sidebarActiveBg;
+  const navActiveIconColor =
+    isImmersionGlassNav && !colors.isDark ? '#FFFFFF' : colors.sidebarActiveText;
 
   if (isTablet) {
     return (
@@ -472,7 +500,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
                   style={[
                     styles.dropletMain,
                     {
-                      backgroundColor: colors.sidebarActiveBg,
+                      backgroundColor: navActiveBgColor,
                       transform: [
                         { translateY: mainY },
                         { scaleX: mainScaleX },
@@ -504,7 +532,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
                     <Ionicons
                       name={active ? item.activeIcon : item.icon}
                       size={26}
-                      color={active ? colors.sidebarActiveText : colors.textSecondary}
+                      color={active ? navActiveIconColor : navInactiveIconColor}
                     />
                   </Pressable>
                 );
@@ -513,16 +541,12 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
           </View>
         </View>
 
-        <Animated.View
+        <View
           style={[
             styles.tabletMainColumn,
             {
               paddingTop: isPlaylistImmersion ? 0 : insets.top,
               paddingRight: isPlaylistImmersion ? 0 : insets.right,
-              transform: [
-                { translateY: coupledMainTranslateY },
-                { scale: coupledMainScale },
-              ],
             },
           ]}
         >
@@ -536,7 +560,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
               bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
             />
           ) : null}
-        </Animated.View>
+        </View>
       </LinearGradient>
     );
   }
@@ -550,17 +574,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
     >
       {renderBackdropLayers()}
       {isOnMainGroup ? <AmbientEdgeGlow /> : null}
-      <Animated.View
-        style={[
-          styles.contentSlot,
-          {
-            transform: [
-              { translateY: coupledMainTranslateY },
-              { scale: coupledMainScale },
-            ],
-          },
-        ]}
-      >
+      <View style={styles.contentSlot}>
         <OriginMotionView motionKey={effectiveMainPath} preset={motionPreset}>
           {children}
         </OriginMotionView>
@@ -569,7 +583,7 @@ export function ResponsiveShell({ children }: ResponsiveShellProps) {
             bottomOffset={isPlaylistImmersion ? playlistMiniPlayerBottom : undefined}
           />
         ) : null}
-      </Animated.View>
+      </View>
 
       {/* 歌单页底部仅保留悬空音乐播放卡片；其余页面显示手机底部悬浮导轨 */}
       {!isPlaylistImmersion ? (

@@ -2,7 +2,7 @@
 
 > 一款面向 Android 平板与手机打造的插件化跨平台音乐播放器（基于 Expo / React Native），采用 Apple Music 风格的统一流体视觉设计，支持端侧直连音源、本地音频解析、逐字歌词引擎与个性化动态氛围体验。
 
-![Version](https://img.shields.io/badge/version-1.3.6.1-blue)
+![Version](https://img.shields.io/badge/version-1.3.7-blue)
 ![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)
 ![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript)
@@ -12,9 +12,9 @@
 
 ## 下载安装（最新 APK）
 
-- **最新版 `v1.3.6.1` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.6.1.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.6.1/TabletMusicPlayer-v1.3.6.1.apk)
-- **GitHub Release 发布页**：[Releases · v1.3.6.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6.1)
-- **历史版本**：[Releases · v1.3.6](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6) · [Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5) · [Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
+- **最新版 `v1.3.7` APK 直接下载（免登录）**：[TabletMusicPlayer-v1.3.7.apk](https://github.com/zhuqiu717-hub/music-player/releases/download/v1.3.7/TabletMusicPlayer-v1.3.7.apk)
+- **GitHub Release 发布页**：[Releases · v1.3.7](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.7)
+- **历史版本**：[Releases · v1.3.6.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6.1) · [Releases · v1.3.6](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.6) · [Releases · v1.3.5](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.5) · [Releases · v1.3.4](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.4) · [Releases · v1.3.3](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.3) · [Releases · v1.3.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.2) · [Releases · v1.3.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.1) · [Releases · v1.3.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.3.0) · [Releases · v1.2.22](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.22) · [Releases · v1.2.21](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.21) · [Releases · v1.2.2](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.2) · [Releases · v1.2.11](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.11) · [Releases · v1.2.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.1) · [Releases · v1.2.0](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.2.0) · [Releases · v1.1.1](https://github.com/zhuqiu717-hub/music-player/releases/tag/v1.1.1)
 - **云端构建历史**：[Build Android Release APK Workflows](https://github.com/zhuqiu717-hub/music-player/actions/workflows/build-android-apk.yml)
 
 > 该安装包同时包含 `arm64-v8a` 与 `armeabi-v7a`，下载后直接在 Android 平板或手机点击即可安装或覆盖升级。
@@ -246,6 +246,19 @@ npm test -- --watchAll=false
 ---
 
 ## 更新日志
+
+### `v1.3.7` (2027-01-02)
+- **全新横放唱片架 & Reanimated 4 弹簧物理交互引擎**
+  - 接入 `react-native-reanimated 4.7.1`、`react-native-worklets`、`react-native-gesture-handler` 与 `expo-haptics` 触感反馈
+  - 新增 `HorizontalAlbumRack`、`album3dPhysics` 与 `useAlbumSpringSlider`，实现真实阻尼弹簧拖拽、惯性甩动与利落落位手感，全面升级 3D 专辑画廊与首页叠层卡片
+  - 新增 `useScrollMotionFreeze` 与 `coverPrefetch` 封面预取，提升大歌单与高速滑动流畅度
+- **Android 蓝牙耳机 / 车机 AVRCP 媒体按键统一接管**
+  - `MediaNotificationService` / `MediaNotificationActionReceiver` 新增 `ACTION_MEDIA_BUTTON` 解析、`FLAG_MUTABLE` 广播绑定与 `320ms` 动作防抖
+  - `withAndroidNativeEnhancements` 移除 `expo-audio` `AudioControlsService` 的 `MediaSessionService` intent-filter，杜绝同进程双媒体服务抢占蓝牙 / 车机控制权
+  - 新增 `scripts/patch-expo-audio.js`（`postinstall` 自动执行补丁）
+- **专辑墙恒定速度布局与首页精简**
+  - 新增 `albumWallLayout` 按恒定像素速度基准控制漫游 / 标准 / 高速滚动；移除首页旧版 `RecentPlayedSection` 精简视觉层级
+  - 单元测试由 27 套 / 103 项扩充至 **32 套 / 134 项全部通过**（`typecheck` 0 错误，零句柄泄漏警告）
 
 ### `v1.3.6.1` (2027-01-01)
 - **双平台登录态静默自动续签与启动恢复**

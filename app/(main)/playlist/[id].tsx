@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,14 +24,17 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AmbientBackdrop } from '@/components/common/AmbientBackdrop';
 import { AuroraGlassOverlay } from '@/components/common/AuroraGlassSurface';
 import {
   AlbumCarousel,
   type CarouselPerspective,
 } from '@/components/music/AlbumCarousel';
 import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
-import { TrackRow } from '@/components/music/TrackRow';
+import {
+  TRACK_ROW_COMPACT_HEIGHT,
+  TRACK_ROW_HEIGHT,
+  TrackRow,
+} from '@/components/music/TrackRow';
 import {
   KUGOU_DAILY_30_PLAYLIST_ID,
   KUGOU_DIRECT_PLUGIN_ID,
@@ -39,6 +49,7 @@ import {
   QQ_DIRECT_PLUGIN_ID,
 } from '@/core/plugin/qqMusicDirectPlugin';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useScrollMotionFreeze } from '@/hooks/useScrollMotionFreeze';
 import {
   CUSTOM_HERO_PLUGIN_ID,
   flattenCustomHeroTracks,
@@ -101,6 +112,7 @@ export default function PlaylistDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height, isTablet } = useResponsive();
+  const listScrollFreeze = useScrollMotionFreeze();
   const params = useLocalSearchParams<{
     id: string;
     pluginId: string;
@@ -164,11 +176,13 @@ export default function PlaylistDetailScreen() {
     playlistUiOwnerIdRef.current = nextPlaylistUiOwnerId++;
   }
   const syncPlaylistUi = useUiStore((s) => s.syncPlaylistUi);
+  const syncPlaylistBackdrop = useUiStore((s) => s.syncPlaylistBackdrop);
   const clearPlaylistUi = useUiStore((s) => s.clearPlaylistUi);
   const auroraGlowUi = useSettingsStore((s) => s.auroraGlowUi);
   const [perspectiveMode, setPerspectiveMode] =
     useState<CarouselPerspective>('outside');
   const [focusedTrack, setFocusedTrack] = useState<MusicItem | null>(null);
+  const [backdropTrack, setBackdropTrack] = useState<MusicItem | null>(null);
   const [locateBarOpen, setLocateBarOpen] = useState(false);
   const [locateQuery, setLocateQuery] = useState('');
   const [locateMatchCursor, setLocateMatchCursor] = useState(0);
@@ -317,6 +331,7 @@ export default function PlaylistDetailScreen() {
 
   useEffect(() => {
     setFocusedTrack(null);
+    setBackdropTrack(null);
     setSortMode('default');
     setSortDirection('asc');
     setSortMenuOpen(false);
@@ -500,8 +515,10 @@ export default function PlaylistDetailScreen() {
     ]);
   }, [clearRecentPlayed]);
 
-  const handleFocusChange = useCallback((track: MusicItem) => {
+  // 滑动途中不触发整页重渲染，仅在彻底停稳落定后一次性同步焦点曲目与全屏氛围背景
+  const handleSettledFocusChange = useCallback((track: MusicItem) => {
     setFocusedTrack(track);
+    setBackdropTrack(track);
   }, []);
 
   const handleSelectTrack = useCallback(
@@ -675,16 +692,49 @@ export default function PlaylistDetailScreen() {
     ? params.name || '最近播放'
     : matchedCustomShelf?.name || matchedPlaylist?.name || params.name || '歌单选曲';
   const activeArtwork =
-    focusedTrack?.coverUrl ||
+    backdropTrack?.coverUrl ||
     tracks[0]?.coverUrl ||
     matchedPlaylist?.coverUrl ||
     params.coverUrl ||
     undefined;
   const fallbackTint =
-    typeof focusedTrack?.extra?.accentTint === 'string'
-      ? focusedTrack.extra.accentTint
+    typeof backdropTrack?.extra?.accentTint === 'string'
+      ? backdropTrack.extra.accentTint
       : undefined;
   const artworkPalette = useArtworkPalette(activeArtwork, fallbackTint);
+
+  // 将当前随封面变化的氛围色同步到 ResponsiveShell 全屏底层，避免平板左侧导轨与右侧页面出现色彩断层
+  useLayoutEffect(() => {
+    syncPlaylistBackdrop(playlistUiOwnerIdRef.current, {
+      artworkUri: activeArtwork,
+      tintColor: artworkPalette.backdropTint,
+      auraColor: artworkPalette.auraRgba,
+      secondaryColor: artworkPalette.secondaryRgba,
+    });
+  }, [
+    activeArtwork,
+    artworkPalette.backdropTint,
+    artworkPalette.auraRgba,
+    artworkPalette.secondaryRgba,
+    syncPlaylistBackdrop,
+  ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      syncPlaylistBackdrop(playlistUiOwnerIdRef.current, {
+        artworkUri: activeArtwork,
+        tintColor: artworkPalette.backdropTint,
+        auraColor: artworkPalette.auraRgba,
+        secondaryColor: artworkPalette.secondaryRgba,
+      });
+    }, [
+      activeArtwork,
+      artworkPalette.backdropTint,
+      artworkPalette.auraRgba,
+      artworkPalette.secondaryRgba,
+      syncPlaylistBackdrop,
+    ])
+  );
 
   return (
     <Animated.View
@@ -720,15 +770,6 @@ export default function PlaylistDetailScreen() {
         }
       }}
     >
-      {/* 随当前滚动专辑封面自动取色并平滑变换的无边界氛围底色 */}
-      <AmbientBackdrop
-        artworkUri={activeArtwork}
-        tintColor={artworkPalette.backdropTint}
-        auraColor={artworkPalette.auraRgba}
-        secondaryColor={artworkPalette.secondaryRgba}
-        intensity="carousel"
-      />
-
       {/* 顶部无边框悬浮工具条：平板单行展开；手机窄屏分两行防挤压打架 */}
       <View
         style={[
@@ -1072,22 +1113,25 @@ export default function PlaylistDetailScreen() {
             perspectiveMode={perspectiveMode}
             locateRequest={carouselLocate}
             isFocusedFavorite={
-              focusedTrack
-                ? supportsRemoteFavorite(focusedTrack.pluginId) &&
-                  favoriteKeySet.has(buildTrackFavoriteKey(focusedTrack))
+              (focusedTrack ?? tracks[0])
+                ? supportsRemoteFavorite((focusedTrack ?? tracks[0]).pluginId) &&
+                  favoriteKeySet.has(buildTrackFavoriteKey(focusedTrack ?? tracks[0]))
                 : false
             }
             focusedFavoriteBusy={
-              focusedTrack
-                ? Boolean(favoriteBusyMap[buildTrackFavoriteKey(focusedTrack)])
+              (focusedTrack ?? tracks[0])
+                ? Boolean(
+                    favoriteBusyMap[buildTrackFavoriteKey(focusedTrack ?? tracks[0])]
+                  )
                 : false
             }
             onToggleFocusedFavorite={
-              focusedTrack && supportsRemoteFavorite(focusedTrack.pluginId)
+              (focusedTrack ?? tracks[0]) &&
+              supportsRemoteFavorite((focusedTrack ?? tracks[0]).pluginId)
                 ? (track) => void handleToggleFavorite(track)
                 : undefined
             }
-            onFocusChange={handleFocusChange}
+            onSettledFocusChange={handleSettledFocusChange}
             onSelectTrack={handleSelectTrack}
           />
         </Animated.View>
@@ -1110,6 +1154,11 @@ export default function PlaylistDetailScreen() {
             ref={flatListRef}
             data={tracks}
             keyExtractor={(item, index) => `${item.pluginId}-${item.id}-${index}`}
+            getItemLayout={(_data, index) => {
+              const rowH = isTablet ? TRACK_ROW_HEIGHT : TRACK_ROW_COMPACT_HEIGHT;
+              const stride = rowH + 8;
+              return { length: rowH, offset: stride * index, index };
+            }}
             contentContainerStyle={[
               styles.listContent,
               !isTablet && styles.listContentCompact,
@@ -1120,6 +1169,10 @@ export default function PlaylistDetailScreen() {
             maxToRenderPerBatch={10}
             windowSize={7}
             removeClippedSubviews={Platform.OS === 'android'}
+            onScrollBeginDrag={listScrollFreeze.onScrollBeginDrag}
+            onScrollEndDrag={listScrollFreeze.onScrollEndDrag}
+            onMomentumScrollBegin={listScrollFreeze.onMomentumScrollBegin}
+            onMomentumScrollEnd={listScrollFreeze.onMomentumScrollEnd}
             onScrollToIndexFailed={(info) => {
               const approxOffset = Math.max(
                 0,
@@ -1380,7 +1433,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     position: 'relative',
-    backgroundColor: theme.colors.playerBg,
+    backgroundColor: 'transparent',
   },
   topBar: {
     paddingHorizontal: theme.spacing.xl,

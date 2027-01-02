@@ -48,15 +48,15 @@ export function OriginMotionView({
 
     const duration =
       preset === 'blurFocus'
-        ? 480
+        ? 180
         : preset === 'zoomRise'
-          ? 440
-          : 400;
+          ? 240
+          : 200;
 
     Animated.timing(progress, {
       toValue: 1,
       duration,
-      easing: Easing.bezier(0.25, 0.1, 0.25, 1),
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: true,
     }).start();
   }, [motionKey, preset, progress]);
@@ -71,22 +71,15 @@ export function OriginMotionView({
   const translateY =
     preset === 'zoomRise'
       ? progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] })
-      : preset === 'fadeRise'
+      : preset === 'fadeRise' || preset === 'blurFocus'
         ? progress.interpolate({ inputRange: [0, 1], outputRange: [4, 0] })
-        : preset === 'blurFocus'
-          ? progress.interpolate({ inputRange: [0, 1], outputRange: [2, 0] })
-          : 0;
-
-  const scale =
-    preset === 'blurFocus'
-      ? progress.interpolate({ inputRange: [0, 1], outputRange: [0.997, 1] })
-      : 1;
+        : 0;
 
   const opacity =
     preset === 'blurFocus'
       ? progress.interpolate({
           inputRange: [0, 1],
-          outputRange: [0.08, 1],
+          outputRange: [0.68, 1],
         })
       : progress.interpolate({
           inputRange: [0, 1],
@@ -99,7 +92,7 @@ export function OriginMotionView({
         styles.container,
         {
           opacity,
-          transform: [{ translateX }, { translateY }, { scale }],
+          transform: [{ translateX }, { translateY }],
         },
         style,
       ]}

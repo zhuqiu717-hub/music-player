@@ -8,6 +8,7 @@ import {
 } from '@/services/audio/playbackClock';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useUiStore } from '@/store/uiStore';
 import { scaledFont, useFontScale } from '@/theme/useAppTheme';
 
 interface SpotlightRollingLyricsProps {
@@ -31,6 +32,7 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
   subtextColor,
 }: SpotlightRollingLyricsProps) {
   const isAppActive = useIsAppActive();
+  const isMotionFrozen = useUiStore((s) => s.motionFreezeCount > 0);
   const fontScale = useFontScale();
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const parsedLyric = usePlayerStore((s) => s.parsedLyric);
@@ -46,8 +48,11 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
 
+  // 页面滚动或 3D 专辑面滑动期间暂缓迷你歌词动画，停稳后立刻同步到当前句
+  const effectivePaused = paused || !isAppActive || isMotionFrozen;
+
   useEffect(() => {
-    if (paused || !isAppActive) return;
+    if (effectivePaused) return;
     const check = (posMs = getPlaybackClock().positionMs) => {
       const state = usePlayerStore.getState();
       const next =
@@ -75,7 +80,7 @@ export const SpotlightRollingLyrics = React.memo(function SpotlightRollingLyrics
       unsubClock();
       unsubTrack();
     };
-  }, [paused, isAppActive, parsedLyric, currentTrack]);
+  }, [effectivePaused, parsedLyric, currentTrack]);
 
   // 过滤掉空白间奏行，确保 3 行窗口始终饱满清晰
   const visibleLines = useMemo(() => {

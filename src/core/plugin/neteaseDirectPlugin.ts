@@ -896,11 +896,12 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
           batches.push(missingIds.slice(i, i + 500));
         }
 
-        // 受控并发（最多 3 路）大幅提速大歌单加载，彻底避免 15s 超时
+        // 受控并发（最多 3 路）+ 单批失败独立重试 1 次，避免个别页抖动导致整张大歌单作废
         const CONCURRENCY = 3;
+        let lastBatchError: unknown = null;
         for (let i = 0; i < batches.length; i += CONCURRENCY) {
           const slice = batches.slice(i, i + CONCURRENCY);
-          const responses = await Promise.all(
+          const settled = await Promise.allSettled(
             slice.map((ids) =>
               callWeapi(
                 'v3/song/detail',
@@ -909,14 +910,33 @@ export function createNeteaseDirectPlugin(context: PluginRuntimeContext): MusicP
               )
             )
           );
-          for (const { body: detail } of responses) {
-            if (Array.isArray(detail?.songs)) {
-              for (const s of detail.songs) {
-                const mapped = normalizeNeteaseSong(s);
-                if (mapped.id) byId.set(mapped.id, mapped);
+          for (let j = 0; j < settled.length; j += 1) {
+            let outcome = settled[j];
+            if (outcome.status === 'rejected') {
+              try {
+                const retried = await callWeapi(
+                  'v3/song/detail',
+                  { c: JSON.stringify(slice[j].map((songId) => ({ id: songId }))) },
+                  cookie
+                );
+                outcome = { status: 'fulfilled', value: retried };
+              } catch (err) {
+                lastBatchError = err;
+              }
+            }
+            if (outcome.status === 'fulfilled') {
+              const detail = outcome.value.body;
+              if (Array.isArray(detail?.songs)) {
+                for (const s of detail.songs) {
+                  const mapped = normalizeNeteaseSong(s);
+                  if (mapped.id) byId.set(mapped.id, mapped);
+                }
               }
             }
           }
+        }
+        if (byId.size === 0 && lastBatchError) {
+          throw lastBatchError;
         }
       }
 

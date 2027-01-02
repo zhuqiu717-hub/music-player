@@ -20,8 +20,10 @@ import type {
 import { createPluginHttpClient } from './pluginHttp';
 import { evaluatePluginScript, validateMusicPlugin } from './pluginRuntime';
 
-const DEFAULT_CALL_TIMEOUT_MS = 15000;
+// 外层超时严格大于内层 pluginHttp（8.5s × 2 + 退避 ≈ 17.4s），彻底消除超时倒挂
+const DEFAULT_CALL_TIMEOUT_MS = 20000;
 const PLAYLIST_CALL_TIMEOUT_MS = 45000;
+const CREDENTIAL_REFRESH_TIMEOUT_MS = 8000;
 const QR_START_TIMEOUT_MS = 25000;
 const MAX_REMOTE_SCRIPT_BYTES = 512 * 1024; // 512KB
 
@@ -35,6 +37,12 @@ function getTimeoutForAction(actionName: string): number {
   ) {
     return PLAYLIST_CALL_TIMEOUT_MS;
   }
+  if (
+    actionName === 'auth.refreshCredential' ||
+    actionName === 'auth.validateCredential'
+  ) {
+    return CREDENTIAL_REFRESH_TIMEOUT_MS;
+  }
   if (actionName === 'auth.startQrLogin') {
     return QR_START_TIMEOUT_MS;
   }
@@ -46,9 +54,19 @@ interface RegisteredPluginEntry {
   instance: MusicPlugin;
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  onTimeout?: () => void
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      try {
+        onTimeout?.();
+      } catch {
+        // ignore
+      }
       reject(new Error(`${label} 超时 (${timeoutMs}ms)`));
     }, timeoutMs);
 
@@ -82,9 +100,56 @@ export class PluginManager {
   private entries = new Map<string, RegisteredPluginEntry>();
   private configs = new Map<string, PluginConfigValues>();
   private inFlightReads = new Map<string, Promise<SafePluginCallResult<any>>>();
+  private activeControllers = new Map<
+    string,
+    Set<{ controller: AbortController; startedAt: number }>
+  >();
+
+  private trackHttpController(
+    getPluginId: () => string,
+    controller: AbortController
+  ): () => void {
+    const pluginId = getPluginId();
+    let bucket = this.activeControllers.get(pluginId);
+    if (!bucket) {
+      bucket = new Set();
+      this.activeControllers.set(pluginId, bucket);
+    }
+    const item = { controller, startedAt: Date.now() };
+    bucket.add(item);
+    return () => {
+      bucket?.delete(item);
+      if (bucket && bucket.size === 0) {
+        this.activeControllers.delete(pluginId);
+      }
+    };
+  }
+
+  private abortStaleControllers(
+    pluginId: string,
+    callStartedAt: number,
+    timeoutMs: number
+  ): void {
+    const bucket = this.activeControllers.get(pluginId);
+    if (!bucket || bucket.size === 0) return;
+    // 仅掐断在本次超时调用前半窗口内发起的滞留连接，避免误伤刚刚并行发起的新请求
+    const cutoff = callStartedAt + Math.max(50, Math.floor(timeoutMs * 0.5));
+    for (const item of Array.from(bucket)) {
+      if (item.startedAt <= cutoff) {
+        try {
+          item.controller.abort();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
 
   createContext(pluginId: string): PluginRuntimeContext {
-    const http = createPluginHttpClient((...args) => fetch(...args));
+    const http = createPluginHttpClient((...args) => fetch(...args), {
+      onControllerCreated: (controller) =>
+        this.trackHttpController(() => pluginId, controller),
+    });
     return {
       getConfig: () => ({ ...(this.configs.get(pluginId) ?? {}) }),
       getConfigValue: (key: string) => this.configs.get(pluginId)?.[key],
@@ -105,7 +170,10 @@ export class PluginManager {
   ): InstalledPluginRecord {
     // 先使用临时上下文获取 pluginId，再绑定真实 pluginId 上下文
     let boundId = 'builtin-pending';
-    const http = createPluginHttpClient((...args) => fetch(...args));
+    const http = createPluginHttpClient((...args) => fetch(...args), {
+      onControllerCreated: (controller) =>
+        this.trackHttpController(() => boundId, controller),
+    });
     const lazyContext: PluginRuntimeContext = {
       getConfig: () => ({ ...(this.configs.get(boundId) ?? {}) }),
       getConfigValue: (key: string) => this.configs.get(boundId)?.[key],
@@ -156,7 +224,10 @@ export class PluginManager {
     }
   ): InstalledPluginRecord {
     let boundId = 'dynamic-pending';
-    const http = createPluginHttpClient((...args) => fetch(...args));
+    const http = createPluginHttpClient((...args) => fetch(...args), {
+      onControllerCreated: (controller) =>
+        this.trackHttpController(() => boundId, controller),
+    });
     const lazyContext: PluginRuntimeContext = {
       getConfig: () => ({ ...(this.configs.get(boundId) ?? {}) }),
       getConfigValue: (key: string) => this.configs.get(boundId)?.[key],
@@ -330,10 +401,12 @@ export class PluginManager {
 
     try {
       const timeoutMs = getTimeoutForAction(actionName);
+      const callStartedAt = Date.now();
       const data = await withTimeout(
         Promise.resolve().then(() => executor(entry.instance)),
         timeoutMs,
-        `${entry.record.name}.${actionName}`
+        `${entry.record.name}.${actionName}`,
+        () => this.abortStaleControllers(pluginId, callStartedAt, timeoutMs)
       );
       this.setPluginError(pluginId, null);
       return { ok: true, pluginId, data };
@@ -527,14 +600,17 @@ export class PluginManager {
     playlistId: string,
     page = 1
   ): Promise<SafePluginCallResult<MusicItem[]>> {
-    return this.runIsolated(pluginId, 'getPlaylistTracks', async (plugin) => {
-      if (typeof plugin.getPlaylistTracks !== 'function') {
-        return [];
-      }
-      const tracks = await plugin.getPlaylistTracks(playlistId, page);
-      if (!Array.isArray(tracks)) return [];
-      return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
-    });
+    const dedupeKey = `playlistTracks::${pluginId}::${playlistId}::${page}`;
+    return this.coalescedRead(dedupeKey, () =>
+      this.runIsolated(pluginId, 'getPlaylistTracks', async (plugin) => {
+        if (typeof plugin.getPlaylistTracks !== 'function') {
+          return [];
+        }
+        const tracks = await plugin.getPlaylistTracks(playlistId, page);
+        if (!Array.isArray(tracks)) return [];
+        return tracks.map((item) => ({ ...item, pluginId: item.pluginId || plugin.id }));
+      })
+    );
   }
 
   async safeGetDailyRecommendTracks(

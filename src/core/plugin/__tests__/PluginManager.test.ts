@@ -110,4 +110,39 @@ describe('PluginManager & MockPlugin', () => {
     expect(aggregated.errors[0].pluginId).toBe('broken-plugin');
     expect(manager.getRecord('broken-plugin')?.lastError).toContain('upstream 502');
   });
+
+  it('并发两次调用 safeGetPlaylistTracks 应合并去重，仅触发 1 次底层插件拉取', async () => {
+    const manager = new PluginManager();
+    const fetchSpy = jest.fn(async () => [
+      { id: 't1', pluginId: 'dedupe-src', title: 'Track 1', artist: 'Artist' },
+    ]);
+
+    manager.registerBuiltin(() => ({
+      id: 'dedupe-src',
+      name: 'Dedupe Source',
+      version: '1.0.0',
+      async search() {
+        return [];
+      },
+      async getMediaSource() {
+        return { url: 'https://example.com/1.mp3' };
+      },
+      async getLyric() {
+        return {};
+      },
+      async getPlaylistTracks() {
+        await new Promise((r) => setTimeout(r, 20));
+        return fetchSpy();
+      },
+    }));
+
+    const [r1, r2] = await Promise.all([
+      manager.safeGetPlaylistTracks('dedupe-src', 'pl-100', 1),
+      manager.safeGetPlaylistTracks('dedupe-src', 'pl-100', 1),
+    ]);
+
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });

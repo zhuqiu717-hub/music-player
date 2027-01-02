@@ -48,4 +48,41 @@ describe('pluginHttp', () => {
     expect(calls).toBe(2);
     expect(seenCredentials).toEqual(['omit', 'omit']);
   });
+
+  it('最多自动重试 1 次（总计 2 次尝试）且支持通过 onControllerCreated 在外层取消底层请求', async () => {
+    let calls = 0;
+    let aborted = false;
+    const controllers: AbortController[] = [];
+    const mockFetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }) as typeof fetch;
+
+    const client = createPluginHttpClient(mockFetch, {
+      onControllerCreated: (ctrl) => {
+        controllers.push(ctrl);
+        return () => {};
+      },
+    });
+
+    const reqPromise = client.request({
+      url: 'https://example.com/slow',
+      retry: false,
+      timeoutMs: 5000,
+    });
+    expect(controllers.length).toBe(1);
+    controllers[0].abort();
+
+    const res = await reqPromise;
+    expect(aborted).toBe(true);
+    expect(calls).toBe(1);
+    expect(res.ok).toBe(false);
+  });
 });

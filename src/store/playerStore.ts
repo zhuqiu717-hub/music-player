@@ -70,6 +70,10 @@ interface PlayerStoreState {
 
 let audioListenersBound = false;
 let activeLoadToken = 0;
+let lyricDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let lastTrackSwitchAtMs = 0;
+const RAPID_SKIP_WINDOW_MS = 650;
+const RAPID_SKIP_LYRIC_DEBOUNCE_MS = 220;
 let desiredPlaying = false;
 let hasLoadedCurrentTrack = false;
 let currentStreamIsRemote = false;
@@ -87,6 +91,26 @@ let triedCredentialRefresh = false;
 let activeVolumeRamp: VolumeRampHandle | null = null;
 let appInBackground = false;
 let pauseFadeToken = 0;
+let playCommandGraceUntilMs = 0;
+let observedPlayingForToken = false;
+let externalPauseStreakStartMs = 0;
+let lastSleepCheckWallMs = 0;
+
+const PLAY_COMMAND_GRACE_MS = 1800;
+const EXTERNAL_PAUSE_CONFIRM_MS = 400;
+const PAUSE_LOCK_WINDOW_MS = 1500;
+
+function armPlayCommandGrace(): void {
+  playCommandGraceUntilMs = Date.now() + PLAY_COMMAND_GRACE_MS;
+  observedPlayingForToken = false;
+  externalPauseStreakStartMs = 0;
+}
+
+function resetPlayCommandGrace(): void {
+  playCommandGraceUntilMs = 0;
+  observedPlayingForToken = false;
+  externalPauseStreakStartMs = 0;
+}
 
 interface PendingFadeInState {
   loadToken: number;
@@ -365,30 +389,54 @@ function pickPrevShuffleIndex(queue: MusicItem[], currentIndex: number): number 
 }
 
 export const usePlayerStore = create<PlayerStoreState>((set, get) => {
-  const resolveLyricAsync = (track: MusicItem, loadToken: number): void => {
-    void pluginManager
-      .safeGetLyric(track)
-      .then((lyricRes) => {
-        if (loadToken !== activeLoadToken) return;
-        const current = get().currentTrack;
-        if (!current || !isSameTrack(current, track)) return;
+  const clearPendingLyricTimer = (): void => {
+    if (lyricDebounceTimer) {
+      clearTimeout(lyricDebounceTimer);
+      lyricDebounceTimer = null;
+    }
+  };
 
-        const parsedLyric =
-          lyricRes.ok && lyricRes.data
-            ? parseLyricData(lyricRes.data, { adaptiveTolerance: true })
-            : EMPTY_LYRIC;
-        if (lyricRes.ok && lyricRes.data) {
-          trackPrefetchCache.setCachedLyric(track, lyricRes.data, parsedLyric);
-        }
-        set({
-          parsedLyric,
-          lyricLoading: false,
+  const resolveLyricAsync = (
+    track: MusicItem,
+    loadToken: number,
+    delayMs = 0
+  ): void => {
+    clearPendingLyricTimer();
+    const run = () => {
+      if (loadToken !== activeLoadToken) return;
+      void pluginManager
+        .safeGetLyric(track)
+        .then((lyricRes) => {
+          if (loadToken !== activeLoadToken) return;
+          const current = get().currentTrack;
+          if (!current || !isSameTrack(current, track)) return;
+
+          const parsedLyric =
+            lyricRes.ok && lyricRes.data
+              ? parseLyricData(lyricRes.data, { adaptiveTolerance: true })
+              : EMPTY_LYRIC;
+          if (lyricRes.ok && lyricRes.data) {
+            trackPrefetchCache.setCachedLyric(track, lyricRes.data, parsedLyric);
+          }
+          set({
+            parsedLyric,
+            lyricLoading: false,
+          });
+        })
+        .catch(() => {
+          if (loadToken !== activeLoadToken) return;
+          set({ lyricLoading: false });
         });
-      })
-      .catch(() => {
-        if (loadToken !== activeLoadToken) return;
-        set({ lyricLoading: false });
-      });
+    };
+
+    if (delayMs > 0) {
+      lyricDebounceTimer = setTimeout(() => {
+        lyricDebounceTimer = null;
+        run();
+      }, delayMs);
+    } else {
+      run();
+    }
   };
 
   const loadAndPlayIndex = async (
@@ -425,7 +473,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     triedBackupCursor = 0;
     triedCredentialRefresh = false;
     if (!autoPlay) {
+      resetPlayCommandGrace();
       lastPausedAtMs = Date.now();
+    } else {
+      armPlayCommandGrace();
     }
     trackPrefetchCache.cancelScheduledPrefetch();
 
@@ -462,8 +513,22 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     }
 
     // 歌词走完全独立的异步任务，绝不阻塞音频直链起播！
+    // 若 650ms 内连续快速切歌（如连按下一首/蓝牙连切），对中间被跳过的曲目延后 220ms 再拉歌词，零无效请求
+    const nowSwitchMs = Date.now();
+    const isRapidSkip =
+      !isNaturalFinish &&
+      lastTrackSwitchAtMs > 0 &&
+      nowSwitchMs - lastTrackSwitchAtMs < RAPID_SKIP_WINDOW_MS;
+    lastTrackSwitchAtMs = nowSwitchMs;
+
     if (!cachedLyric) {
-      resolveLyricAsync(track, loadToken);
+      resolveLyricAsync(
+        track,
+        loadToken,
+        isRapidSkip ? RAPID_SKIP_LYRIC_DEBOUNCE_MS : 0
+      );
+    } else {
+      clearPendingLyricTimer();
     }
 
     // 切歌淡出与新歌直链拉取并行启动：旧歌丝滑渐弱的同时新歌直链已在路上，兼顾听感与秒切响应
@@ -592,6 +657,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         : [];
       activeBackupHeaders = source.headers;
       triedBackupCursor = 0;
+      if (desiredPlaying) {
+        armPlayCommandGrace();
+      }
       await audioService.load({
         track,
         source,
@@ -767,6 +835,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
       audioService.setLooping(get().playMode === 'loop');
       currentStreamIsRemote = /^https?:\/\//i.test(mediaRes.data.url.trim());
+      armPlayCommandGrace();
       await audioService.load({
         track,
         source: mediaRes.data,
@@ -826,6 +895,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const cur = get();
       if (!desiredPlaying && cur.status !== 'playing') return;
       desiredPlaying = false;
+      resetPlayCommandGrace();
       lastPausedAtMs = Date.now();
       activeVolumeRamp?.cancel();
       const curVol = computeNormalizedVolume(
@@ -877,6 +947,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
             }
           } else if (nextAppState === 'active') {
             appInBackground = false;
+            useSleepTimerStore.getState().checkExpiredNow();
             const awayMs =
               lastBackgroundAtMs > 0 ? Date.now() - lastBackgroundAtMs : 0;
             lastBackgroundAtMs = 0;
@@ -956,6 +1027,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
             break;
           case 'dismiss':
             desiredPlaying = false;
+            resetPlayCommandGrace();
             lastPausedAtMs = Date.now();
             void audioService.pause();
             set({ status: 'paused' });
@@ -971,6 +1043,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       const state = get();
       if (!state.currentTrack) return;
 
+      const nowMs = Date.now();
       const nextDurationMs =
         snapshot.durationMs > 0 ? snapshot.durationMs : state.durationMs;
 
@@ -984,23 +1057,48 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         return;
       }
 
+      if (snapshot.isPlaying) {
+        observedPlayingForToken = true;
+        externalPauseStreakStartMs = 0;
+      }
+
       // 监听外部音频焦点打断（如微信语音/短视频/B站抢占焦点导致底层播放自动暂停）：
-      // 排除曲目最后 1.2 秒自然结束过渡帧，避免误判导致 didJustFinish 无法自动切下一首
+      // 1) 起播宽限期（1.8s）内尚未观察到真正出声前，绝不把底层初始空状态误判为外部失焦；
+      // 2) 需连续维持 >= 400ms 非播放非缓冲态才确认为真正外部失焦，防止单帧抖动误杀播放；
+      // 3) 排除曲目最后 1.2 秒自然结束过渡帧，避免误判导致 didJustFinish 无法自动切下一首。
       const nearTrackEnd =
         nextDurationMs > 1500 && snapshot.positionMs >= nextDurationMs - 1200;
+      const inPlayGrace = nowMs < playCommandGraceUntilMs;
+      const waitingInitialStart = !observedPlayingForToken && inPlayGrace;
+
       if (
         desiredPlaying &&
+        !waitingInitialStart &&
         state.status === 'playing' &&
         !snapshot.isPlaying &&
         !snapshot.isBuffering &&
         !snapshot.didJustFinish &&
         !nearTrackEnd
       ) {
-        desiredPlaying = false;
-        lastPausedAtMs = Date.now();
-      } else if (!desiredPlaying && snapshot.isPlaying) {
-        // 外部蓝牙/系统重新唤起播放时同步恢复 desiredPlaying
-        desiredPlaying = true;
+        if (externalPauseStreakStartMs === 0) {
+          externalPauseStreakStartMs = nowMs;
+        } else if (nowMs - externalPauseStreakStartMs >= EXTERNAL_PAUSE_CONFIRM_MS) {
+          externalPauseStreakStartMs = 0;
+          desiredPlaying = false;
+          resetPlayCommandGrace();
+          lastPausedAtMs = nowMs;
+        }
+      } else {
+        externalPauseStreakStartMs = 0;
+        if (
+          !desiredPlaying &&
+          snapshot.isPlaying &&
+          nowMs - lastPausedAtMs >= PAUSE_LOCK_WINDOW_MS
+        ) {
+          // 仅在显式暂停锁窗外才允许外部系统恢复同步 desiredPlaying，杜绝暂停后迟到杂帧反弹复活
+          desiredPlaying = true;
+          observedPlayingForToken = true;
+        }
       }
 
       const nextStatus: PlaybackStatus = !desiredPlaying
@@ -1009,9 +1107,13 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           ? 'buffering'
           : snapshot.isPlaying
             ? 'playing'
-            : state.status === 'loading'
-              ? 'loading'
-              : 'paused';
+            : waitingInitialStart || externalPauseStreakStartMs > 0
+              ? state.status === 'loading' || state.status === 'buffering'
+                ? state.status
+                : 'playing'
+              : state.status === 'loading'
+                ? 'loading'
+                : 'paused';
 
       // 稳态播放期间仅通过独立 playbackClock 广播高频进度（主 Store 保持 0 次 set()）；
       // 仅当播放状态或总时长变化时才更新主 Store。
@@ -1030,6 +1132,11 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       if (activeVolumeRamp) {
         activeVolumeRamp.tick();
       }
+      // 后台播放期间依赖原生 80ms 进度心跳（不会被省电策略冻结）每秒兜底检查一次睡眠定时器到期
+      if (nowMs - lastSleepCheckWallMs >= 1000) {
+        lastSleepCheckWallMs = nowMs;
+        useSleepTimerStore.getState().checkExpiredNow();
+      }
 
       if (
         nextDurationMs !== state.durationMs ||
@@ -1042,6 +1149,11 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         });
       }
 
+      // 从缓冲/加载真正进入播放态时强制刷新一次原生 MediaSession，
+      // 确保自研 MediaSession 晚于 expo-audio 内置 Media3 会话更新 STATE_PLAYING，稳稳持有蓝牙按键焦点
+      const enteredPlayingState =
+        state.status !== 'playing' && nextStatus === 'playing' && desiredPlaying;
+
       syncAndroidMediaNotification({
         track: state.currentTrack,
         isPlaying:
@@ -1051,6 +1163,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
             nextStatus === 'buffering'),
         positionMs: snapshot.positionMs,
         durationMs: nextDurationMs,
+        force: enteredPlayingState,
       });
 
       const effectiveDurationMs = nextDurationMs || state.currentTrack.duration || 0;
@@ -1165,6 +1278,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
               if (nextUrl && errToken === activeLoadToken && desiredPlaying) {
                 currentStreamIsRemote = /^https?:\/\//i.test(nextUrl.trim());
                 currentStreamNeedsRefresh = false;
+                armPlayCommandGrace();
                 await audioService.load({
                   track,
                   source: { url: nextUrl, headers: activeBackupHeaders },
@@ -1221,6 +1335,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
                 : [];
               activeBackupHeaders = retryRes.data.headers;
               triedBackupCursor = 0;
+              armPlayCommandGrace();
               await audioService.load({
                 track,
                 source: retryRes.data,
@@ -1394,6 +1509,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       ) {
         const wasPlayingAudio = state.status === 'playing' && hasLoadedCurrentTrack;
         desiredPlaying = false;
+        resetPlayCommandGrace();
         lastPausedAtMs = Date.now();
         const myPauseToken = ++pauseFadeToken;
         cancelAllVolumeFades();
@@ -1459,6 +1575,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
         }
 
         desiredPlaying = true;
+        armPlayCommandGrace();
         pauseFadeToken += 1;
         cancelAllVolumeFades();
 
@@ -1468,6 +1585,15 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           state.currentTrack,
           settingsSnap.loudnessNormalization
         );
+
+        set({ status: 'playing', positionMs: latestPos, durationMs: latestDur });
+        syncAndroidMediaNotification({
+          track: state.currentTrack,
+          isPlaying: true,
+          positionMs: latestPos,
+          durationMs: latestDur,
+          force: true,
+        });
 
         if (fadeSec > 0 && isAppInForeground()) {
           const resumeFadeMs = Math.min(900, Math.max(250, Math.round(fadeSec * 1000)));
@@ -1490,14 +1616,6 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
           await audioService.setVolume(targetVol);
           await audioService.play();
         }
-        set({ status: 'playing', positionMs: latestPos, durationMs: latestDur });
-        syncAndroidMediaNotification({
-          track: state.currentTrack,
-          isPlaying: true,
-          positionMs: latestPos,
-          durationMs: latestDur,
-          force: true,
-        });
       } else {
         // 首次恢复队列、出错态重试或尚未加载过该曲目时，清掉可能过期的缓存直链并重新拉取起播
         const resumePos = state.status === 'error' ? latestPos : 0;

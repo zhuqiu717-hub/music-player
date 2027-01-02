@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import {
   extractDominantColorsFromJpeg,
@@ -442,11 +442,35 @@ async function extractNativeJpegPalette(uri: string): Promise<ExtractedArtworkPa
   }
 }
 
+const MAX_CONCURRENT_SAMPLERS = 2;
+let activeSamplerCount = 0;
+const samplerWaitQueue: Array<() => void> = [];
+
+function runWithSamplerSlot<T>(taskFn: () => Promise<T>): Promise<T> {
+  const execute = () => {
+    activeSamplerCount += 1;
+    return taskFn().finally(() => {
+      activeSamplerCount = Math.max(0, activeSamplerCount - 1);
+      const next = samplerWaitQueue.shift();
+      if (next) next();
+    });
+  };
+
+  if (activeSamplerCount < MAX_CONCURRENT_SAMPLERS) {
+    return execute();
+  }
+  return new Promise<T>((resolve, reject) => {
+    samplerWaitQueue.push(() => {
+      execute().then(resolve, reject);
+    });
+  });
+}
+
 function getOrSamplePalette(uri: string): Promise<ExtractedArtworkPalette | null> {
   const existing = inFlightSamplers.get(uri);
   if (existing) return existing;
 
-  const task = (
+  const task = runWithSamplerSlot(() =>
     Platform.OS === 'web'
       ? extractWebArtworkPalette(uri)
       : extractNativeJpegPalette(uri)
@@ -464,6 +488,11 @@ function getOrSamplePalette(uri: string): Promise<ExtractedArtworkPalette | null
   return task;
 }
 
+export interface UseArtworkPaletteOptions {
+  /** 未命中缓存时的采样防抖延时（毫秒），默认 150ms；转场动画期可设为 440ms 避免抢占 JS 线程 */
+  deferMs?: number;
+}
+
 /**
  * 专辑封面自动取色 Hook：
  * - Web 端走 Canvas 像素采样；
@@ -472,7 +501,8 @@ function getOrSamplePalette(uri: string): Promise<ExtractedArtworkPalette | null
  */
 export function useArtworkPalette(
   artworkUri?: string,
-  fallbackTint?: string
+  fallbackTint?: string,
+  options?: UseArtworkPaletteOptions
 ): ExtractedArtworkPalette {
   const initialPalette = (() => {
     if (artworkUri) {
@@ -485,10 +515,18 @@ export function useArtworkPalette(
   })();
 
   const [palette, setPalette] = useState<ExtractedArtworkPalette>(initialPalette);
+  const lastTargetKeyRef = useRef<string>(`${artworkUri ?? ''}::${fallbackTint ?? ''}`);
+  const deferMs = Math.max(0, options?.deferMs ?? 150);
 
   useEffect(() => {
+    const targetKey = `${artworkUri ?? ''}::${fallbackTint ?? ''}`;
+    const targetChanged = targetKey !== lastTargetKeyRef.current;
+    lastTargetKeyRef.current = targetKey;
+
     if (!artworkUri) {
-      setPalette(fallbackTint ? hexToPalette(fallbackTint) : DEFAULT_PALETTE);
+      if (targetChanged) {
+        setPalette(fallbackTint ? hexToPalette(fallbackTint) : DEFAULT_PALETTE);
+      }
       return;
     }
 
@@ -498,27 +536,28 @@ export function useArtworkPalette(
       return;
     }
 
-    // 切歌瞬间先切到兜底色，真实采样完成后再平滑交融
-    const immediate = fallbackTint
-      ? hexToPalette(fallbackTint)
-      : derivePaletteFromSeed(artworkUri);
-    setPalette(immediate);
+    // 仅在曲目/兜底色真正变化时先切到兜底色，避免单纯 deferMs 变更引发多余重绘
+    if (targetChanged) {
+      const immediate = fallbackTint
+        ? hexToPalette(fallbackTint)
+        : derivePaletteFromSeed(artworkUri);
+      setPalette(immediate);
+    }
 
     let active = true;
-    // 150ms 聚焦防抖：在 3D 专辑滚动或快速连切期间不抢占 JS 线程与发起无效封面下载
     const debounceTimer = setTimeout(() => {
       if (!active) return;
       void getOrSamplePalette(artworkUri).then((sampled) => {
         if (!active || !sampled) return;
         setPalette(sampled);
       });
-    }, 150);
+    }, deferMs);
 
     return () => {
       active = false;
       clearTimeout(debounceTimer);
     };
-  }, [artworkUri, fallbackTint]);
+  }, [artworkUri, fallbackTint, deferMs]);
 
   return palette;
 }

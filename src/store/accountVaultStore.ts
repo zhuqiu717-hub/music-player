@@ -64,7 +64,9 @@ interface AccountVaultState {
   logoutSlot: (pluginId: string) => Promise<void>;
 }
 
+const REFRESH_FAILURE_COOLDOWN_MS = 15 * 60 * 1000; // 非强制续签失败后冷却 15 分钟，防止无 refresh_key 的老槽位反复撞墙
 const refreshPromises = new Map<string, Promise<boolean>>();
+const lastRefreshFailedAt = new Map<string, number>();
 let vaultHydratePromise: Promise<void> | null = null;
 
 async function persistSlots(slots: Record<string, PluginAccountSlot>): Promise<void> {
@@ -159,6 +161,7 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
   },
 
   saveLoginResult: async (pluginId, payload) => {
+    lastRefreshFailedAt.delete(pluginId);
     const slot: PluginAccountSlot = {
       pluginId,
       loggedIn: true,
@@ -192,6 +195,13 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
 
     if (!force && !nearExpiry) return true;
 
+    if (!force) {
+      const failedAt = lastRefreshFailedAt.get(pluginId) ?? 0;
+      if (failedAt > 0 && Date.now() - failedAt < REFRESH_FAILURE_COOLDOWN_MS) {
+        return false;
+      }
+    }
+
     const inFlight = refreshPromises.get(pluginId);
     if (inFlight) return inFlight;
 
@@ -201,12 +211,16 @@ export const useAccountVaultStore = create<AccountVaultState>((set, get) => ({
       const latestSlot = get().slots[pluginId];
       if (!latestSlot || !latestSlot.loggedIn) return false;
       if (res.ok && res.data && res.data.credential) {
+        lastRefreshFailedAt.delete(pluginId);
         await get().saveLoginResult(pluginId, {
           credential: { ...latestSlot.credential, ...res.data.credential },
           profile: latestSlot.profile,
           expiresAt: res.data.expiresAt ?? latestSlot.expiresAt,
         });
         return true;
+      }
+      if (!force) {
+        lastRefreshFailedAt.set(pluginId, Date.now());
       }
       return false;
     })().finally(() => {

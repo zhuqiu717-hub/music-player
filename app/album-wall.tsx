@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Easing,
   FlatList,
@@ -18,8 +17,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuroraGlassOverlay } from '@/components/common/AuroraGlassSurface';
 import { CoverArtwork } from '@/components/common/CoverArtwork';
 import { AlbumWallMarquee } from '@/components/wall/AlbumWallMarquee';
+import {
+  WALL_COVER_SIZE_MODES,
+  WALL_SPEED_MODES,
+  getWallCoverSizeMode,
+  type WallCoverSizeKey,
+} from '@/components/wall/albumWallLayout';
 import type { AlbumWallItem } from '@/data/albumWallCovers';
 import { useResponsive } from '@/hooks/useResponsive';
 import {
@@ -40,11 +46,15 @@ import { useRecentPlayedStore } from '@/store/recentPlayedStore';
 import { theme } from '@/theme/tokens';
 import type { MusicItem } from '@/types/plugin';
 
-const SPEED_MODES = [
-  { key: 'slow', label: '漫游', multiplier: 0.55 },
-  { key: 'normal', label: '标准', multiplier: 1.0 },
-  { key: 'fast', label: '流光', multiplier: 1.65 },
-] as const;
+const ARRANGE_MODES: ReadonlyArray<{
+  key: AlbumWallSortMode;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}> = [
+  { key: 'classic', label: '精选', icon: 'sparkles-outline' },
+  { key: 'recent', label: '最近常听', icon: 'time-outline' },
+  { key: 'color', label: '色系渐变', icon: 'color-palette-outline' },
+];
 
 interface ImportCandidate {
   key: string;
@@ -68,10 +78,10 @@ function shuffleCovers(list: AlbumWallItem[]): AlbumWallItem[] {
 
 /**
  * 独立全屏「动态专辑墙」欣赏页：
- * - 多行交错相邻反向无缝滚动，纯原生动画驱动；
- * - 支持自己导入任意已同步歌单（QQ 音乐 / 网易云 / 本地曲库 / 首页自定义分组），可仅看导入歌单或与内置 51 张混排；
- * - 支持暂停/续接、3 档流速切换、平铺 / 电影微倾切换、一键洗牌与纯净屏保模式；
- * - 点击任意封面定格放大精赏：歌单导入封面支持直接起播，内置精选封面支持一键搜听。
+ * - 全出血多行交错对流专辑墙，支持【平铺】与【微倾（3D 倾斜）】平滑过渡切换；
+ * - 恒定像素速度（漫游 4.5s/张、标准 2.8s/张、流光 1.7s/张）与单行采样上限；
+ * - 顶部支持三种排布模式（精选 / 最近常听 / 主色系光谱渐变）及纯净屏保模式；
+ * - 底部居中极光玻璃控制胶囊（无 1px 边框）；点击精赏、长按回缩弹出快捷菜单。
  */
 export default function AlbumWallScreen() {
   const router = useRouter();
@@ -82,9 +92,11 @@ export default function AlbumWallScreen() {
   const importedPlaylists = useAlbumWallStore((s) => s.importedPlaylists);
   const pinnedIds = useAlbumWallStore((s) => s.pinnedIds);
   const sortMode = useAlbumWallStore((s) => s.sortMode);
+  const coverSize = useAlbumWallStore((s) => s.coverSize);
   const hydrateWall = useAlbumWallStore((s) => s.hydrate);
   const setIncludeBuiltin = useAlbumWallStore((s) => s.setIncludeBuiltin);
   const setSortMode = useAlbumWallStore((s) => s.setSortMode);
+  const setCoverSize = useAlbumWallStore((s) => s.setCoverSize);
   const togglePinCover = useAlbumWallStore((s) => s.togglePinCover);
   const importPlaylistTracks = useAlbumWallStore((s) => s.importPlaylistTracks);
   const removeImportedPlaylist = useAlbumWallStore((s) => s.removeImportedPlaylist);
@@ -95,7 +107,7 @@ export default function AlbumWallScreen() {
   const customShelves = useCustomHeroStore((s) => s.shelves);
   const plugins = usePluginStore((s) => s.plugins);
   const recentTracks = useRecentPlayedStore((s) => s.tracks);
-  const playTrack = usePlayerStore((s) => s.playTrack);
+  const playQueue = usePlayerStore((s) => s.playQueue);
 
   useEffect(() => {
     void hydrateWall();
@@ -117,67 +129,56 @@ export default function AlbumWallScreen() {
     [baseCovers, shuffleSeed]
   );
 
-  const handleCycleSortMode = useCallback(() => {
-    const order: AlbumWallSortMode[] = ['classic', 'recent', 'color'];
-    const next = order[(order.indexOf(sortMode) + 1) % order.length];
-    setShuffleSeed(0);
-    void setSortMode(next);
-  }, [sortMode, setSortMode]);
-
-  const handleLongPressAlbum = useCallback(
-    (item: AlbumWallItem) => {
-      const isPinned = pinnedIds.includes(item.id);
-      const coverUri =
-        item.source && typeof item.source === 'object' && 'uri' in item.source
-          ? String(item.source.uri)
-          : '';
-      Alert.alert(item.title, `${item.artist} · 快捷操作`, [
-        {
-          text: isPinned ? '取消置顶' : '置顶到封面墙首排',
-          onPress: () => void togglePinCover(item.id),
-        },
-        {
-          text: '查看专辑详情',
-          onPress: () =>
-            router.push({
-              pathname: '/entity',
-              params: {
-                type: 'album',
-                name: encodeURIComponent(item.title),
-                artist: encodeURIComponent(item.artist),
-                pluginId: encodeURIComponent(item.track?.pluginId || ''),
-                coverUrl: encodeURIComponent(coverUri),
-              },
-            }),
-        },
-        ...(item.track
-          ? [
-              {
-                text: '立即播放',
-                onPress: () => {
-                  void playTrack(item.track!);
-                  router.replace('/player');
-                },
-              },
-            ]
-          : []),
-        { text: '取消', style: 'cancel' },
-      ]);
-    },
-    [pinnedIds, togglePinCover, router, playTrack]
-  );
-
   const [paused, setPaused] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [tilted, setTilted] = useState(false);
   const [pureMode, setPureMode] = useState(false);
+  const [sizePickerVisible, setSizePickerVisible] = useState(false);
   const [focusedAlbum, setFocusedAlbum] = useState<AlbumWallItem | null>(null);
+  const [quickActionAlbum, setQuickActionAlbum] = useState<AlbumWallItem | null>(null);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [importingKey, setImportingKey] = useState<string | null>(null);
   const [importHint, setImportHint] = useState<string | null>(null);
+  const [toastText, setToastText] = useState<string | null>(null);
 
   const hudOpacity = useRef(new Animated.Value(1)).current;
-  const currentSpeed = SPEED_MODES[speedIdx] ?? SPEED_MODES[1];
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentSpeed = WALL_SPEED_MODES[speedIdx] ?? WALL_SPEED_MODES[1];
+  const currentSizeMode = getWallCoverSizeMode(coverSize);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastText(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastText(null), 2000);
+  }, []);
+
+  const handleSelectSortMode = useCallback(
+    (next: AlbumWallSortMode) => {
+      setShuffleSeed(0);
+      void setSortMode(next);
+    },
+    [setSortMode]
+  );
+
+  const handleSelectCoverSize = useCallback(
+    (nextSize: WallCoverSizeKey) => {
+      void setCoverSize(nextSize);
+    },
+    [setCoverSize]
+  );
+
+  const handleShuffle = useCallback(() => {
+    if (sortMode === 'color') {
+      void setSortMode('classic');
+    }
+    setShuffleSeed((s) => s + 1);
+  }, [sortMode, setSortMode]);
 
   const pluginNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -196,7 +197,6 @@ export default function AlbumWallScreen() {
   const importCandidates = useMemo<ImportCandidate[]>(() => {
     const list: ImportCandidate[] = [];
 
-    // 1. 首页自定义分组（有歌曲即可一键导入）
     for (const shelf of customShelves) {
       const flat = flattenCustomHeroTracks(shelf.entries);
       if (flat.length === 0) continue;
@@ -212,7 +212,6 @@ export default function AlbumWallScreen() {
       });
     }
 
-    // 2. 已同步的各音源平台歌单 & 本地曲库
     for (const pl of playlists) {
       list.push({
         key: buildPlaylistKey(pl.pluginId, pl.id),
@@ -232,6 +231,9 @@ export default function AlbumWallScreen() {
     (nextPure?: boolean) => {
       setPureMode((prev) => {
         const target = typeof nextPure === 'boolean' ? nextPure : !prev;
+        if (target) {
+          setSizePickerVisible(false);
+        }
         hudOpacity.stopAnimation();
         Animated.timing(hudOpacity, {
           toValue: target ? 0 : 1,
@@ -251,33 +253,83 @@ export default function AlbumWallScreen() {
         togglePureMode(false);
         return;
       }
+      setSizePickerVisible(false);
       setFocusedAlbum(item);
     },
     [pureMode, togglePureMode]
   );
 
-  const handlePlayAlbum = useCallback(
-    (album: AlbumWallItem) => {
-      if (!album.track) return;
-      const queue = covers
-        .map((c) => c.track)
-        .filter((t): t is MusicItem => Boolean(t));
+  const handleLongPressAlbum = useCallback(
+    (item: AlbumWallItem) => {
+      if (pureMode) {
+        togglePureMode(false);
+        return;
+      }
+      setSizePickerVisible(false);
       setFocusedAlbum(null);
-      void playTrack(album.track, queue.length > 0 ? queue : [album.track]);
-      router.replace('/player');
+      setQuickActionAlbum(item);
     },
-    [covers, playTrack, router]
+    [pureMode, togglePureMode]
   );
 
-  const handleSearchAlbum = useCallback(
+  const handleReplaceQueueAndPlay = useCallback(
     (album: AlbumWallItem) => {
+      setQuickActionAlbum(null);
       setFocusedAlbum(null);
+      if (album.track) {
+        const queue = covers
+          .map((c) => c.track)
+          .filter((t): t is MusicItem => Boolean(t));
+        const targetQueue = queue.length > 0 ? queue : [album.track];
+        const startIdx = Math.max(
+          0,
+          targetQueue.findIndex(
+            (t) =>
+              t.id === album.track!.id && t.pluginId === album.track!.pluginId
+          )
+        );
+        void playQueue(targetQueue, startIdx);
+        router.replace('/player');
+        return;
+      }
       router.replace({
         pathname: '/search',
         params: { q: album.searchQuery },
       });
     },
+    [covers, playQueue, router]
+  );
+
+  const handleOpenAlbumDetail = useCallback(
+    (album: AlbumWallItem) => {
+      const coverUri =
+        album.source && typeof album.source === 'object' && 'uri' in album.source
+          ? String(album.source.uri)
+          : '';
+      setQuickActionAlbum(null);
+      setFocusedAlbum(null);
+      router.push({
+        pathname: '/entity',
+        params: {
+          type: 'album',
+          name: encodeURIComponent(album.title),
+          artist: encodeURIComponent(album.artist),
+          pluginId: encodeURIComponent(album.track?.pluginId || ''),
+          coverUrl: encodeURIComponent(coverUri),
+        },
+      });
+    },
     [router]
+  );
+
+  const handleTogglePin = useCallback(
+    (album: AlbumWallItem) => {
+      const wasPinned = pinnedIds.includes(album.id);
+      setQuickActionAlbum(null);
+      void togglePinCover(album.id);
+      showToast(wasPinned ? '已取消置顶' : `已置顶「${album.title}」到首排`);
+    },
+    [pinnedIds, togglePinCover, showToast]
   );
 
   const handleToggleCandidate = useCallback(
@@ -317,7 +369,13 @@ export default function AlbumWallScreen() {
         setImportingKey(null);
       }
     },
-    [importingKey, importedMap, removeImportedPlaylist, fetchPlaylistTracks, importPlaylistTracks]
+    [
+      importingKey,
+      importedMap,
+      removeImportedPlaylist,
+      fetchPlaylistTracks,
+      importPlaylistTracks,
+    ]
   );
 
   const isCompactLandscape = width > height && height < 520;
@@ -332,8 +390,14 @@ export default function AlbumWallScreen() {
   }, [isCompactLandscape, width, height]);
 
   const subtitleText = useMemo(() => {
+    if (sortMode === 'recent') {
+      return `最近常听优先 · ${covers.length} 张封面 · 长按快捷操作`;
+    }
+    if (sortMode === 'color') {
+      return `主色系光谱渐变 · ${covers.length} 张封面 · 长按快捷操作`;
+    }
     if (importedPlaylists.length === 0) {
-      return `${covers.length} 张内置精选 · 相邻行反向流动 · 点封面精赏`;
+      return `${covers.length} 张内置精选 · 相邻行反向流动 · 长按快捷操作`;
     }
     const label =
       importedPlaylists.length === 1
@@ -341,111 +405,216 @@ export default function AlbumWallScreen() {
         : `${importedPlaylists.length} 个已导入歌单`;
     const suffix = includeBuiltin ? ' + 内置混排' : '';
     return `${label}${suffix} · ${covers.length} 张封面`;
-  }, [importedPlaylists, includeBuiltin, covers.length]);
+  }, [sortMode, importedPlaylists, includeBuiltin, covers.length]);
 
-  const modalPaused = focusedAlbum !== null || importModalVisible;
+  const modalPaused =
+    focusedAlbum !== null || quickActionAlbum !== null || importModalVisible;
+  const quickActionPinned = quickActionAlbum
+    ? pinnedIds.includes(quickActionAlbum.id)
+    : false;
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" hidden={pureMode} />
 
-      {/* 全屏多行交错反向滚动专辑墙 */}
+      {/* 全出血多行交错反向滚动专辑墙 */}
       <AlbumWallMarquee
         covers={covers}
         viewportWidth={width}
         viewportHeight={height}
-        speedMultiplier={currentSpeed.multiplier}
+        secPerCard={currentSpeed.secPerCard}
+        coverSize={coverSize}
+        sequentialSlice={sortMode === 'color'}
         tilted={tilted}
         paused={paused || modalPaused}
         onSelectItem={handleSelectAlbum}
         onLongPressItem={handleLongPressAlbum}
       />
 
-      {/* 顶部/底部柔和暗角，提升悬浮控制条可读性 */}
+      {/* 纯净屏保模式全屏拦截层：轻点任意位置立即退出 */}
+      {pureMode ? (
+        <Pressable
+          style={styles.pureExitLayer}
+          onPress={() => togglePureMode(false)}
+          accessibilityLabel="退出纯净屏保模式"
+        />
+      ) : null}
+
+      {/* 顶部 / 底部渐变暗角（约 96dp 高，压住边缘衬托悬浮 HUD，pointerEvents="none"） */}
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(7, 9, 15, 0.72)', 'rgba(7, 9, 15, 0.0)']}
+        colors={['rgba(6, 10, 20, 0.62)', 'rgba(6, 10, 20, 0)']}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
-        style={[styles.topVignette, { height: insets.top + 88 }]}
+        style={[styles.topVignette, { height: insets.top + 96 }]}
       />
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(7, 9, 15, 0.0)', 'rgba(7, 9, 15, 0.76)']}
+        colors={['rgba(6, 10, 20, 0)', 'rgba(6, 10, 20, 0.62)']}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
-        style={[styles.bottomVignette, { height: insets.bottom + 88 }]}
+        style={[styles.bottomVignette, { height: insets.bottom + 96 }]}
       />
 
-      {/* 顶部悬浮极简导航栏 */}
+      {/* 顶部悬浮极简导航栏 + 三种排布模式切换 */}
       <Animated.View
         pointerEvents={pureMode ? 'none' : 'box-none'}
         style={[
-          styles.topBar,
+          styles.topBarWrap,
           {
-            paddingTop: insets.top + 12,
+            paddingTop: insets.top + 10,
             paddingLeft: Math.max(insets.left, 0) + (isTablet ? 24 : 14),
             paddingRight: Math.max(insets.right, 0) + (isTablet ? 24 : 14),
             opacity: hudOpacity,
           },
         ]}
       >
-        <View style={styles.topLeft}>
-          <Pressable
-            onPress={() => router.back()}
-            style={({ pressed }) => [
-              styles.glassCircleBtn,
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityLabel="返回"
-          >
-            <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
-          </Pressable>
-          <View style={styles.titleBlock}>
-            <Text style={styles.screenTitle} numberOfLines={1}>
-              动态专辑墙
-            </Text>
-            <Text style={styles.screenSubtitle} numberOfLines={1}>
-              {subtitleText}
-            </Text>
+        <View style={styles.topPrimaryRow}>
+          <View style={styles.topLeft}>
+            <Pressable
+              onPress={() => router.back()}
+              style={({ pressed }) => [
+                styles.glassCircleBtn,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityLabel="返回"
+            >
+              <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.titleBlock}>
+              <Text style={styles.screenTitle} numberOfLines={1}>
+                动态专辑墙
+              </Text>
+              <Text style={styles.screenSubtitle} numberOfLines={1}>
+                {subtitleText}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.topRightRow}>
+            {isTablet ? (
+              <View style={styles.arrangeSwitcher}>
+                <AuroraGlassOverlay enabled variant="frost" borderRadius={999} subtle />
+                {ARRANGE_MODES.map((mode) => {
+                  const active = sortMode === mode.key;
+                  return (
+                    <Pressable
+                      key={mode.key}
+                      onPress={() => handleSelectSortMode(mode.key)}
+                      style={({ pressed }) => [
+                        styles.arrangePill,
+                        active && styles.arrangePillActive,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name={mode.icon}
+                        size={13}
+                        color={active ? '#FFFFFF' : 'rgba(255,255,255,0.74)'}
+                      />
+                      <Text
+                        style={[
+                          styles.arrangePillText,
+                          active && styles.arrangePillTextActive,
+                        ]}
+                      >
+                        {mode.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                setImportHint(null);
+                setImportModalVisible(true);
+              }}
+              style={({ pressed }) => [
+                styles.glassPillBtn,
+                importedPlaylists.length > 0 && styles.glassPillBtnAccent,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityLabel="导入歌单到专辑墙"
+            >
+              <Ionicons name="albums-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.pillText}>
+                {importedPlaylists.length > 0
+                  ? `歌单 (${importedPlaylists.length})`
+                  : '导入歌单'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => togglePureMode(true)}
+              style={({ pressed }) => [
+                styles.glassCircleBtn,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityLabel="纯净屏保模式"
+            >
+              <Ionicons name="expand-outline" size={17} color="#FFFFFF" />
+            </Pressable>
           </View>
         </View>
 
-        <View style={styles.topRightRow}>
-          <Pressable
-            onPress={() => {
-              setImportHint(null);
-              setImportModalVisible(true);
-            }}
-            style={({ pressed }) => [
-              styles.glassPillBtn,
-              importedPlaylists.length > 0 && styles.glassPillBtnAccent,
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityLabel="导入歌单到专辑墙"
-          >
-            <Ionicons name="albums-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.pillText}>
-              {importedPlaylists.length > 0
-                ? `歌单 (${importedPlaylists.length})`
-                : '导入歌单'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => togglePureMode(true)}
-            style={({ pressed }) => [
-              styles.glassCircleBtn,
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityLabel="纯净屏保模式"
-          >
-            <Ionicons name="expand-outline" size={17} color="#FFFFFF" />
-          </Pressable>
-        </View>
+        {/* 手机端第二行居中展示三种排布模式，避免挤压标题栏 */}
+        {!isTablet ? (
+          <View style={styles.compactArrangeRow} pointerEvents="box-none">
+            <View style={styles.arrangeSwitcher}>
+              <AuroraGlassOverlay enabled variant="frost" borderRadius={999} subtle />
+              {ARRANGE_MODES.map((mode) => {
+                const active = sortMode === mode.key;
+                return (
+                  <Pressable
+                    key={mode.key}
+                    onPress={() => handleSelectSortMode(mode.key)}
+                    style={({ pressed }) => [
+                      styles.arrangePill,
+                      active && styles.arrangePillActive,
+                      pressed && styles.btnPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name={mode.icon}
+                      size={13}
+                      color={active ? '#FFFFFF' : 'rgba(255,255,255,0.74)'}
+                    />
+                    <Text
+                      style={[
+                        styles.arrangePillText,
+                        active && styles.arrangePillTextActive,
+                      ]}
+                    >
+                      {mode.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
       </Animated.View>
 
-      {/* 底部悬浮极简控制胶囊 */}
+      {/* 轻量反馈提示 */}
+      {toastText && !pureMode ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.toastWrap,
+            { bottom: Math.max(insets.bottom, 16) + 74 },
+          ]}
+        >
+          <View style={styles.toastPill}>
+            <Text style={styles.toastText} numberOfLines={1}>
+              {toastText}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* 底部居中悬浮极光玻璃控制胶囊（无 1px 边框）+ 可展开封面大小浮条 */}
       <Animated.View
         pointerEvents={pureMode ? 'none' : 'box-none'}
         style={[
@@ -456,11 +625,47 @@ export default function AlbumWallScreen() {
           },
         ]}
       >
+        {sizePickerVisible && !pureMode ? (
+          <View style={styles.sizePickerPill}>
+            <AuroraGlassOverlay enabled variant="frost" borderRadius={999} />
+            <Text style={styles.sizePickerLabel}>封面大小</Text>
+            <View style={styles.sizePickerRow}>
+              {WALL_COVER_SIZE_MODES.map((mode) => {
+                const active = coverSize === mode.key;
+                return (
+                  <Pressable
+                    key={mode.key}
+                    onPress={() => handleSelectCoverSize(mode.key)}
+                    style={({ pressed }) => [
+                      styles.sizeChip,
+                      active && styles.sizeChipActive,
+                      pressed && styles.btnPressed,
+                    ]}
+                    accessibilityLabel={`封面大小：${mode.label}`}
+                  >
+                    <Text
+                      style={[
+                        styles.sizeChipText,
+                        active && styles.sizeChipTextActive,
+                      ]}
+                    >
+                      {mode.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.controlDock}>
+          <AuroraGlassOverlay enabled variant="frost" borderRadius={999} />
+
           <Pressable
             onPress={() => setPaused((p) => !p)}
             style={({ pressed }) => [
               styles.dockBtn,
+              !isTablet && styles.dockBtnCompact,
               paused && styles.dockBtnActive,
               pressed && styles.btnPressed,
             ]}
@@ -468,61 +673,89 @@ export default function AlbumWallScreen() {
           >
             <Ionicons
               name={paused ? 'play' : 'pause'}
-              size={16}
+              size={15}
               color="#FFFFFF"
             />
             <Text style={styles.dockBtnText}>{paused ? '继续' : '暂停'}</Text>
           </Pressable>
 
           <Pressable
-            onPress={() => setSpeedIdx((i) => (i + 1) % SPEED_MODES.length)}
+            onPress={() => setSpeedIdx((i) => (i + 1) % WALL_SPEED_MODES.length)}
             style={({ pressed }) => [
               styles.dockBtn,
+              !isTablet && styles.dockBtnCompact,
               pressed && styles.btnPressed,
             ]}
             accessibilityLabel="切换滚动速度"
           >
-            <Ionicons name="speedometer-outline" size={16} color="#FFFFFF" />
+            <Ionicons name="speedometer-outline" size={15} color="#FFFFFF" />
             <Text style={styles.dockBtnText}>{currentSpeed.label}</Text>
           </Pressable>
 
           <Pressable
-            onPress={() => setTilted((t) => !t)}
+            onPress={() => setSizePickerVisible((v) => !v)}
             style={({ pressed }) => [
               styles.dockBtn,
-              tilted && styles.dockBtnActive,
+              !isTablet && styles.dockBtnCompact,
+              (sizePickerVisible || coverSize !== 'md') && styles.dockBtnActive,
               pressed && styles.btnPressed,
             ]}
-            accessibilityLabel="切换平铺与微倾视效"
+            accessibilityLabel={`调整封面大小，当前${currentSizeMode.label}`}
           >
-            <Ionicons name="layers-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.dockBtnText}>{tilted ? '微倾' : '平铺'}</Text>
+            <Ionicons name="grid-outline" size={14} color="#FFFFFF" />
+            <Text style={styles.dockBtnText}>{currentSizeMode.label}</Text>
           </Pressable>
 
-          <Pressable
-            onPress={handleCycleSortMode}
-            style={({ pressed }) => [
-              styles.dockBtn,
-              sortMode !== 'classic' && styles.dockBtnActive,
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityLabel="切换专辑墙智能排布"
-          >
-            <Ionicons name="color-palette-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.dockBtnText}>
-              {sortMode === 'recent' ? '常听' : sortMode === 'color' ? '色系' : '经典'}
-            </Text>
-          </Pressable>
+          {/* 视角双态高亮切换：「平铺」/「微倾」 */}
+          <View style={styles.viewModeSegment}>
+            <Pressable
+              onPress={() => setTilted(false)}
+              style={({ pressed }) => [
+                styles.viewModeChip,
+                !tilted && styles.viewModeChipActive,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityLabel="平铺视角"
+            >
+              <Text
+                style={[
+                  styles.viewModeChipText,
+                  !tilted && styles.viewModeChipTextActive,
+                ]}
+              >
+                平铺
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setTilted(true)}
+              style={({ pressed }) => [
+                styles.viewModeChip,
+                tilted && styles.viewModeChipActive,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityLabel="微倾 3D 视角"
+            >
+              <Text
+                style={[
+                  styles.viewModeChipText,
+                  tilted && styles.viewModeChipTextActive,
+                ]}
+              >
+                微倾
+              </Text>
+            </Pressable>
+          </View>
 
           <Pressable
-            onPress={() => setShuffleSeed((s) => s + 1)}
+            onPress={handleShuffle}
             style={({ pressed }) => [
               styles.dockBtn,
+              !isTablet && styles.dockBtnCompact,
               pressed && styles.btnPressed,
             ]}
             accessibilityLabel="随机洗牌排序"
           >
-            <Ionicons name="shuffle-outline" size={16} color="#FFFFFF" />
+            <Ionicons name="shuffle-outline" size={15} color="#FFFFFF" />
             <Text style={styles.dockBtnText}>洗牌</Text>
           </Pressable>
         </View>
@@ -567,7 +800,6 @@ export default function AlbumWallScreen() {
               </Pressable>
             </View>
 
-            {/* 混排开关 + 恢复内置按钮 */}
             {importedPlaylists.length > 0 ? (
               <View style={styles.sheetOptionsBar}>
                 <View style={styles.mixSwitchRow}>
@@ -691,6 +923,119 @@ export default function AlbumWallScreen() {
         </View>
       </Modal>
 
+      {/* 长按封面弹出的极光玻璃快捷菜单 */}
+      <Modal
+        visible={quickActionAlbum !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQuickActionAlbum(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setQuickActionAlbum(null)}
+          />
+          {quickActionAlbum ? (
+            <View style={styles.quickMenuCard}>
+              <AuroraGlassOverlay
+                enabled
+                variant="frost"
+                borderRadius={24}
+                accentGlowColor={`${quickActionAlbum.accentColor}44`}
+              />
+
+              <View style={styles.quickMenuHead}>
+                <Image
+                  source={quickActionAlbum.source}
+                  resizeMode="cover"
+                  style={styles.quickMenuThumb}
+                />
+                <View style={styles.quickMenuMeta}>
+                  <Text style={styles.quickMenuTitle} numberOfLines={1}>
+                    {quickActionAlbum.title}
+                  </Text>
+                  <Text style={styles.quickMenuArtist} numberOfLines={1}>
+                    {quickActionAlbum.artist}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setQuickActionAlbum(null)}
+                  hitSlop={10}
+                  style={styles.sheetCloseBtn}
+                >
+                  <Ionicons name="close" size={18} color="rgba(255,255,255,0.78)" />
+                </Pressable>
+              </View>
+
+              <View style={styles.quickMenuActions}>
+                <Pressable
+                  onPress={() => handleReplaceQueueAndPlay(quickActionAlbum)}
+                  style={({ pressed }) => [
+                    styles.quickActionBtn,
+                    styles.quickActionBtnPrimary,
+                    pressed && styles.btnPressed,
+                  ]}
+                >
+                  <Ionicons name="list-outline" size={18} color="#FFFFFF" />
+                  <View style={styles.quickActionTextCol}>
+                    <Text style={styles.quickActionTitle}>
+                      {quickActionAlbum.track
+                        ? '替换当前播放队列并播放'
+                        : '全网搜听这张专辑'}
+                    </Text>
+                    <Text style={styles.quickActionSub} numberOfLines={1}>
+                      {quickActionAlbum.track
+                        ? '以当前专辑墙曲目替换播放队列并立即起播'
+                        : '快速检索该专辑曲目并开始播放'}
+                    </Text>
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleTogglePin(quickActionAlbum)}
+                  style={({ pressed }) => [
+                    styles.quickActionBtn,
+                    pressed && styles.btnPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={quickActionPinned ? 'pin' : 'pin-outline'}
+                    size={18}
+                    color="#FFFFFF"
+                  />
+                  <View style={styles.quickActionTextCol}>
+                    <Text style={styles.quickActionTitle}>
+                      {quickActionPinned ? '取消置顶' : '置顶到封面墙首排'}
+                    </Text>
+                    <Text style={styles.quickActionSub} numberOfLines={1}>
+                      {quickActionPinned
+                        ? '恢复该封面在专辑墙中的默认排位'
+                        : '优先固定在专辑墙前排循环展示'}
+                    </Text>
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleOpenAlbumDetail(quickActionAlbum)}
+                  style={({ pressed }) => [
+                    styles.quickActionBtn,
+                    pressed && styles.btnPressed,
+                  ]}
+                >
+                  <Ionicons name="disc-outline" size={18} color="#FFFFFF" />
+                  <View style={styles.quickActionTextCol}>
+                    <Text style={styles.quickActionTitle}>查看专辑详情</Text>
+                    <Text style={styles.quickActionSub} numberOfLines={1}>
+                      浏览该专辑完整曲目列表与发行信息
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+
       {/* 点击封面弹出的「专辑精赏浮层」 */}
       <Modal
         visible={focusedAlbum !== null}
@@ -772,31 +1117,23 @@ export default function AlbumWallScreen() {
                     isCompactLandscape && styles.spotlightActionsLandscape,
                   ]}
                 >
-                  {focusedAlbum.track ? (
-                    <Pressable
-                      onPress={() => handlePlayAlbum(focusedAlbum)}
-                      style={({ pressed }) => [
-                        styles.spotlightPrimaryBtn,
-                        { backgroundColor: focusedAlbum.accentColor },
-                        pressed && styles.btnPressed,
-                      ]}
-                    >
-                      <Ionicons name="play" size={16} color="#0B0E14" />
-                      <Text style={styles.spotlightPrimaryText}>立即播放</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      onPress={() => handleSearchAlbum(focusedAlbum)}
-                      style={({ pressed }) => [
-                        styles.spotlightPrimaryBtn,
-                        { backgroundColor: focusedAlbum.accentColor },
-                        pressed && styles.btnPressed,
-                      ]}
-                    >
-                      <Ionicons name="search" size={16} color="#0B0E14" />
-                      <Text style={styles.spotlightPrimaryText}>去搜听这张专辑</Text>
-                    </Pressable>
-                  )}
+                  <Pressable
+                    onPress={() => handleReplaceQueueAndPlay(focusedAlbum)}
+                    style={({ pressed }) => [
+                      styles.spotlightPrimaryBtn,
+                      { backgroundColor: focusedAlbum.accentColor },
+                      pressed && styles.btnPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name={focusedAlbum.track ? 'play' : 'search'}
+                      size={16}
+                      color="#0B0E14"
+                    />
+                    <Text style={styles.spotlightPrimaryText}>
+                      {focusedAlbum.track ? '立即播放' : '去搜听这张专辑'}
+                    </Text>
+                  </Pressable>
 
                   <Pressable
                     onPress={() => setFocusedAlbum(null)}
@@ -820,9 +1157,17 @@ export default function AlbumWallScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#07090F',
+    backgroundColor: '#060A14',
     position: 'relative',
     overflow: 'hidden',
+  },
+  pureExitLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 30,
   },
   topVignette: {
     position: 'absolute',
@@ -838,16 +1183,19 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 5,
   },
-  topBar: {
+  topBarWrap: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
+    gap: 10,
+    zIndex: 20,
+  },
+  topPrimaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    zIndex: 20,
   },
   topLeft: {
     flexDirection: 'row',
@@ -862,11 +1210,42 @@ const styles = StyleSheet.create({
     gap: 8,
     flexShrink: 0,
   },
+  compactArrangeRow: {
+    alignItems: 'center',
+  },
+  arrangeSwitcher: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    padding: 3,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(12, 16, 28, 0.68)',
+    overflow: 'hidden',
+  },
+  arrangePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+  },
+  arrangePillActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.20)',
+  },
+  arrangePillText: {
+    color: 'rgba(255, 255, 255, 0.74)',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  arrangePillTextActive: {
+    color: '#FFFFFF',
+  },
   glassCircleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(15, 20, 32, 0.66)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(12, 16, 28, 0.66)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -874,17 +1253,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: 'rgba(15, 20, 32, 0.66)',
+    height: 38,
+    paddingHorizontal: 13,
+    borderRadius: 19,
+    backgroundColor: 'rgba(12, 16, 28, 0.66)',
   },
   glassPillBtnAccent: {
     backgroundColor: 'rgba(116, 134, 245, 0.56)',
   },
   pillText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
   },
   titleBlock: {
@@ -894,14 +1273,32 @@ const styles = StyleSheet.create({
   },
   screenTitle: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     letterSpacing: -0.2,
   },
   screenSubtitle: {
     color: 'rgba(255, 255, 255, 0.68)',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '500',
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  toastPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(12, 16, 28, 0.86)',
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   bottomDockWrap: {
     position: 'absolute',
@@ -909,7 +1306,50 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     alignItems: 'center',
+    gap: 10,
     zIndex: 20,
+  },
+  sizePickerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 5,
+    paddingLeft: 13,
+    paddingRight: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(12, 16, 28, 0.80)',
+    overflow: 'hidden',
+    ...theme.shadows.float,
+  },
+  sizePickerLabel: {
+    color: 'rgba(255, 255, 255, 0.68)',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sizePickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    padding: 2,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  sizeChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+  },
+  sizeChipActive: {
+    backgroundColor: 'rgba(139, 157, 248, 0.82)',
+  },
+  sizeChipText: {
+    color: 'rgba(255, 255, 255, 0.76)',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sizeChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   controlDock: {
     flexDirection: 'row',
@@ -917,24 +1357,52 @@ const styles = StyleSheet.create({
     gap: 3,
     padding: 5,
     borderRadius: theme.radius.pill,
-    backgroundColor: 'rgba(13, 17, 28, 0.80)',
+    backgroundColor: 'rgba(12, 16, 28, 0.76)',
+    overflow: 'hidden',
     ...theme.shadows.float,
   },
   dockBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 13,
+    gap: 4,
+    paddingHorizontal: 11,
     paddingVertical: 9,
     borderRadius: theme.radius.pill,
   },
+  dockBtnCompact: {
+    paddingHorizontal: 8,
+  },
   dockBtnActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.20)',
   },
   dockBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
+  },
+  viewModeSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  viewModeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+  },
+  viewModeChipActive: {
+    backgroundColor: 'rgba(139, 157, 248, 0.78)',
+  },
+  viewModeChipText: {
+    color: 'rgba(255, 255, 255, 0.72)',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  viewModeChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   btnPressed: {
     opacity: 0.82,
@@ -954,8 +1422,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#121622',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
     paddingHorizontal: 22,
     paddingTop: 10,
     gap: 12,
@@ -1117,7 +1583,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(4, 6, 12, 0.74)',
+    backgroundColor: 'rgba(4, 6, 12, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -1125,6 +1591,71 @@ const styles = StyleSheet.create({
   modalBackdropCompact: {
     paddingVertical: 14,
     paddingHorizontal: 20,
+  },
+  quickMenuCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 24,
+    padding: 18,
+    gap: 14,
+    backgroundColor: 'rgba(14, 18, 30, 0.94)',
+    overflow: 'hidden',
+    ...theme.shadows.artwork,
+  },
+  quickMenuHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  quickMenuThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: 11,
+    backgroundColor: '#171C2B',
+  },
+  quickMenuMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  quickMenuTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  quickMenuArtist: {
+    color: 'rgba(255, 255, 255, 0.66)',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  quickMenuActions: {
+    gap: 8,
+  },
+  quickActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  quickActionBtnPrimary: {
+    backgroundColor: 'rgba(116, 134, 245, 0.42)',
+  },
+  quickActionTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  quickActionTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  quickActionSub: {
+    color: 'rgba(255, 255, 255, 0.64)',
+    fontSize: 11.5,
   },
   spotlightCard: {
     width: '100%',

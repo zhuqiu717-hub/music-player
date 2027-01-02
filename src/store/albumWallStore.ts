@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import type { WallCoverSizeKey } from '@/components/wall/albumWallLayout';
 import {
   ALBUM_WALL_COVERS,
   type AlbumWallItem,
@@ -48,6 +49,7 @@ interface PersistedAlbumWallState {
   importedPlaylists: ImportedWallPlaylist[];
   pinnedIds?: string[];
   sortMode?: AlbumWallSortMode;
+  coverSize?: WallCoverSizeKey;
 }
 
 interface AlbumWallStoreState {
@@ -55,11 +57,13 @@ interface AlbumWallStoreState {
   importedPlaylists: ImportedWallPlaylist[];
   pinnedIds: string[];
   sortMode: AlbumWallSortMode;
+  coverSize: WallCoverSizeKey;
   hydrated: boolean;
 
   hydrate: () => Promise<void>;
   setIncludeBuiltin: (value: boolean) => Promise<void>;
   setSortMode: (mode: AlbumWallSortMode) => Promise<void>;
+  setCoverSize: (size: WallCoverSizeKey) => Promise<void>;
   togglePinCover: (id: string) => Promise<boolean>;
   importPlaylistTracks: (input: {
     key: string;
@@ -263,177 +267,196 @@ function persistState(snapshot: PersistedAlbumWallState): Promise<void> {
   return writeChain;
 }
 
-export const useAlbumWallStore = create<AlbumWallStoreState>((set, get) => ({
-  includeBuiltin: true,
-  importedPlaylists: [],
-  pinnedIds: [],
-  sortMode: 'classic',
-  hydrated: false,
+export const useAlbumWallStore = create<AlbumWallStoreState>((set, get) => {
+  const persistCurrent = (overrides?: Partial<PersistedAlbumWallState>) => {
+    const s = get();
+    return persistState({
+      includeBuiltin: overrides?.includeBuiltin ?? s.includeBuiltin,
+      importedPlaylists: overrides?.importedPlaylists ?? s.importedPlaylists,
+      pinnedIds: overrides?.pinnedIds ?? s.pinnedIds,
+      sortMode: overrides?.sortMode ?? s.sortMode,
+      coverSize: overrides?.coverSize ?? s.coverSize,
+    });
+  };
 
-  hydrate: async () => {
-    if (get().hydrated) return;
-    if (hydratePromise) return hydratePromise;
+  return {
+    includeBuiltin: true,
+    importedPlaylists: [],
+    pinnedIds: [],
+    sortMode: 'classic',
+    coverSize: 'md',
+    hydrated: false,
 
-    hydratePromise = (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (!raw) {
-          set({ hydrated: true });
-          return;
-        }
-        const parsed = JSON.parse(raw) as unknown;
-        if (!isPlainObject(parsed)) {
-          set({ hydrated: true });
-          return;
-        }
-        const includeBuiltin =
-          typeof parsed.includeBuiltin === 'boolean'
-            ? parsed.includeBuiltin
-            : true;
-        const importedPlaylists: ImportedWallPlaylist[] = [];
-        if (Array.isArray(parsed.importedPlaylists)) {
-          for (const item of parsed.importedPlaylists) {
-            if (
-              !isPlainObject(item) ||
-              typeof item.key !== 'string' ||
-              typeof item.name !== 'string' ||
-              typeof item.pluginId !== 'string' ||
-              typeof item.playlistId !== 'string' ||
-              !Array.isArray(item.covers)
-            ) {
-              continue;
-            }
-            const validCovers: ImportedWallCover[] = item.covers.filter(
-              (c): c is ImportedWallCover =>
-                isPlainObject(c) &&
-                typeof c.id === 'string' &&
-                typeof c.title === 'string' &&
-                typeof c.coverUrl === 'string' &&
-                isPlainObject(c.track) &&
-                typeof c.track.id === 'string' &&
-                typeof c.track.pluginId === 'string' &&
-                c.track.pluginId !== LEGACY_MOCK_PLUGIN_ID
-            );
-            if (validCovers.length === 0) continue;
-            importedPlaylists.push({
-              key: item.key,
-              name: item.name,
-              pluginId: item.pluginId,
-              playlistId: item.playlistId,
-              covers: validCovers,
-              importedAt:
-                typeof item.importedAt === 'number' &&
-                Number.isFinite(item.importedAt)
-                  ? item.importedAt
-                  : Date.now(),
-            });
+    hydrate: async () => {
+      if (get().hydrated) return;
+      if (hydratePromise) return hydratePromise;
+
+      hydratePromise = (async () => {
+        try {
+          const raw = await AsyncStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            set({ hydrated: true });
+            return;
           }
+          const parsed = JSON.parse(raw) as unknown;
+          if (!isPlainObject(parsed)) {
+            set({ hydrated: true });
+            return;
+          }
+          const includeBuiltin =
+            typeof parsed.includeBuiltin === 'boolean'
+              ? parsed.includeBuiltin
+              : true;
+          const importedPlaylists: ImportedWallPlaylist[] = [];
+          if (Array.isArray(parsed.importedPlaylists)) {
+            for (const item of parsed.importedPlaylists) {
+              if (
+                !isPlainObject(item) ||
+                typeof item.key !== 'string' ||
+                typeof item.name !== 'string' ||
+                typeof item.pluginId !== 'string' ||
+                typeof item.playlistId !== 'string' ||
+                !Array.isArray(item.covers)
+              ) {
+                continue;
+              }
+              const validCovers: ImportedWallCover[] = item.covers.filter(
+                (c): c is ImportedWallCover =>
+                  isPlainObject(c) &&
+                  typeof c.id === 'string' &&
+                  typeof c.title === 'string' &&
+                  typeof c.coverUrl === 'string' &&
+                  isPlainObject(c.track) &&
+                  typeof c.track.id === 'string' &&
+                  typeof c.track.pluginId === 'string' &&
+                  c.track.pluginId !== LEGACY_MOCK_PLUGIN_ID
+              );
+              if (validCovers.length === 0) continue;
+              importedPlaylists.push({
+                key: item.key,
+                name: item.name,
+                pluginId: item.pluginId,
+                playlistId: item.playlistId,
+                covers: validCovers,
+                importedAt:
+                  typeof item.importedAt === 'number' &&
+                  Number.isFinite(item.importedAt)
+                    ? item.importedAt
+                    : Date.now(),
+              });
+            }
+          }
+          const pinnedIds = Array.isArray(parsed.pinnedIds)
+            ? parsed.pinnedIds.filter((x): x is string => typeof x === 'string')
+            : [];
+          const sortMode: AlbumWallSortMode =
+            parsed.sortMode === 'recent' || parsed.sortMode === 'color'
+              ? parsed.sortMode
+              : 'classic';
+          const coverSize: WallCoverSizeKey =
+            parsed.coverSize === 'xs' ||
+            parsed.coverSize === 'sm' ||
+            parsed.coverSize === 'md' ||
+            parsed.coverSize === 'lg'
+              ? parsed.coverSize
+              : 'md';
+          set({
+            includeBuiltin,
+            importedPlaylists,
+            pinnedIds,
+            sortMode,
+            coverSize,
+            hydrated: true,
+          });
+        } catch {
+          set({ hydrated: true });
         }
-        const pinnedIds = Array.isArray(parsed.pinnedIds)
-          ? parsed.pinnedIds.filter((x): x is string => typeof x === 'string')
-          : [];
-        const sortMode: AlbumWallSortMode =
-          parsed.sortMode === 'recent' || parsed.sortMode === 'color'
-            ? parsed.sortMode
-            : 'classic';
-        set({ includeBuiltin, importedPlaylists, pinnedIds, sortMode, hydrated: true });
-      } catch {
-        set({ hydrated: true });
-      }
-    })().finally(() => {
-      hydratePromise = null;
-    });
+      })().finally(() => {
+        hydratePromise = null;
+      });
 
-    return hydratePromise;
-  },
+      return hydratePromise;
+    },
 
-  setIncludeBuiltin: async (includeBuiltin) => {
-    if (get().includeBuiltin === includeBuiltin) return;
-    set({ includeBuiltin });
-    await persistState({
-      includeBuiltin,
-      importedPlaylists: get().importedPlaylists,
-      pinnedIds: get().pinnedIds,
-      sortMode: get().sortMode,
-    });
-  },
+    setIncludeBuiltin: async (includeBuiltin) => {
+      if (get().includeBuiltin === includeBuiltin) return;
+      set({ includeBuiltin });
+      await persistCurrent({ includeBuiltin });
+    },
 
-  setSortMode: async (sortMode) => {
-    if (get().sortMode === sortMode) return;
-    set({ sortMode });
-    await persistState({
-      includeBuiltin: get().includeBuiltin,
-      importedPlaylists: get().importedPlaylists,
-      pinnedIds: get().pinnedIds,
-      sortMode,
-    });
-  },
+    setSortMode: async (sortMode) => {
+      if (get().sortMode === sortMode) return;
+      set({ sortMode });
+      await persistCurrent({ sortMode });
+    },
 
-  togglePinCover: async (id) => {
-    const prev = get().pinnedIds;
-    const exists = prev.includes(id);
-    const next = exists ? prev.filter((x) => x !== id) : [id, ...prev].slice(0, 30);
-    set({ pinnedIds: next });
-    await persistState({
-      includeBuiltin: get().includeBuiltin,
-      importedPlaylists: get().importedPlaylists,
-      pinnedIds: next,
-      sortMode: get().sortMode,
-    });
-    return !exists;
-  },
+    setCoverSize: async (coverSize) => {
+      if (get().coverSize === coverSize) return;
+      set({ coverSize });
+      await persistCurrent({ coverSize });
+    },
 
-  importPlaylistTracks: async ({ key, name, pluginId, playlistId, tracks }) => {
-    const covers = extractUniqueWallCovers(key, tracks);
-    if (covers.length === 0) return 0;
+    togglePinCover: async (id) => {
+      const prev = get().pinnedIds;
+      const exists = prev.includes(id);
+      const next = exists ? prev.filter((x) => x !== id) : [id, ...prev].slice(0, 30);
+      set({ pinnedIds: next });
+      await persistCurrent({ pinnedIds: next });
+      return !exists;
+    },
 
-    const current = get().importedPlaylists;
-    const entry: ImportedWallPlaylist = {
-      key,
-      name,
-      pluginId,
-      playlistId,
-      covers,
-      importedAt: Date.now(),
-    };
-    const existingIdx = current.findIndex((p) => p.key === key);
-    const nextPlaylists =
-      existingIdx >= 0
-        ? current.map((p, idx) => (idx === existingIdx ? entry : p))
-        : [entry, ...current];
+    importPlaylistTracks: async ({ key, name, pluginId, playlistId, tracks }) => {
+      const covers = extractUniqueWallCovers(key, tracks);
+      if (covers.length === 0) return 0;
 
-    // 首次导入歌单时自动切换为「仅展示导入歌单」让用户直观看到自己歌单的封面墙（可在弹窗随时勾选混排内置 51 张）
-    const nextIncludeBuiltin =
-      current.length === 0 ? false : get().includeBuiltin;
+      const current = get().importedPlaylists;
+      const entry: ImportedWallPlaylist = {
+        key,
+        name,
+        pluginId,
+        playlistId,
+        covers,
+        importedAt: Date.now(),
+      };
+      const existingIdx = current.findIndex((p) => p.key === key);
+      const nextPlaylists =
+        existingIdx >= 0
+          ? current.map((p, idx) => (idx === existingIdx ? entry : p))
+          : [entry, ...current];
 
-    set({
-      importedPlaylists: nextPlaylists,
-      includeBuiltin: nextIncludeBuiltin,
-    });
-    await persistState({
-      includeBuiltin: nextIncludeBuiltin,
-      importedPlaylists: nextPlaylists,
-    });
-    return covers.length;
-  },
+      // 首次导入歌单时自动切换为「仅展示导入歌单」让用户直观看到自己歌单的封面墙（可在弹窗随时勾选混排内置 51 张）
+      const nextIncludeBuiltin =
+        current.length === 0 ? false : get().includeBuiltin;
 
-  removeImportedPlaylist: async (key) => {
-    const nextPlaylists = get().importedPlaylists.filter((p) => p.key !== key);
-    if (nextPlaylists.length === get().importedPlaylists.length) return;
-    const nextIncludeBuiltin =
-      nextPlaylists.length === 0 ? true : get().includeBuiltin;
-    set({
-      importedPlaylists: nextPlaylists,
-      includeBuiltin: nextIncludeBuiltin,
-    });
-    await persistState({
-      includeBuiltin: nextIncludeBuiltin,
-      importedPlaylists: nextPlaylists,
-    });
-  },
+      set({
+        importedPlaylists: nextPlaylists,
+        includeBuiltin: nextIncludeBuiltin,
+      });
+      await persistCurrent({
+        includeBuiltin: nextIncludeBuiltin,
+        importedPlaylists: nextPlaylists,
+      });
+      return covers.length;
+    },
 
-  resetToBuiltin: async () => {
-    set({ importedPlaylists: [], includeBuiltin: true });
-    await persistState({ includeBuiltin: true, importedPlaylists: [] });
-  },
-}));
+    removeImportedPlaylist: async (key) => {
+      const nextPlaylists = get().importedPlaylists.filter((p) => p.key !== key);
+      if (nextPlaylists.length === get().importedPlaylists.length) return;
+      const nextIncludeBuiltin =
+        nextPlaylists.length === 0 ? true : get().includeBuiltin;
+      set({
+        importedPlaylists: nextPlaylists,
+        includeBuiltin: nextIncludeBuiltin,
+      });
+      await persistCurrent({
+        includeBuiltin: nextIncludeBuiltin,
+        importedPlaylists: nextPlaylists,
+      });
+    },
+
+    resetToBuiltin: async () => {
+      set({ importedPlaylists: [], includeBuiltin: true });
+      await persistCurrent({ includeBuiltin: true, importedPlaylists: [] });
+    },
+  };
+});

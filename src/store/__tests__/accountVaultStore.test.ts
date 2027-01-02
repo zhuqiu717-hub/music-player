@@ -154,4 +154,34 @@ describe('accountVaultStore', () => {
       'refreshed_key'
     );
   });
+
+  it('非强制续签失败后应进入 15 分钟冷却期，防止历史无 refresh_key 槽位反复撞墙', async () => {
+    mockSafeRefreshCredential.mockResolvedValue({
+      ok: false,
+      pluginId: 'qq-music-direct',
+      error: '缺少 refresh_key',
+    });
+
+    await useAccountVaultStore.getState().saveLoginResult('qq-music-direct', {
+      credential: { musickey: 'legacy_key' },
+      expiresAt: Date.now() - 1000,
+    });
+
+    const first = await useAccountVaultStore
+      .getState()
+      .ensureFreshCredential('qq-music-direct', false);
+    const second = await useAccountVaultStore
+      .getState()
+      .ensureFreshCredential('qq-music-direct', false);
+
+    expect(first).toBe(false);
+    expect(second).toBe(false);
+    expect(mockSafeRefreshCredential).toHaveBeenCalledTimes(1);
+
+    // 显式强制续签（force=true）应绕过冷却期
+    await useAccountVaultStore
+      .getState()
+      .ensureFreshCredential('qq-music-direct', true);
+    expect(mockSafeRefreshCredential).toHaveBeenCalledTimes(2);
+  });
 });

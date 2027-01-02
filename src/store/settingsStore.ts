@@ -34,6 +34,10 @@ interface SettingsStoreState extends PersistedSettingsState {
   setLoudnessNormalization: (enabled: boolean) => Promise<void>;
   setFluidGradientBackground: (enabled: boolean) => Promise<void>;
   setAuroraGlowUi: (enabled: boolean) => Promise<void>;
+  setHomeShelfViewMode: (
+    category: 'recent' | 'favorite' | 'created' | 'collected' | 'album',
+    mode: 'grid' | 'rack'
+  ) => Promise<void>;
   resetBackgroundToDefault: () => Promise<void>;
 }
 
@@ -60,6 +64,7 @@ function pickPersisted(state: SettingsStoreState): PersistedSettingsState {
     loudnessNormalization: state.loudnessNormalization,
     fluidGradientBackground: state.fluidGradientBackground,
     auroraGlowUi: state.auroraGlowUi,
+    homeShelfViewModes: state.homeShelfViewModes,
   };
 }
 
@@ -131,6 +136,13 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     loudnessNormalization: true,
     fluidGradientBackground: true,
     auroraGlowUi: true,
+    homeShelfViewModes: {
+      recent: 'rack',
+      favorite: 'rack',
+      created: 'grid',
+      collected: 'grid',
+      album: 'grid',
+    },
     hydrated: false,
 
     hydrate: async () => {
@@ -325,6 +337,18 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     setAuroraGlowUi: async (auroraGlowUi) => {
       if (get().auroraGlowUi === auroraGlowUi) return;
       set({ auroraGlowUi });
+      await flushSave();
+    },
+
+    setHomeShelfViewMode: async (category, mode) => {
+      const prev = get().homeShelfViewModes;
+      if (prev[category] === mode) return;
+      set({
+        homeShelfViewModes: {
+          ...prev,
+          [category]: mode,
+        },
+      });
       await flushSave();
     },
   };

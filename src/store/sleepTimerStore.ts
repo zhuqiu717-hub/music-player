@@ -30,31 +30,40 @@ interface SleepTimerState {
   addMinutes: (deltaMinutes: number) => void;
   cancel: () => void;
   consumeEndOfTrack: () => boolean;
+  /** 由后台播放原生进度心跳或回到前台时调用：检查倒计时是否已到期（幂等防重入） */
+  checkExpiredNow: () => boolean;
 }
 
 export const useSleepTimerStore = create<SleepTimerState>((set, get) => {
+  const checkExpiredInternal = (): boolean => {
+    const state = get();
+    if (state.mode !== 'countdown' || !state.endAtMs) {
+      stopTickTimer();
+      return false;
+    }
+    const leftSec = Math.max(0, Math.ceil((state.endAtMs - Date.now()) / 1000));
+    if (leftSec <= 0) {
+      stopTickTimer();
+      set({
+        mode: 'off',
+        remainingSec: 0,
+        endAtMs: null,
+        presetMinutes: null,
+      });
+      void Promise.resolve(expireHandler?.()).catch(() => {});
+      return true;
+    }
+    if (leftSec !== state.remainingSec) {
+      set({ remainingSec: leftSec });
+    }
+    return false;
+  };
+
   const ensureTicker = () => {
     stopTickTimer();
     tickTimer = unrefTimer(
       setInterval(() => {
-        const state = get();
-        if (state.mode !== 'countdown' || !state.endAtMs) {
-          stopTickTimer();
-          return;
-        }
-        const leftSec = Math.max(0, Math.ceil((state.endAtMs - Date.now()) / 1000));
-        if (leftSec <= 0) {
-          stopTickTimer();
-          set({
-            mode: 'off',
-            remainingSec: 0,
-            endAtMs: null,
-            presetMinutes: null,
-          });
-          void Promise.resolve(expireHandler?.()).catch(() => {});
-        } else if (leftSec !== state.remainingSec) {
-          set({ remainingSec: leftSec });
-        }
+        checkExpiredInternal();
       }, 1000)
     );
   };
@@ -126,6 +135,8 @@ export const useSleepTimerStore = create<SleepTimerState>((set, get) => {
       });
       return true;
     },
+
+    checkExpiredNow: () => checkExpiredInternal(),
   };
 });
 

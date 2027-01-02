@@ -22,7 +22,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.LruCache
+import android.view.KeyEvent
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -34,8 +36,43 @@ object MediaNotificationBridge {
   @Volatile
   var actionDispatcher: ((action: String, positionMs: Long?) -> Unit)? = null
 
+  @Volatile
+  private var lastActionName: String = ""
+
+  @Volatile
+  private var lastActionElapsedMs: Long = 0L
+
+  @Volatile
+  private var pendingAction: Pair<String, Long?>? = null
+
+  private const val ACTION_DEBOUNCE_MS = 320L
+
+  fun attachDispatcher(dispatcher: (action: String, positionMs: Long?) -> Unit) {
+    actionDispatcher = dispatcher
+    val pending = pendingAction
+    if (pending != null) {
+      pendingAction = null
+      dispatcher.invoke(pending.first, pending.second)
+    }
+  }
+
+  fun detachDispatcher() {
+    actionDispatcher = null
+  }
+
   fun dispatchAction(action: String, positionMs: Long? = null) {
-    actionDispatcher?.invoke(action, positionMs)
+    val now = SystemClock.elapsedRealtime()
+    if (action != "seek" && action == lastActionName && now - lastActionElapsedMs < ACTION_DEBOUNCE_MS) {
+      return
+    }
+    lastActionName = action
+    lastActionElapsedMs = now
+    val dispatcher = actionDispatcher
+    if (dispatcher != null) {
+      dispatcher.invoke(action, positionMs)
+    } else {
+      pendingAction = action to positionMs
+    }
   }
 }
 
@@ -134,6 +171,11 @@ class MediaNotificationService : Service() {
       ACTION_TOGGLE -> MediaNotificationBridge.dispatchAction("toggle", null)
       ACTION_NEXT -> MediaNotificationBridge.dispatchAction("next", null)
       ACTION_CLEAR -> clearAndStop()
+      Intent.ACTION_MEDIA_BUTTON -> {
+        resolveMediaButtonAction(intent)?.let { action ->
+          MediaNotificationBridge.dispatchAction(action, null)
+        }
+      }
       else -> {
         if (!isStopped && currentTitle.isNotEmpty()) {
           postNotification(promoteForeground = !inForeground)
@@ -238,6 +280,15 @@ class MediaNotificationService : Service() {
         .build()
     )
     session.setCallback(object : MediaSession.Callback() {
+      override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+        val action = resolveMediaButtonAction(mediaButtonIntent)
+        if (action != null) {
+          MediaNotificationBridge.dispatchAction(action, null)
+          return true
+        }
+        return super.onMediaButtonEvent(mediaButtonIntent)
+      }
+
       override fun onPlay() {
         MediaNotificationBridge.dispatchAction("play", null)
       }
@@ -262,8 +313,24 @@ class MediaNotificationService : Service() {
         MediaNotificationBridge.dispatchAction("pause", null)
       }
     })
+    // 显式绑定媒体按键广播接收器：Android 12+ 需 FLAG_MUTABLE 以便系统填入 EXTRA_KEY_EVENT
+    try {
+      session.setMediaButtonReceiver(buildMediaButtonReceiverIntent())
+    } catch (_: Exception) {
+    }
     session.isActive = true
     mediaSession = session
+  }
+
+  private fun buildMediaButtonReceiverIntent(): PendingIntent {
+    val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+      setClass(this@MediaNotificationService, MediaNotificationActionReceiver::class.java)
+    }
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
+      else -> 0
+    }
+    return PendingIntent.getBroadcast(this, 204, intent, flags)
   }
 
   private fun applyPlaybackUpdate(
@@ -325,7 +392,8 @@ class MediaNotificationService : Service() {
       .setState(
         if (currentIsPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
         currentPositionMs,
-        if (currentIsPlaying) 1.0f else 0.0f
+        if (currentIsPlaying) 1.0f else 0.0f,
+        SystemClock.elapsedRealtime()
       )
       .build()
     session.setPlaybackState(playbackState)
@@ -335,6 +403,8 @@ class MediaNotificationService : Service() {
       .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
       .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
       .putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+      .putLong(MediaMetadata.METADATA_KEY_NUM_TRACKS, 999L)
+      .putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER, 1L)
 
     loadedArtwork?.let { bmp ->
       if (!bmp.isRecycled) {
@@ -611,5 +681,30 @@ class MediaNotificationService : Service() {
 
     @Volatile
     var activeInstance: MediaNotificationService? = null
+
+    fun resolveMediaButtonAction(intent: Intent?): String? {
+      if (intent?.action != Intent.ACTION_MEDIA_BUTTON) return null
+      val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+      } ?: return null
+
+      if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount != 0) {
+        return null
+      }
+
+      return when (keyEvent.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+        KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+        KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
+        KeyEvent.KEYCODE_MEDIA_STOP -> "pause"
+        else -> null
+      }
+    }
   }
 }

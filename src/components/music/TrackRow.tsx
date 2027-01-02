@@ -8,6 +8,9 @@ import { scaledFont, useFontScale, useThemeColors } from '@/theme/useAppTheme';
 import type { MusicItem } from '@/types/plugin';
 import { formatTimeMs } from '@/utils/time';
 
+export const TRACK_ROW_HEIGHT = 66;
+export const TRACK_ROW_COMPACT_HEIGHT = 60;
+
 interface TrackRowProps {
   track: MusicItem;
   index?: number;
@@ -115,6 +118,7 @@ export const TrackRow = React.memo(function TrackRow({
         size={isCompact ? 42 : 46}
         borderRadius={theme.radius.sm}
         dark={dark || colors.isDark}
+        maxPixelSize={160}
       />
 
       <View style={styles.info}>
@@ -211,6 +215,7 @@ export const TrackRow = React.memo(function TrackRow({
 
 const styles = StyleSheet.create({
   row: {
+    height: TRACK_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
@@ -219,6 +224,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
   },
   rowCompact: {
+    height: TRACK_ROW_COMPACT_HEIGHT,
     gap: 8,
     paddingHorizontal: 8,
     paddingVertical: 9,
